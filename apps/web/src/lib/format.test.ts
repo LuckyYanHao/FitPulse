@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatClock, formatDuration } from './format';
+import { formatClock, formatDateTime, formatDuration } from './format';
 
 describe('formatDuration', () => {
   it('按秒/分/时/天选择合适粒度', () => {
@@ -19,5 +19,11 @@ describe('formatDuration', () => {
 describe('formatClock', () => {
   it('非法时间返回占位符', () => {
     expect(formatClock('not-a-date')).toBe('—');
+  });
+});
+
+describe('formatDateTime', () => {
+  it('非法时间返回占位符', () => {
+    expect(formatDateTime('not-a-date')).toBe('—');
   });
 });
