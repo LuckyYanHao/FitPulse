@@ -159,7 +159,9 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 ## 6. API 契约
 
 统一前缀 `/api/v1`（ADR-001 D3），不再提供 `/api/*` 旧路径。健康画像完整契约见
-[docs/tech/R-PROFILE-001-profile-api.openapi.yaml](docs/tech/R-PROFILE-001-profile-api.openapi.yaml)（OpenAPI 3.1）。
+[docs/tech/R-PROFILE-001-profile-api.openapi.yaml](docs/tech/R-PROFILE-001-profile-api.openapi.yaml)（OpenAPI 3.1）；
+训练计划完整契约见
+[docs/tech/R-PLAN-001-plan-api.openapi.yaml](docs/tech/R-PLAN-001-plan-api.openapi.yaml)（OpenAPI 3.1）。
 
 ### 6.1 健康检查
 

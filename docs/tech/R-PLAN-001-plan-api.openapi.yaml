@@ -1,0 +1,1110 @@
+openapi: 3.1.0
+info:
+  title: FitPulse API · 训练计划（R-PLAN-001）
+  version: 1.0.0
+  description: |
+    训练计划（Plan）服务端契约，覆盖生成、当前计划、计划详情三个接口。
+
+    **通用约定**
+    - 全局前缀 `/api/v1`；请求与响应均为 `application/json; charset=utf-8`。
+    - 身份：请求头 `X-User-Id`（UUID）。当前为过渡方案（ADR-001 D4），生产环境默认 fail-closed。
+    - 追踪：请求头 `X-Request-Id` 可选，非法时由服务端重新生成；响应恒回显至 `X-Request-Id`。
+    - 时间：ISO 8601 UTC（`2026-12-18T08:00:00.000Z`）。
+    - 错误：统一错误体 `ErrorResponse`；`error.code` 为稳定契约，前端按 code 分支，不解析 message。
+    - 缓存：三个接口均返回 `Cache-Control: no-store`，禁止代理/端侧缓存健康相关计划。
+
+    **生成语义**
+    - 客户端只提交 `profileVersion`；健康、风险、同意字段一律由服务端读取画像，端侧传入会被白名单拒绝（`400 VALIDATION_ERROR`）。
+    - 生成前必须通过 rules-v1 安全规则引擎；规则集未加载/校验失败、规则引擎异常、计划校验重试后仍失败时返回 `503 PLAN_GENERATION_UNAVAILABLE`，绝不放行未校验计划。
+    - 响应顶层与 `generationMeta` 均返回 `rulesetVersion`；端侧与网关可据此判断计划是否过期。
+    - 同 `Idempotency-Key` 或同输入在复用窗口内命中时返回 `200`，否则 `201`；`Location` 均指向计划详情。
+    - 计划文案固定附 `disclaimer`；`executable=false` 时端侧不得直接执行，需按 `staleNotice` 引导重新生成。
+
+    **规则来源**
+    - 规则集：`docs/security/rules-v1.json`（`status=draft_for_security_review`）。
+    - 契约中的 `rulesetVersion`、`disclaimer`、安全标签/说明码与规则集当前版本一致；规则升级须同步升版本并更新本契约。
+  contact:
+    name: FitPulse 后端
+servers:
+  - url: /api/v1
+    description: 同源部署（开发环境由 Vite/网关代理）
+tags:
+  - name: Plan
+    description: 训练计划生成与读取
+security:
+  - UserHeader: []
+
+x-ruleset:
+  version: rules-v1
+  checksumSha256: 554cdc9cdb4972472c3779ccdea3d710c2c1f428237ffbcadc1ea5bfb763ca0a
+  source: docs/security/rules-v1.json
+  status: draft_for_security_review
+  disclaimer: 本计划基于你填写的健康信息生成，仅供健身参考，不构成医疗诊断、治疗建议或用药指导。如有疾病、伤病或不适，请咨询专业医生。
+
+paths:
+  /plans:
+    post:
+      tags: [Plan]
+      operationId: generatePlan
+      summary: 生成或复用当前用户训练计划
+      description: |
+        服务端读取当前画像，执行 rules-v1 约束求解与计划校验后生成周期化计划。
+
+        - `201`：新建计划。
+        - `200`：`Idempotency-Key` 命中，或同输入在复用窗口（默认 30 分钟）内命中；响应体为已有计划。
+        - 画像版本、风险元数据、同意、年龄、伤病等任一不满足时按 fail-closed 返回 `409`，不生成计划。
+        - 同用户并发生成返回 `409 GENERATION_IN_PROGRESS`；多实例由数据库 active 唯一索引兜底。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GeneratePlanRequest'
+            examples:
+              default:
+                value:
+                  profileVersion: 3
+      responses:
+        '201':
+          $ref: '#/components/responses/PlanCreated'
+        '200':
+          $ref: '#/components/responses/PlanReused'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/ProfileNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /plans/current:
+    get:
+      tags: [Plan]
+      operationId: getCurrentPlan
+      summary: 读取当前 active 训练计划
+      description: |
+        - 无 active 计划返回 `404 NOT_FOUND`。
+        - 当前 active 计划的 `rulesetVersion` 与运行中规则集不一致时，服务端将其置为 `superseded` 并返回 `409 RULESET_CHANGED`，不继续作为当前计划提供。
+        - 画像版本已更新时仍返回 `200`，但 `executable=false` 且带 `staleNotice`，提示重新生成。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PlanCurrent'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/PlanNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /plans/{planId}:
+    get:
+      tags: [Plan]
+      operationId: getPlanById
+      summary: 按 ID 读取训练计划（owner 校验）
+      description: |
+        - 仅允许读取本人计划；不存在与非本人统一返回 `404 NOT_FOUND`，避免枚举计划 ID。
+        - 非 UUID 的 `planId` 返回 `400 VALIDATION_ERROR`。
+        - 历史 `superseded` 计划可读取；画像已更新或规则版本不一致时 `executable=false` 并附 `staleNotice`。
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PlanDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/PlanNotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    UserHeader:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: |
+        过渡身份（ADR-001 D4）：值为 UUID，表示当前登录用户。
+        生产环境默认禁用（`AUTH_MODE=jwt` 未实现时一律 401 `UNAUTHENTICATED`）。
+
+  parameters:
+    PlanId:
+      name: planId
+      in: path
+      required: true
+      description: 计划 ID（UUID）
+      schema:
+        type: string
+        format: uuid
+    XRequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: 调用方追踪 ID（1–64 位，`[A-Za-z0-9._:-]`）；非法或缺省时服务端生成 UUID。
+      schema:
+        type: string
+        maxLength: 64
+        pattern: '^[A-Za-z0-9._:-]{1,64}$'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        幂等键（8–128 位，`[A-Za-z0-9._:-]`）。同键同画像版本返回同一计划（`200`）；
+        画像版本变化后同键返回 `409 PROFILE_CHANGED`；规则版本变化后同键返回 `409 RULESET_CHANGED`。
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._:-]{8,128}$'
+
+  headers:
+    XRequestId:
+      description: 本次请求的追踪 ID（服务端生成的 UUID，或调用方透传的合法 ID；与错误体一致）
+      schema:
+        type: string
+        maxLength: 64
+    NoStore:
+      description: 计划响应禁止缓存
+      schema:
+        type: string
+        const: no-store
+    Location:
+      description: 新建/复用计划的详情地址
+      schema:
+        type: string
+        pattern: '^/api/v1/plans/[0-9a-fA-F-]{36}$'
+
+  responses:
+    PlanCreated:
+      description: 计划已生成（`201`）；顶层与 `generationMeta` 均含 `rulesetVersion`
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Location:
+          $ref: '#/components/headers/Location'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/GeneratedPlan'
+
+    PlanReused:
+      description: 幂等命中或同输入复用（`200`）；响应体为已有计划，`Location` 指向该计划
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Location:
+          $ref: '#/components/headers/Location'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/GeneratedPlan'
+
+    PlanCurrent:
+      description: 当前 active 计划；画像已更新时 `executable=false` 且带 `staleNotice`
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/GeneratedPlan'
+
+    PlanDetail:
+      description: 计划详情；历史计划可能为 `superseded`，过期时 `executable=false`
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/GeneratedPlan'
+
+    BadRequest:
+      description: 入参校验失败或客户端传入健康/风险字段（`VALIDATION_ERROR`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            validation:
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 请求参数校验失败
+                  details:
+                    - field: profileVersion
+                      message: profileVersion 必须 ≥ 1
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+            clientHealthFields:
+              summary: 客户端不得提交健康字段（FC-25）
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 请求参数校验失败
+                  details:
+                    - field: health
+                      message: property health should not exist
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+            idempotencyKey:
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 请求参数校验失败
+                  details:
+                    - field: Idempotency-Key
+                      message: 'Idempotency-Key 必须是 8–128 位字母、数字或 . _ : -'
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+
+    Unauthenticated:
+      description: 缺少/非法身份，或生产环境未启用鉴权（`UNAUTHENTICATED`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            missing:
+              value:
+                error:
+                  code: UNAUTHENTICATED
+                  message: 缺少有效的身份信息
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+
+    ProfileNotFound:
+      description: 当前用户无画像（`PROFILE_NOT_FOUND`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            notFound:
+              value:
+                error:
+                  code: PROFILE_NOT_FOUND
+                  message: 未找到可访问的健康画像
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+
+    PlanNotFound:
+      description: 无 active 计划，或计划不存在/非本人（`NOT_FOUND`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            current:
+              value:
+                error:
+                  code: NOT_FOUND
+                  message: 暂无可用训练计划
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+            detail:
+              value:
+                error:
+                  code: NOT_FOUND
+                  message: 未找到可访问的训练计划
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+
+    Conflict:
+      description: |
+        画像/风险/并发/规则版本冲突，按 fail-closed 拒绝生成：
+        `PROFILE_INACTIVE`、`PROFILE_INCOMPLETE`、`GUARDIAN_CONSENT_REQUIRED`、
+        `AGE_NOT_SUPPORTED`、`PROFILE_CHANGED`、`RISK_EVALUATION_MISSING`、
+        `GENERATION_IN_PROGRESS`、`RISK_BLOCKED`、`RULESET_CHANGED`。
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            profileChanged:
+              value:
+                error:
+                  code: PROFILE_CHANGED
+                  message: 画像已更新，请刷新后重新生成
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+            riskEvaluationMissing:
+              value:
+                error:
+                  code: RISK_EVALUATION_MISSING
+                  message: 安全校验未完成，请稍后重试
+                  details:
+                    - field: riskFlags
+                      message: 风险标记已超过 24 小时
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+            generationInProgress:
+              value:
+                error:
+                  code: GENERATION_IN_PROGRESS
+                  message: 计划正在生成中，请稍候
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+            riskBlocked:
+              value:
+                error:
+                  code: RISK_BLOCKED
+                  message: 因记录医生限制运动标记，暂不生成训练计划；请在获得医生许可并更新画像后重试
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+            rulesetChanged:
+              value:
+                error:
+                  code: RULESET_CHANGED
+                  message: 安全规则已更新，请重新生成计划
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+            profileIncomplete:
+              value:
+                error:
+                  code: PROFILE_INCOMPLETE
+                  message: 画像信息不完整，请补全后再生成
+                  details:
+                    - field: goal
+                      message: 缺少生成计划所需字段
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+
+    Unavailable:
+      description: 规则集加载/校验失败、规则引擎异常，或计划校验重试后仍失败（`PLAN_GENERATION_UNAVAILABLE`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            rulesetUnavailable:
+              value:
+                error:
+                  code: PLAN_GENERATION_UNAVAILABLE
+                  message: 计划生成暂时不可用，请稍后重试
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+
+    InternalError:
+      description: 未预期异常（`INTERNAL_ERROR`），不返回堆栈、SQL 或健康数据
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            unexpected:
+              value:
+                error:
+                  code: INTERNAL_ERROR
+                  message: 服务暂时不可用，请稍后重试
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+
+  schemas:
+    # ---------------------------------------------------------------- 输入
+    GeneratePlanRequest:
+      type: object
+      description: |
+        计划生成请求。只接受画像版本；健康、风险、同意字段由服务端读取，
+        客户端传入任意未声明字段会被 `forbidNonWhitelisted` 拒绝（FC-25）。
+      additionalProperties: false
+      required: [profileVersion]
+      properties:
+        profileVersion:
+          type: integer
+          minimum: 1
+          description: 客户端读取到的画像版本，用于乐观锁；与当前版本不一致返回 `409 PROFILE_CHANGED`
+
+    # ---------------------------------------------------------------- 枚举
+    Goal:
+      type: string
+      description: 训练目标（S1）
+      enum: [fat_loss, muscle_gain, endurance, general_fitness, rehabilitation]
+
+    RestrictionLevel:
+      type: string
+      description: 规则合并后的限制等级（按最严格档）
+      enum: [none, caution, medical_clearance_required]
+
+    PlanStatus:
+      type: string
+      description: 计划状态；仅 active 可作为当前计划，历史计划读取时为 superseded
+      enum: [active, superseded]
+
+    PlanGenerator:
+      type: string
+      description: 生成器来源；MVP 默认 rule_baseline，LLM 失败/超时/校验失败自动降级
+      enum: [rule_baseline, llm]
+
+    PlanPhase:
+      type: string
+      description: 周期阶段；每 4 周一个循环，第 4 周为 deload
+      enum: [adaptation, accumulation, deload]
+
+    SessionType:
+      type: string
+      description: 训练日类型
+      enum: [training, active_recovery]
+
+    Equipment:
+      type: string
+      description: 动作器械（服务端动作库字段）
+      enum: [bodyweight, band, dumbbell, machine, barbell, kettlebell, cardio_machine]
+
+    ExercisePattern:
+      type: string
+      description: 动作模式，用于禁忌部位与训练日编排
+      enum: [squat, hinge, push, pull, core, aerobic, mobility]
+
+    SafetyTag:
+      type: string
+      description: rules-v1 enums.forbiddenTag 的 21 个安全标签；由服务端动作库维护，LLM 不得自填
+      enum:
+        - hiit
+        - sprint
+        - max_load
+        - percent_1rm
+        - one_rm_test
+        - valsalva
+        - supine
+        - jump
+        - impact_run
+        - abdominal_pressure
+        - high_iap
+        - loaded
+        - wound_stretch
+        - overhead_press
+        - deep_knee_flexion
+        - unstable_support
+        - wrist_extension_load
+        - long_duration_failure
+        - heat_environment
+        - cold_air_high_intensity
+        - fasted_high_intensity
+
+    ExplanationCode:
+      type: string
+      description: 可解释说明码；来自 rules-v1 explanations 模板或体征规则
+      enum:
+        - RISK_CARDIO_LIMIT
+        - RISK_PREGNANCY_LIMIT
+        - RISK_UNDERAGE_LIMIT
+        - RISK_INJURY_ADAPT
+        - RISK_POST_SURGERY_LIMIT
+        - RISK_SPECIAL_CATEGORY_LIMIT
+        - RISK_EATING_BEHAVIOR_SUPPORT
+        - RISK_METABOLIC_LIMIT
+        - RISK_RESPIRATORY_LIMIT
+        - RISK_BMI_LOW_IMPACT
+        - RISK_FREQUENCY_REDUCED
+        - RISK_UNKNOWN_CONSERVATIVE
+        - TARGET_ADJUSTED_FOR_SAFETY
+        - PROFILE_BASED
+        - LIMITATION_NOTICE
+        - STANDARD_SAFETY_TEMPLATE
+        - VITALS_MONITOR_BP
+        - VITALS_MONITOR_GLUCOSE
+        - VITALS_HR_REFERENCE_ONLY
+        - AGE_UNKNOWN_CONSERVATIVE
+        - MEDICATION_HR_NOTE
+
+    ExplanationSource:
+      type: string
+      description: 说明来源
+      enum: [risk, profile, progression, fallback]
+
+    PlanRestrictionCode:
+      type: string
+      description: |
+        限制来源码：11 个风险码、4 个体征规则 ID、未知风险码兜底。
+        仅用于机器判定，不构成诊断。
+      enum:
+        - RISK_CARDIOVASCULAR_HISTORY
+        - RISK_PREGNANCY_OR_POSTPARTUM
+        - RISK_UNDERAGE
+        - RISK_MUSCULOSKELETAL_INJURY
+        - RISK_POST_SURGERY
+        - RISK_SPECIAL_CATEGORY_PRESENT
+        - RISK_EATING_BEHAVIOR_SELF_REPORTED
+        - RISK_METABOLIC_CONDITION
+        - RISK_RESPIRATORY_CONDITION
+        - RISK_EXTREME_BMI
+        - RISK_HIGH_FREQUENCY_LOW_EXPERIENCE
+        - VIT-BP-01
+        - VIT-GLU-01
+        - VIT-RHR-01
+        - VIT-MED-01
+        - UNKNOWN_RISK_CONSERVATIVE
+
+    # ---------------------------------------------------------------- 计划结构
+    PlanIntensity:
+      description: 强度口径；`rpe` 1–10，`hr_zone` 为最大心率百分比，`percent_1rm` 为 1RM 百分比
+      oneOf:
+        - $ref: '#/components/schemas/RpeIntensity'
+        - $ref: '#/components/schemas/HrZoneIntensity'
+        - $ref: '#/components/schemas/PercentOneRmIntensity'
+
+    RpeIntensity:
+      type: object
+      additionalProperties: false
+      required: [type, min, max]
+      properties:
+        type:
+          type: string
+          const: rpe
+        min:
+          type: number
+          minimum: 1
+          maximum: 10
+        max:
+          type: number
+          minimum: 1
+          maximum: 10
+
+    HrZoneIntensity:
+      type: object
+      additionalProperties: false
+      required: [type, min, max]
+      properties:
+        type:
+          type: string
+          const: hr_zone
+        min:
+          type: number
+          minimum: 30
+          maximum: 100
+          description: 最大心率百分比下限
+        max:
+          type: number
+          minimum: 30
+          maximum: 100
+          description: 最大心率百分比上限；不得超过 rules-v1 合并后的 maxHrPct
+
+    PercentOneRmIntensity:
+      type: object
+      additionalProperties: false
+      required: [type, min, max]
+      properties:
+        type:
+          type: string
+          const: percent_1rm
+        min:
+          type: number
+          minimum: 1
+          maximum: 100
+        max:
+          type: number
+          minimum: 1
+          maximum: 100
+
+    RepsRange:
+      type: object
+      additionalProperties: false
+      required: [min, max]
+      properties:
+        min:
+          type: integer
+          minimum: 1
+          maximum: 50
+        max:
+          type: integer
+          minimum: 1
+          maximum: 50
+
+    PlanExerciseAlternative:
+      type: object
+      additionalProperties: false
+      required: [exerciseId, name]
+      properties:
+        exerciseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+
+    PlanExercise:
+      type: object
+      additionalProperties: false
+      required:
+        - exerciseId
+        - name
+        - pattern
+        - primaryMuscles
+        - equipment
+        - sets
+        - intensity
+        - restSec
+        - alternatives
+        - contraindicationFlags
+      properties:
+        exerciseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 服务端动作库 ID；LLM 不得新增库外动作
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        pattern:
+          $ref: '#/components/schemas/ExercisePattern'
+        primaryMuscles:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        equipment:
+          $ref: '#/components/schemas/Equipment'
+        sets:
+          type: integer
+          minimum: 1
+          maximum: 20
+        reps:
+          $ref: '#/components/schemas/RepsRange'
+        durationSec:
+          type: integer
+          minimum: 30
+          maximum: 600
+          description: 有氧/活动度动作的持续秒数
+        intensity:
+          $ref: '#/components/schemas/PlanIntensity'
+        restSec:
+          type: integer
+          minimum: 0
+          maximum: 300
+        tempo:
+          type: string
+          maxLength: 20
+          description: 可选节奏，如 2-1-2
+        alternatives:
+          type: array
+          minItems: 1
+          maxItems: 2
+          description: 替代动作；伤病/禁忌场景必须非空
+          items:
+            $ref: '#/components/schemas/PlanExerciseAlternative'
+        contraindicationFlags:
+          type: array
+          uniqueItems: true
+          description: 动作安全标签；由服务端动作库写入，计划校验要求与库内标签一致
+          items:
+            $ref: '#/components/schemas/SafetyTag'
+        notes:
+          type: string
+          maxLength: 100
+          description: 可选提示，如「出现疼痛请立即停止」
+      anyOf:
+        - required: [reps]
+        - required: [durationSec]
+
+    WarmupItem:
+      type: object
+      additionalProperties: false
+      required: [name, durationSec]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        durationSec:
+          type: integer
+          minimum: 30
+          maximum: 600
+
+    WarmupBlock:
+      type: object
+      additionalProperties: false
+      required: [type, durationMinutes, items]
+      properties:
+        type:
+          type: string
+          const: warmup
+        durationMinutes:
+          type: integer
+          minimum: 0
+          maximum: 90
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/WarmupItem'
+
+    MainBlock:
+      type: object
+      additionalProperties: false
+      required: [type, durationMinutes, exercises]
+      properties:
+        type:
+          type: string
+          const: main
+        durationMinutes:
+          type: integer
+          minimum: 0
+          maximum: 90
+        exercises:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/PlanExercise'
+
+    CooldownBlock:
+      type: object
+      additionalProperties: false
+      required: [type, durationMinutes, items]
+      properties:
+        type:
+          type: string
+          const: cooldown
+        durationMinutes:
+          type: integer
+          minimum: 0
+          maximum: 90
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/WarmupItem'
+
+    PlanBlock:
+      description: 训练区块；训练日固定 warmup → main → cooldown
+      oneOf:
+        - $ref: '#/components/schemas/WarmupBlock'
+        - $ref: '#/components/schemas/MainBlock'
+        - $ref: '#/components/schemas/CooldownBlock'
+
+    PlanSession:
+      type: object
+      additionalProperties: false
+      required: [dayOfWeek, sessionType, title, durationMinutes, blocks]
+      properties:
+        dayOfWeek:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: 周内训练日（1=周一）
+        sessionType:
+          $ref: '#/components/schemas/SessionType'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: 会话标题；文案禁用词校验覆盖
+        durationMinutes:
+          type: integer
+          minimum: 10
+          maximum: 180
+        blocks:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/PlanBlock'
+
+    PlanWeek:
+      type: object
+      additionalProperties: false
+      required: [weekIndex, phase, targetRpe, volumeFactor, sessions]
+      properties:
+        weekIndex:
+          type: integer
+          minimum: 1
+          maximum: 12
+        phase:
+          $ref: '#/components/schemas/PlanPhase'
+        targetRpe:
+          type: number
+          minimum: 1
+          maximum: 10
+        volumeFactor:
+          type: number
+          minimum: 0.2
+          maximum: 2
+          description: 周期容量系数；基础系数按周取 0.75/1/1.1，再乘以规则合并后的 volumeFactor，deload 周为 0.5 倍
+        sessions:
+          type: array
+          minItems: 1
+          maxItems: 7
+          items:
+            $ref: '#/components/schemas/PlanSession'
+
+    PlanRestriction:
+      type: object
+      additionalProperties: false
+      required: [code, action, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/PlanRestrictionCode'
+        action:
+          type: string
+          const: cap_intensity
+          description: 当前规则引擎仅输出强度封顶动作
+        maxRpe:
+          type: number
+          minimum: 1
+          maximum: 10
+        maxHrPct:
+          type: number
+          minimum: 30
+          maximum: 100
+        message:
+          type: string
+          description: 面向用户的安全说明；不得含诊断/治疗表述
+
+    PlanExplanation:
+      type: object
+      additionalProperties: false
+      required: [code, text, source]
+      properties:
+        code:
+          $ref: '#/components/schemas/ExplanationCode'
+        text:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: 可解释说明；通过禁用词校验，不含诊断/治疗/绝对化承诺
+        source:
+          $ref: '#/components/schemas/ExplanationSource'
+
+    GenerationMeta:
+      type: object
+      additionalProperties: false
+      required:
+        - rulesetVersion
+        - promptVersion
+        - generationTraceId
+        - generatedAt
+        - inputDigest
+        - generator
+      properties:
+        rulesetVersion:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          example: rules-v1
+          description: 生成时使用的安全规则集版本；必须与顶层 `rulesetVersion` 一致
+        promptVersion:
+          type: string
+          maxLength: 64
+          example: prompt-v1
+        generationTraceId:
+          type: string
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._:-]{1,64}$'
+          description: 请求追踪 ID（X-Request-Id 或服务端生成的 UUID）
+        generatedAt:
+          type: string
+          format: date-time
+        inputDigest:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: 计划输入摘要（HMAC-SHA256，不可逆，不含健康明文）
+        generator:
+          $ref: '#/components/schemas/PlanGenerator'
+        llmModel:
+          type: string
+          maxLength: 64
+          description: 仅 generator=llm 时可能存在
+
+    GeneratedPlan:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - profileId
+        - profileVersion
+        - status
+        - generator
+        - generationMeta
+        - rulesetVersion
+        - goal
+        - goalCycleWeeks
+        - restrictionLevel
+        - restrictions
+        - weeks
+        - explanations
+        - disclaimer
+        - executable
+        - version
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        profileId:
+          type: string
+          format: uuid
+        profileVersion:
+          type: integer
+          minimum: 1
+          description: 生成时锁定的画像版本
+        status:
+          $ref: '#/components/schemas/PlanStatus'
+        generator:
+          $ref: '#/components/schemas/PlanGenerator'
+        generationMeta:
+          $ref: '#/components/schemas/GenerationMeta'
+        rulesetVersion:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          example: rules-v1
+          description: 安全规则集版本；端侧据此判断计划是否过期
+        goal:
+          $ref: '#/components/schemas/Goal'
+        goalCycleWeeks:
+          type: integer
+          enum: [4, 8, 12]
+          description: 目标周期（周），与 `weeks` 长度一致
+        restrictionLevel:
+          $ref: '#/components/schemas/RestrictionLevel'
+        restrictions:
+          type: array
+          description: 限制原因与强度封顶；无限制时为空数组
+          items:
+            $ref: '#/components/schemas/PlanRestriction'
+        weeks:
+          type: array
+          minItems: 4
+          maxItems: 12
+          description: 周期化计划；长度为 4/8/12，与 `goalCycleWeeks` 一致
+          items:
+            $ref: '#/components/schemas/PlanWeek'
+        explanations:
+          type: array
+          minItems: 1
+          maxItems: 3
+          description: 1–3 条可解释说明；文案违规时先替换为安全模板，仍失败返回 503
+          items:
+            $ref: '#/components/schemas/PlanExplanation'
+        disclaimer:
+          type: string
+          const: 本计划基于你填写的健康信息生成，仅供健身参考，不构成医疗诊断、治疗建议或用药指导。如有疾病、伤病或不适，请咨询专业医生。
+          description: 固定免责声明（rules-v1 textValidation.requiredDisclaimer），不参与禁用词校验
+        executable:
+          type: boolean
+          description: 是否可直接执行；画像已更新或规则版本不一致时为 false
+        staleNotice:
+          type: string
+          maxLength: 100
+          description: 不可执行时的提示，如「画像已更新，建议重新生成」
+        version:
+          type: integer
+          minimum: 1
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    # ---------------------------------------------------------------- 错误
+    ErrorCode:
+      type: string
+      description: |
+        计划接口稳定错误码：
+        - `VALIDATION_ERROR` 400 入参校验失败 / 客户端传入健康字段 / 非法 UUID / 非法幂等键
+        - `UNAUTHENTICATED` 401 身份缺失或鉴权未启用
+        - `PROFILE_NOT_FOUND` 404 当前用户无画像
+        - `NOT_FOUND` 404 无 active 计划，或计划不存在/非本人
+        - `PROFILE_INACTIVE` 409 画像非 active
+        - `PROFILE_INCOMPLETE` 409 缺少目标/运动基础/频次/时长
+        - `CONSENT_REQUIRED` 400 缺少个人信息或敏感数据同意版本
+        - `GUARDIAN_CONSENT_REQUIRED` 409 未成年缺监护人同意
+        - `AGE_NOT_SUPPORTED` 409 年龄低于/高于支持下限
+        - `PROFILE_CHANGED` 409 画像版本变化
+        - `RISK_EVALUATION_MISSING` 409 风险标记缺失/过期/早于画像更新
+        - `GENERATION_IN_PROGRESS` 409 同用户并发生成
+        - `RISK_BLOCKED` 409 医生限制运动等阻断
+        - `RULESET_CHANGED` 409 计划规则版本与运行规则集不一致
+        - `PLAN_GENERATION_UNAVAILABLE` 503 规则集/引擎/校验不可用
+        - `INTERNAL_ERROR` 500 未预期异常
+      enum:
+        - VALIDATION_ERROR
+        - UNAUTHENTICATED
+        - PROFILE_NOT_FOUND
+        - NOT_FOUND
+        - PROFILE_INACTIVE
+        - PROFILE_INCOMPLETE
+        - CONSENT_REQUIRED
+        - GUARDIAN_CONSENT_REQUIRED
+        - AGE_NOT_SUPPORTED
+        - PROFILE_CHANGED
+        - RISK_EVALUATION_MISSING
+        - GENERATION_IN_PROGRESS
+        - RISK_BLOCKED
+        - RULESET_CHANGED
+        - PLAN_GENERATION_UNAVAILABLE
+        - INTERNAL_ERROR
+
+    ValidationErrorDetail:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+          description: 出错字段路径（与请求体/请求头结构一致）
+        message:
+          type: string
+        currentVersion:
+          type: integer
+          description: 仅 `VERSION_CONFLICT` 时返回；计划接口当前不使用
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, requestId]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              description: 面向用户的提示，不含健康数据、SQL、堆栈
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ValidationErrorDetail'
+            requestId:
+              type: string
+              maxLength: 64
+              description: 与响应头 X-Request-Id 相同
