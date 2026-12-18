@@ -1,0 +1,530 @@
+<view class="container">
+  <view wx:if="{{loading}}" class="state">正在加载画像…</view>
+
+  <block wx:elif="{{blocked}}">
+    <view class="card">
+      <view class="title">暂时无法继续</view>
+      <text class="error-text">{{loadError}}</text>
+      <button class="primary-button" bindtap="retryLoad">重试</button>
+      <button class="ghost-button" bindtap="goHome">返回首页</button>
+    </view>
+  </block>
+
+  <block wx:else>
+    <!-- 步骤条：3 步内完成必填建档，不可跳步 -->
+    <view class="steps">
+      <view
+        wx:for="{{stepLabels}}"
+        wx:key="*this"
+        class="step-item {{index + 1 <= step ? 'step-item--active' : ''}}"
+      >
+        <view class="step-dot">{{index + 1}}</view>
+        <text class="step-label">{{item}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{notice}}" class="notice">{{notice}}</view>
+
+    <view wx:if="{{loadError}}" class="card error-card">
+      <text class="error-text">{{loadError}}</text>
+      <button class="primary-button" bindtap="retryLoad">重新读取</button>
+    </view>
+
+    <!-- 步骤 1：基础信息 + 同意 -->
+    <block wx:if="{{step === 1}}">
+      <view class="card">
+        <view class="title">基础信息</view>
+        <text class="muted">用于计算训练强度与安全边界，以下 4 项为必填。</text>
+
+        <view class="field">
+          <text class="field__label">性别 <text class="required">*</text></text>
+          <view class="chips">
+            <view
+              wx:for="{{sexOptions}}"
+              wx:key="value"
+              class="chip {{form.sex === item.value ? 'chip--active' : ''}}"
+              data-field="sex"
+              data-value="{{item.value}}"
+              bindtap="onSelect"
+            >{{item.label}}</view>
+          </view>
+          <text class="field__hint">选择「不愿透露」时计划按通用模型生成，精度会下降。</text>
+          <text class="field-error" wx:if="{{errors.sex}}">{{errors.sex}}</text>
+        </view>
+
+        <view class="field">
+          <text class="field__label">出生年份 <text class="required">*</text></text>
+          <picker mode="selector" range="{{yearRange}}" bindchange="onBirthYearChange">
+            <view class="picker-value {{form.birthYear ? '' : 'picker-value--placeholder'}}">
+              {{form.birthYear || '请选择出生年份'}}
+            </view>
+          </picker>
+          <text class="field__hint">仅采集出生年份，不采集完整生日；未满 18 岁需监护人同意。</text>
+          <text class="field-error" wx:if="{{errors.birthYear}}">{{errors.birthYear}}</text>
+        </view>
+
+        <view class="field">
+          <text class="field__label">身高（cm） <text class="required">*</text></text>
+          <input
+            class="input"
+            type="digit"
+            placeholder="例如 170"
+            value="{{form.heightCm}}"
+            data-field="heightCm"
+            bindinput="onInput"
+          />
+          <text class="field-error" wx:if="{{errors.heightCm}}">{{errors.heightCm}}</text>
+        </view>
+
+        <view class="field">
+          <text class="field__label">体重（kg） <text class="required">*</text></text>
+          <input
+            class="input"
+            type="digit"
+            placeholder="例如 65.5"
+            value="{{form.weightKg}}"
+            data-field="weightKg"
+            bindinput="onInput"
+          />
+          <text class="field-error" wx:if="{{errors.weightKg}}">{{errors.weightKg}}</text>
+        </view>
+      </view>
+
+      <view class="card">
+        <view class="title">同意与授权</view>
+        <text class="muted">健康数据属敏感个人信息，须由你主动勾选同意，默认不勾选。</text>
+
+        <view class="consent-row" data-field="agreeService" bindtap="toggleConsent">
+          <view class="checkbox {{form.agreeService ? 'checkbox--checked' : ''}}">
+            {{form.agreeService ? '✓' : ''}}
+          </view>
+          <view class="consent-row__text">
+            <text>我已阅读并同意《服务协议》与《隐私政策》（v1）</text>
+            <text class="muted">用于账户、画像存储与训练计划生成，可随时撤回。</text>
+          </view>
+        </view>
+        <text class="field-error" wx:if="{{errors.agreeService}}">{{errors.agreeService}}</text>
+
+        <view class="consent-row" data-field="agreeSensitive" bindtap="toggleConsent">
+          <view class="checkbox {{form.agreeSensitive ? 'checkbox--checked' : ''}}">
+            {{form.agreeSensitive ? '✓' : ''}}
+          </view>
+          <view class="consent-row__text">
+            <text>我已单独同意处理我的健康数据（敏感个人信息，v1）</text>
+            <text class="muted">
+              用于识别训练风险并约束计划强度；加密传输与存储，日志不记录具体值。
+            </text>
+          </view>
+        </view>
+        <text class="field-error" wx:if="{{errors.agreeSensitive}}">{{errors.agreeSensitive}}</text>
+
+        <view wx:if="{{isMinor}}" class="consent-row" data-field="agreeGuardian" bindtap="toggleConsent">
+          <view class="checkbox {{form.agreeGuardian ? 'checkbox--checked' : ''}}">
+            {{form.agreeGuardian ? '✓' : ''}}
+          </view>
+          <view class="consent-row__text">
+            <text>监护人已阅读并同意（v1）<text class="required">*</text></text>
+            <text class="muted">未满 18 周岁，须监护人同意后方可记录健康数据。</text>
+          </view>
+        </view>
+        <text class="field-error" wx:if="{{errors.agreeGuardian}}">{{errors.agreeGuardian}}</text>
+
+        <view class="why-box">
+          <text class="why-box__title">健康数据为什么被采集</text>
+          <text class="muted">• 慢病 / 手术 / 伤病：识别训练禁忌，避免高风险动作</text>
+          <text class="muted">• 体征（血压、血糖等）：生成强度上限与安全提示</text>
+          <text class="muted">• 孕产状态：避免不适用的训练安排</text>
+          <text class="muted">• 所有敏感字段均在服务端加密存储，默认掩码展示</text>
+        </view>
+      </view>
+    </block>
+
+    <!-- 步骤 2：健康史 -->
+    <block wx:if="{{step === 2}}">
+      <view wx:if="{{healthLocked}}" class="card">
+        <view class="title">健康史与禁忌</view>
+        <text class="muted">
+          已记录 {{healthSummaryCount}} 项健康信息（服务端加密，默认仅显示是否填写）。
+        </text>
+        <view class="summary-list" wx:if="{{healthSummaryCount > 0}}">
+          <view wx:for="{{healthSummary}}" wx:key="label" class="summary-item">
+            <text class="muted">{{item.label}}</text>
+            <text>{{item.count}} 项</text>
+          </view>
+        </view>
+        <text class="muted" wx:else>当前未记录健康史信息。</text>
+        <button class="ghost-button" bindtap="unlockHealth">重新填写健康史</button>
+      </view>
+
+      <block wx:else>
+        <view class="card">
+          <view class="title">健康史与禁忌</view>
+          <text class="muted">
+            请如实选择，用于生成训练禁忌与安全提示；系统不做医疗诊断。
+          </text>
+          <view class="risk-hint">
+            <text class="risk-hint__title">风险提示</text>
+            <text class="risk-hint__text">
+              慢病、未愈伤病、术后恢复期、孕期/产后等情况会生成风险标记；命中高风险时，需先咨询医生或专业人员，再进行中高强度训练。
+            </text>
+          </view>
+
+          <view class="field">
+            <text class="field__label">健康史声明 <text class="required">*</text></text>
+            <view class="choice-row">
+              <view
+                class="choice {{form.healthDeclared === 'none' ? 'choice--active' : ''}}"
+                data-value="none"
+                bindtap="onHealthDeclared"
+              >
+                <text class="choice__title">以上皆无</text>
+                <text class="muted">未患以下慢病、无手术史与未愈伤病</text>
+              </view>
+              <view
+                class="choice {{form.healthDeclared === 'has' ? 'choice--active' : ''}}"
+                data-value="has"
+                bindtap="onHealthDeclared"
+              >
+                <text class="choice__title">有健康史需要说明</text>
+                <text class="muted">按实际情况勾选，可只填一项</text>
+              </view>
+            </view>
+            <text class="field-error" wx:if="{{errors.healthDeclared}}">{{errors.healthDeclared}}</text>
+          </view>
+
+          <block wx:if="{{form.healthDeclared === 'has'}}">
+            <view class="field">
+              <text class="field__label">慢病史（可多选）</text>
+              <view class="chips">
+                <view
+                  wx:for="{{conditionChips}}"
+                  wx:key="value"
+                  class="chip {{item.active ? 'chip--active' : ''}}"
+                  data-field="conditions"
+                  data-value="{{item.value}}"
+                  bindtap="onToggleArray"
+                >{{item.label}}</view>
+              </view>
+            </view>
+
+            <view class="field">
+              <text class="field__label">心血管症状（可多选）</text>
+              <view class="chips">
+                <view
+                  wx:for="{{symptomChips}}"
+                  wx:key="value"
+                  class="chip {{item.active ? 'chip--active' : ''}}"
+                  data-field="cardiovascularSymptoms"
+                  data-value="{{item.value}}"
+                  bindtap="onToggleArray"
+                >{{item.label}}</view>
+              </view>
+              <text class="field__hint">
+                任一症状将标记为高风险，需专业人员评估后再进行中高强度训练。
+              </text>
+            </view>
+
+            <view class="field">
+              <view class="switch-row">
+                <view class="switch-row__text">
+                  <text class="field__label">手术史</text>
+                  <text class="muted">术后恢复期将标记风险</text>
+                </view>
+                <switch
+                  checked="{{form.surgery}}"
+                  color="#0f766e"
+                  data-field="surgery"
+                  bindchange="onSwitch"
+                />
+              </view>
+              <picker
+                wx:if="{{form.surgery}}"
+                mode="selector"
+                range="{{yearRange}}"
+                bindchange="onSurgeryYearChange"
+              >
+                <view wx:if="{{form.surgeryYear}}" class="picker-value">手术年份：{{form.surgeryYear}}</view>
+                <view wx:else class="picker-value picker-value--placeholder">手术年份（选填）</view>
+              </picker>
+              <text class="field-error" wx:if="{{errors.surgeryYear}}">{{errors.surgeryYear}}</text>
+            </view>
+
+            <view class="field">
+              <text class="field__label">伤病史部位（可多选）</text>
+              <view class="chips">
+                <view
+                  wx:for="{{injuryAreaChips}}"
+                  wx:key="value"
+                  class="chip {{item.active ? 'chip--active' : ''}}"
+                  data-field="injuryAreas"
+                  data-value="{{item.value}}"
+                  bindtap="onToggleArray"
+                >{{item.label}}</view>
+              </view>
+              <text class="field__label injury-status-label">恢复状态</text>
+              <view class="chips">
+                <view
+                  wx:for="{{injuryStatusOptions}}"
+                  wx:key="value"
+                  class="chip {{form.injuryStatus === item.value ? 'chip--active' : ''}}"
+                  data-field="injuryStatus"
+                  data-value="{{item.value}}"
+                  bindtap="onSelect"
+                >{{item.label}}</view>
+              </view>
+              <text class="field-error" wx:if="{{errors.injuryStatus}}">{{errors.injuryStatus}}</text>
+            </view>
+
+            <view class="field">
+              <text class="field__label">长期用药（选填）</text>
+              <input
+                class="input"
+                placeholder="如降压药、降糖药（最多 80 字）"
+                value="{{form.medications}}"
+                data-field="medications"
+                bindinput="onInput"
+              />
+              <text class="field-error" wx:if="{{errors.medications}}">{{errors.medications}}</text>
+            </view>
+          </block>
+
+          <view class="field" wx:if="{{form.sex === 'female'}}">
+            <text class="field__label">孕产状态 <text class="required">*</text></text>
+            <view class="chips">
+              <view
+                wx:for="{{pregnancyOptions}}"
+                wx:key="value"
+                class="chip {{form.pregnancyStatus === item.value ? 'chip--active' : ''}}"
+                data-field="pregnancyStatus"
+                data-value="{{item.value}}"
+                bindtap="onSelect"
+              >{{item.label}}</view>
+            </view>
+            <text class="field__hint">孕期 / 产后 / 哺乳期将标记为高风险，计划需专业人员评估。</text>
+            <text class="field-error" wx:if="{{errors.pregnancyStatus}}">{{errors.pregnancyStatus}}</text>
+          </view>
+        </view>
+      </block>
+    </block>
+
+    <!-- 步骤 3：目标与训练安排 + 可跳过增强画像 -->
+    <block wx:if="{{step === 3}}">
+      <view class="card">
+        <view class="title">训练目标</view>
+        <text class="muted">决定计划方向与容量，以下 4 项为必填。</text>
+
+        <view class="field">
+          <text class="field__label">主目标 <text class="required">*</text></text>
+          <view class="chips">
+            <view
+              wx:for="{{goalOptions}}"
+              wx:key="value"
+              class="chip {{form.goal === item.value ? 'chip--active' : ''}}"
+              data-field="goal"
+              data-value="{{item.value}}"
+              bindtap="onSelect"
+            >{{item.label}}</view>
+          </view>
+          <text class="field-error" wx:if="{{errors.goal}}">{{errors.goal}}</text>
+        </view>
+
+        <view class="field">
+          <text class="field__label">目标周期 <text class="required">*</text></text>
+          <view class="chips">
+            <view
+              wx:for="{{goalCycleOptions}}"
+              wx:key="value"
+              class="chip {{form.goalCycleWeeks === item.value ? 'chip--active' : ''}}"
+              data-field="goalCycleWeeks"
+              data-value="{{item.value}}"
+              bindtap="onSelect"
+            >{{item.label}}</view>
+          </view>
+          <text class="field__hint">周期越短，计划递进越快；建议结合自身目标合理选择。</text>
+          <text class="field-error" wx:if="{{errors.goalCycleWeeks}}">{{errors.goalCycleWeeks}}</text>
+        </view>
+
+        <view class="field">
+          <text class="field__label">运动基础 <text class="required">*</text></text>
+          <view class="chips chips--wrap">
+            <view
+              wx:for="{{experienceOptions}}"
+              wx:key="value"
+              class="chip {{form.experienceLevel === item.value ? 'chip--active' : ''}}"
+              data-field="experienceLevel"
+              data-value="{{item.value}}"
+              bindtap="onSelect"
+            >{{item.label}}</view>
+          </view>
+          <text class="field__hint">用于确定计划起点与进阶节奏。</text>
+          <text class="field-error" wx:if="{{errors.experienceLevel}}">{{errors.experienceLevel}}</text>
+        </view>
+
+        <view class="field">
+          <text class="field__label">每周可训练天数 <text class="required">*</text></text>
+          <view class="chips">
+            <view
+              wx:for="{{weekOptions}}"
+              wx:key="value"
+              class="chip {{form.sessionsPerWeek === item.value ? 'chip--active' : ''}}"
+              data-field="sessionsPerWeek"
+              data-value="{{item.value}}"
+              bindtap="onSelect"
+            >{{item.label}}</view>
+          </view>
+          <text class="field-error" wx:if="{{errors.sessionsPerWeek}}">{{errors.sessionsPerWeek}}</text>
+        </view>
+
+        <view class="field">
+          <text class="field__label">单次可用时长 <text class="required">*</text></text>
+          <view class="chips">
+            <view
+              wx:for="{{minuteOptions}}"
+              wx:key="value"
+              class="chip {{form.sessionMinutes === item.value ? 'chip--active' : ''}}"
+              data-field="sessionMinutes"
+              data-value="{{item.value}}"
+              bindtap="onSelect"
+            >{{item.label}}</view>
+          </view>
+          <text class="field-error" wx:if="{{errors.sessionMinutes}}">{{errors.sessionMinutes}}</text>
+        </view>
+      </view>
+
+      <view class="card">
+        <view class="section-head">
+          <view>
+            <view class="title">增强画像</view>
+            <text class="muted">选填，全部可跳过；补全后计划适配度更高。</text>
+          </view>
+          <text class="tag" bindtap="toggleEnhanced">{{showEnhanced ? '收起' : '展开'}}</text>
+        </view>
+
+        <block wx:if="{{showEnhanced}}">
+          <view class="field">
+            <text class="field__label">体脂率（%）</text>
+            <input
+              class="input"
+              type="digit"
+              placeholder="选填，3–70"
+              value="{{form.bodyFatPct}}"
+              data-field="bodyFatPct"
+              bindinput="onInput"
+            />
+            <text class="field-error" wx:if="{{errors.bodyFatPct}}">{{errors.bodyFatPct}}</text>
+          </view>
+
+          <view class="field">
+            <text class="field__label">腰围（cm）</text>
+            <input
+              class="input"
+              type="digit"
+              placeholder="选填，40–200"
+              value="{{form.waistCm}}"
+              data-field="waistCm"
+              bindinput="onInput"
+            />
+            <text class="field-error" wx:if="{{errors.waistCm}}">{{errors.waistCm}}</text>
+          </view>
+
+          <view class="field">
+            <text class="field__label">静息心率（次/分）</text>
+            <input
+              class="input"
+              type="number"
+              placeholder="选填，30–220"
+              value="{{form.restingHeartRate}}"
+              data-field="restingHeartRate"
+              bindinput="onInput"
+            />
+            <text class="field-error" wx:if="{{errors.restingHeartRate}}">{{errors.restingHeartRate}}</text>
+          </view>
+
+          <view class="field">
+            <text class="field__label">血压（mmHg，选填）</text>
+            <view class="dual-input">
+              <input
+                class="input"
+                type="number"
+                placeholder="收缩压"
+                value="{{form.systolicBp}}"
+                data-field="systolicBp"
+                bindinput="onInput"
+              />
+              <input
+                class="input"
+                type="number"
+                placeholder="舒张压"
+                value="{{form.diastolicBp}}"
+                data-field="diastolicBp"
+                bindinput="onInput"
+              />
+            </view>
+            <text class="field-error" wx:if="{{errors.systolicBp}}">{{errors.systolicBp}}</text>
+            <text class="field-error" wx:if="{{errors.diastolicBp}}">{{errors.diastolicBp}}</text>
+          </view>
+
+          <view class="field">
+            <text class="field__label">空腹血糖（mmol/L）</text>
+            <input
+              class="input"
+              type="digit"
+              placeholder="选填，2–30"
+              value="{{form.fastingGlucoseMmol}}"
+              data-field="fastingGlucoseMmol"
+              bindinput="onInput"
+            />
+            <text class="field-error" wx:if="{{errors.fastingGlucoseMmol}}">{{errors.fastingGlucoseMmol}}</text>
+          </view>
+
+          <view class="field">
+            <view class="switch-row">
+              <view class="switch-row__text">
+                <text class="field__label">进食行为自述（选填）</text>
+                <text class="muted">曾被专业人员提示存在进食行为困扰</text>
+              </view>
+              <switch
+                checked="{{form.eatingDisorder}}"
+                color="#0f766e"
+                data-field="eatingDisorder"
+                bindchange="onSwitch"
+              />
+            </view>
+            <text class="field__hint">仅用于安全提示，不做任何诊断。</text>
+          </view>
+        </block>
+
+        <button class="ghost-button" wx:if="{{!showEnhanced}}" bindtap="skipEnhanced">
+          跳过增强画像，直接保存
+        </button>
+      </view>
+    </block>
+
+    <view wx:if="{{submitError}}" class="card error-card">
+      <text class="error-text">{{submitError}}</text>
+    </view>
+    <view wx:if="{{errors._form}}" class="card error-card">
+      <text class="error-text">{{errors._form}}</text>
+    </view>
+
+    <!-- 固定免责声明：不可关闭、不可折叠 -->
+    <view class="disclaimer">
+      <text class="disclaimer__title">非医疗诊断提示</text>
+      <text class="disclaimer__text">{{disclaimer}}</text>
+    </view>
+
+    <view class="footer-space"></view>
+  </block>
+</view>
+
+<view wx:if="{{!loading && !blocked && !loadError}}" class="footer">
+  <button wx:if="{{step > 1}}" class="footer-button" bindtap="goPrev">上一步</button>
+  <button wx:if="{{step < 3}}" class="footer-button footer-button--primary" bindtap="goNext">下一步</button>
+  <button
+    wx:else
+    class="footer-button footer-button--primary"
+    bindtap="onSubmit"
+    loading="{{submitting}}"
+    disabled="{{submitting}}"
+  >{{mode === 'edit' ? '保存画像' : '完成建档'}}</button>
+</view>

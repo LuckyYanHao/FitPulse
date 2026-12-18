@@ -1,4 +1,4 @@
-const { getHealth } = require('../../utils/request');
+const { getHealth, getMyProfile } = require('../../utils/request');
 
 Page({
   data: {
@@ -52,5 +52,54 @@ Page({
 
   goPlan() {
     wx.navigateTo({ url: '/pages/plan/plan' });
+  },
+
+  goProfile() {
+    wx.navigateTo({ url: '/pages/profile/profile' });
+  },
+
+  /** 已建档则直接查看画像结果，未建档引导进入建档页 */
+  openProfile() {
+    wx.showLoading({ title: '读取画像…', mask: true });
+    getMyProfile()
+      .then(function (res) {
+        wx.hideLoading();
+        if (res.statusCode === 200 && res.data && res.data.id) {
+          wx.navigateTo({
+            url:
+              '/pages/profile-result/profile-result?id=' +
+              encodeURIComponent(res.data.id) +
+              '&mode=edit',
+          });
+          return;
+        }
+        if (res.statusCode === 404) {
+          wx.showModal({
+            title: '尚未建档',
+            content: '请先完成健康画像建档，再查看画像结果。',
+            confirmText: '去建档',
+            success(modalRes) {
+              if (modalRes.confirm) {
+                wx.navigateTo({ url: '/pages/profile/profile' });
+              }
+            },
+          });
+          return;
+        }
+        const error = (res.data && res.data.error) || {};
+        if (res.statusCode === 401) {
+          wx.showModal({
+            title: '身份校验失败',
+            content: '请确认 API 已以 AUTH_MODE=header 启动后重试。',
+            showCancel: false,
+          });
+          return;
+        }
+        wx.showToast({ title: error.message || '读取失败，请稍后重试', icon: 'none' });
+      })
+      .catch(function (error) {
+        wx.hideLoading();
+        wx.showToast({ title: '网络异常：' + error.message, icon: 'none' });
+      });
   },
 });

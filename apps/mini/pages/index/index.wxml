@@ -10,6 +10,15 @@
   </view>
 
   <view class="card">
+    <view class="title">健康画像</view>
+    <text class="muted">
+      3 步完成必填建档，健康史与增强画像可按需填写；风险标记与免责声明由服务端下发。
+    </text>
+    <button class="primary-button" bindtap="goProfile">开始建档</button>
+    <button class="ghost-button" bindtap="openProfile">查看我的画像</button>
+  </view>
+
+  <view class="card">
     <view class="title">探针明细</view>
     <view class="row">
       <text class="muted">服务标识</text>

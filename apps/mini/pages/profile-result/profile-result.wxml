@@ -1,0 +1,116 @@
+<view class="container">
+  <view wx:if="{{loading}}" class="state">正在读取画像…</view>
+
+  <block wx:elif="{{error}}">
+    <view class="card error-card">
+      <view class="title">画像读取失败</view>
+      <text class="error-text">{{error}}</text>
+      <button class="primary-button" bindtap="retry">重新读取</button>
+      <button wx:if="{{errorCode === 'PROFILE_NOT_FOUND'}}" class="ghost-button" bindtap="goCreate">
+        去完成建档
+      </button>
+      <button class="ghost-button" bindtap="goHome">返回首页</button>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view class="card hero">
+      <view class="hero__badge">{{mode === 'edit' ? '画像已更新' : '建档完成'}}</view>
+      <view class="title">{{mode === 'edit' ? '你的健康画像已更新' : '你的健康画像已建档'}}</view>
+      <text class="muted">
+        画像将用于生成个性化训练计划；风险标记由服务端规则生成，端侧不参与判定。
+      </text>
+      <view class="hero__meta">当前版本 v{{version}} · 更新于 {{updatedAt}}</view>
+    </view>
+
+    <view class="card">
+      <view class="section-title">风险标记与建议</view>
+      <view wx:if="{{riskCount === 0}}" class="empty-risk">
+        <text>未命中风险标记</text>
+        <text class="muted">可继续建档流程；训练中如出现不适应及时停止。</text>
+      </view>
+
+      <view wx:for="{{riskFlags}}" wx:key="code" class="risk-item risk-item--{{item.severityClass}}">
+        <view class="risk-item__head">
+          <text class="risk-badge risk-badge--{{item.severityClass}}">{{item.severityLabel}}</text>
+          <text class="risk-item__label">{{item.label}}</text>
+        </view>
+        <text class="risk-item__message">{{item.message}}</text>
+        <text wx:if="{{item.requiresMedicalClearance}}" class="risk-item__tag">
+          高强度训练前需专业评估
+        </text>
+        <text wx:if="{{item.requiresGuardianConsent}}" class="risk-item__tag">
+          需监护人同意后方可生成计划
+        </text>
+      </view>
+
+      <view class="advice">
+        <text class="advice__title">行动建议</text>
+        <text class="advice__text">{{advice}}</text>
+        <text wx:if="{{needsMedicalClearance}}" class="advice__text">
+          上述标记仅用于限制训练强度与动作选择，不代表任何医学结论；请勿自行解除。
+        </text>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="section-title">画像摘要</view>
+      <view class="row">
+        <text class="muted">主目标</text>
+        <text>{{goalLabel}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">目标周期</text>
+        <text>{{goalCycleLabel}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">运动基础</text>
+        <text>{{experienceLabel}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">训练安排</text>
+        <text>{{scheduleText}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">身体数据</text>
+        <text class="row__value">{{bodyText}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">基础信息</text>
+        <text class="row__value">{{demographicsText}}</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="section-title">健康史（加密记录）</view>
+      <text class="muted">
+        以下仅显示是否填写与条数，不展示明文；修改请回到建档页重新填写。
+      </text>
+      <view wx:if="{{healthSummaryCount > 0}}" class="summary-list">
+        <view wx:for="{{healthSummary}}" wx:key="label" class="row">
+          <text class="muted">{{item.label}}</text>
+          <text>{{item.count}} 项</text>
+        </view>
+      </view>
+      <text wx:else class="muted">当前未记录健康史信息。</text>
+    </view>
+
+    <view class="card">
+      <view class="section-title">同意记录</view>
+      <text class="muted">{{consentText}}</text>
+      <text class="muted">同意版本以服务端记录为准；撤回与删除入口将在后续需求（R-PROFILE-002）提供。</text>
+    </view>
+
+    <view class="disclaimer">
+      <text class="disclaimer__title">非医疗诊断提示</text>
+      <text class="disclaimer__text">{{disclaimer}}</text>
+    </view>
+
+    <view class="footer-space"></view>
+  </block>
+</view>
+
+<view wx:if="{{!loading && !error}}" class="footer">
+  <button class="footer-button" bindtap="goHome">返回首页</button>
+  <button class="footer-button footer-button--primary" bindtap="goEdit">编辑画像</button>
+</view>
