@@ -76,6 +76,13 @@ export function ProfileSummary({
           label: '进食行为自述',
           value: health.eatingBehavior.selfReportedDisorder === true ? '已自述' : '未填写',
         },
+        {
+          label: '心血管症状',
+          value:
+            health.cardiovascularSymptoms.length === 0
+              ? '未填写'
+              : `${health.cardiovascularSymptoms.length} 项`,
+        },
       ]
     : [
         {
@@ -99,6 +106,12 @@ export function ProfileSummary({
         {
           label: '进食行为自述',
           value: health.eatingBehavior.present ? '已填写（已掩码）' : '未填写',
+        },
+        {
+          label: '心血管症状',
+          value: health.cardiovascularSymptoms.present
+            ? `${health.cardiovascularSymptoms.count ?? 0} 项（已掩码）`
+            : '未填写',
         },
       ];
 
@@ -132,6 +145,10 @@ export function ProfileSummary({
         <div>
           <dt>主目标</dt>
           <dd>{labelOf(GOAL_OPTIONS, profile.goal)}</dd>
+        </div>
+        <div>
+          <dt>目标周期</dt>
+          <dd>{profile.goalCycleWeeks === null ? '—' : `${profile.goalCycleWeeks} 周`}</dd>
         </div>
         <div>
           <dt>运动基础</dt>

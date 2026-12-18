@@ -24,6 +24,7 @@ const maskedProfile: ProfileView = {
   userId: '22222222-2222-4222-8222-222222222222',
   status: 'active',
   goal: 'fat_loss',
+  goalCycleWeeks: 8,
   experienceLevel: 'beginner',
   schedule: { sessionsPerWeek: 3, sessionMinutes: 45 },
   body: {
@@ -41,6 +42,7 @@ const maskedProfile: ProfileView = {
     vitals: { present: false },
     reproductive: { present: false },
     eatingBehavior: { present: false },
+    cardiovascularSymptoms: { present: true, count: 1 },
   },
   specialCategories: { present: false },
   riskFlags: [
@@ -74,6 +76,7 @@ const revealedProfile: ProfileView = {
     vitals: { systolicBp: null, diastolicBp: null, fastingGlucoseMmol: null },
     reproductive: { pregnancyStatus: null },
     eatingBehavior: { selfReportedDisorder: null },
+    cardiovascularSymptoms: ['chest_pain'],
   },
 };
 

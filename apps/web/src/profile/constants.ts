@@ -1,4 +1,5 @@
 import type {
+  CardiovascularSymptom,
   ConditionStatus,
   ExperienceLevel,
   Goal,
@@ -96,6 +97,25 @@ export const PREGNANCY_OPTIONS: ReadonlyArray<{ value: PregnancyStatus; label: s
   { value: 'pregnant', label: '孕期' },
   { value: 'postpartum', label: '产后恢复期' },
   { value: 'breastfeeding', label: '哺乳期' },
+];
+
+/** PRD F-HEALTH-03 心血管症状（S3 多选，契约 v1.1） */
+export const CARDIOVASCULAR_SYMPTOM_OPTIONS: ReadonlyArray<{
+  value: CardiovascularSymptom;
+  label: string;
+}> = [
+  { value: 'chest_pain', label: '胸痛' },
+  { value: 'chest_tightness', label: '胸闷' },
+  { value: 'palpitations', label: '心悸' },
+  { value: 'syncope', label: '晕厥' },
+  { value: 'exertional_dyspnea', label: '运动中呼吸困难' },
+];
+
+/** PRD F-GOAL-03 目标周期（周） */
+export const GOAL_CYCLE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '4', label: '4 周' },
+  { value: '8', label: '8 周' },
+  { value: '12', label: '12 周' },
 ];
 
 /** 慢病与手术史受控词表（code 与后端风险规则的受控词表对齐） */

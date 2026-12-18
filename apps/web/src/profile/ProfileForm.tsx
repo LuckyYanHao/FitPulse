@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import type {
+  CardiovascularSymptom,
   ConditionStatus,
   ConsentRecord,
   ExperienceLevel,
@@ -10,10 +11,12 @@ import type {
   Sex,
 } from '../api/profile';
 import {
+  CARDIOVASCULAR_SYMPTOM_OPTIONS,
   CONDITION_STATUS_OPTIONS,
   CONSENT_COPY,
   CONSENT_VERSIONS,
   EXPERIENCE_OPTIONS,
+  GOAL_CYCLE_OPTIONS,
   GOAL_OPTIONS,
   INJURY_AREA_OPTIONS,
   INJURY_STATUS_OPTIONS,
@@ -214,6 +217,21 @@ export function ProfileForm({
       ),
     }));
     clearErrors(['health.conditions']);
+  };
+
+  const toggleCardiovascularSymptom = (symptom: CardiovascularSymptom) => {
+    setValues((previous) => {
+      const exists = previous.cardiovascularSymptoms.includes(symptom);
+      const cardiovascularSymptoms = exists
+        ? previous.cardiovascularSymptoms.filter((item) => item !== symptom)
+        : [...previous.cardiovascularSymptoms, symptom];
+      return {
+        ...previous,
+        cardiovascularSymptoms,
+        healthNone: cardiovascularSymptoms.length > 0 ? false : previous.healthNone,
+      };
+    });
+    clearErrors(['health.cardiovascularSymptoms']);
   };
 
   const toggleInjury = (area: string) => {
@@ -548,6 +566,7 @@ export function ProfileForm({
                 fastingGlucose: '',
                 pregnancyStatus: '',
                 eatingDisorder: false,
+                cardiovascularSymptoms: [],
               }));
               clearErrors([
                 'health.conditions',
@@ -556,6 +575,7 @@ export function ProfileForm({
                 'health.vitals',
                 'health.reproductive',
                 'health.eatingBehavior',
+                'health.cardiovascularSymptoms',
                 'consent.sensitiveProcessingVersion',
               ]);
               return;
@@ -569,6 +589,39 @@ export function ProfileForm({
 
       {!values.healthNone ? (
         <>
+          <fieldset
+            className="field field--group"
+            id={fieldDomId('health.cardiovascularSymptoms')}
+            tabIndex={-1}
+          >
+            <legend className="field__label">
+              心血管症状
+              <span className="field__opt">多选</span>
+            </legend>
+            <p className="field__hint">
+              运动中或日常出现以下症状请如实勾选。命中任一项会触发高危风险标记，并阻断中高强度计划。
+            </p>
+            <div className="check-grid">
+              {CARDIOVASCULAR_SYMPTOM_OPTIONS.map((option) => (
+                <Checkbox
+                  key={option.value}
+                  id={fieldDomId(`cardio-${option.value}`)}
+                  checked={values.cardiovascularSymptoms.includes(option.value)}
+                  onChange={() => toggleCardiovascularSymptom(option.value)}
+                  label={option.label}
+                />
+              ))}
+            </div>
+            {errors['health.cardiovascularSymptoms'] ? (
+              <p className="field__error" role="alert">
+                {errors['health.cardiovascularSymptoms']}
+              </p>
+            ) : null}
+            {warnings['health.cardiovascularSymptoms'] ? (
+              <p className="field__warn">{warnings['health.cardiovascularSymptoms']}</p>
+            ) : null}
+          </fieldset>
+
           <fieldset
             className="field field--group"
             id={fieldDomId('health.conditions')}
@@ -818,6 +871,18 @@ export function ProfileForm({
 
       <div className="form-grid">
         <SelectField
+          id={fieldDomId('goalCycleWeeks')}
+          label="目标周期"
+          required
+          placeholder="请选择周期"
+          value={values.goalCycleWeeks}
+          options={GOAL_CYCLE_OPTIONS}
+          hint="PRD 必填；契约 v1.1 暂按选填受理，本页按必填校验"
+          error={errors.goalCycleWeeks}
+          onChange={(value) => setValue('goalCycleWeeks', value, ['goalCycleWeeks'])}
+        />
+
+        <SelectField
           id={fieldDomId('experienceLevel')}
           label="运动基础"
           required
@@ -868,8 +933,8 @@ export function ProfileForm({
 
       <p className="contract-note">
         <strong>说明：</strong>
-        PRD 的「目标周期」（F-GOAL-03）当前 API 契约未提供字段，本期不采集以避免静默丢弃数据，
-        将在计划生成阶段补充；「运动基础」为契约必填项，因此纳入简版必填。
+        目标周期（F-GOAL-03）在契约 v1.1 中为 4 / 8 / 12 周；为兼容存量数据服务端暂按选填受理，
+        本页按 PRD 要求作为必填校验。运动基础为契约必填项，同样纳入简版必填。
       </p>
 
       <Disclaimer />
@@ -939,7 +1004,7 @@ export function ProfileForm({
               );
             })}
           </ol>
-          <p className="muted">简版共 3 步，必填约 11 项；增强画像可跳过、可后补。</p>
+          <p className="muted">简版共 3 步，10 个必填字段 + 3 项同意；增强画像可跳过、可后补。</p>
         </aside>
 
         <div className="form-card">

@@ -1,9 +1,11 @@
 import type {
+  CardiovascularSymptom,
   ConditionStatus,
   ConsentInput,
   DemographicsInput,
   ExperienceLevel,
   Goal,
+  GoalCycleWeeks,
   HealthInput,
   InjuryStatus,
   MedicationInput,
@@ -61,8 +63,10 @@ export interface ProfileFormValues {
   fastingGlucose: string;
   pregnancyStatus: PregnancyStatus | '';
   eatingDisorder: boolean;
+  cardiovascularSymptoms: CardiovascularSymptom[];
 
   goal: Goal | '';
+  goalCycleWeeks: string;
   experienceLevel: ExperienceLevel | '';
   sessionsPerWeek: string;
   sessionMinutes: string;
@@ -92,8 +96,10 @@ export function createEmptyFormValues(): ProfileFormValues {
     fastingGlucose: '',
     pregnancyStatus: '',
     eatingDisorder: false,
+    cardiovascularSymptoms: [],
 
     goal: '',
+    goalCycleWeeks: '',
     experienceLevel: '',
     sessionsPerWeek: '',
     sessionMinutes: '',
@@ -151,7 +157,9 @@ export function initFormValues(profile: ProfileView): ProfileFormValues {
     fastingGlucose: toText(health?.vitals.fastingGlucoseMmol ?? null),
     pregnancyStatus: health?.reproductive.pregnancyStatus ?? '',
     eatingDisorder: health?.eatingBehavior.selfReportedDisorder === true,
+    cardiovascularSymptoms: health?.cardiovascularSymptoms ?? [],
     goal: profile.goal,
+    goalCycleWeeks: profile.goalCycleWeeks === null ? '' : String(profile.goalCycleWeeks),
     experienceLevel: profile.experienceLevel,
     sessionsPerWeek: String(profile.schedule.sessionsPerWeek),
     sessionMinutes: String(profile.schedule.sessionMinutes),
@@ -203,7 +211,8 @@ export function hasSensitiveContent(values: ProfileFormValues): boolean {
     parseNumber(values.diastolicBp) !== null ||
     parseNumber(values.fastingGlucose) !== null ||
     values.pregnancyStatus !== '' ||
-    values.eatingDisorder
+    values.eatingDisorder ||
+    values.cardiovascularSymptoms.length > 0
   );
 }
 
@@ -226,6 +235,7 @@ function buildHealthInput(values: ProfileFormValues): HealthInput {
       vitals: { systolicBp: null, diastolicBp: null, fastingGlucoseMmol: null },
       reproductive: { pregnancyStatus: null },
       eatingBehavior: { selfReportedDisorder: null },
+      cardiovascularSymptoms: [],
     };
   }
 
@@ -262,7 +272,16 @@ function buildHealthInput(values: ProfileFormValues): HealthInput {
     eatingBehavior: {
       selfReportedDisorder: values.eatingDisorder ? true : null,
     },
+    cardiovascularSymptoms: values.cardiovascularSymptoms,
   };
+}
+
+function parseGoalCycleWeeks(value: string): GoalCycleWeeks | null {
+  const parsed = parseNumber(value);
+  if (parsed === 4 || parsed === 8 || parsed === 12) {
+    return parsed;
+  }
+  return null;
 }
 
 function buildBodyInput(values: ProfileFormValues) {
@@ -296,6 +315,7 @@ export function buildCreateInput(values: ProfileFormValues): ProfileCreateInput 
 
   const input: ProfileCreateInput = {
     goal: values.goal as Goal,
+    goalCycleWeeks: parseGoalCycleWeeks(values.goalCycleWeeks),
     experienceLevel: values.experienceLevel as ExperienceLevel,
     schedule: {
       sessionsPerWeek: Number(values.sessionsPerWeek),
@@ -330,6 +350,7 @@ export function buildUpdateInput(
   const input: ProfileUpdateInput = {
     version,
     goal: values.goal as Goal,
+    goalCycleWeeks: parseGoalCycleWeeks(values.goalCycleWeeks),
     experienceLevel: values.experienceLevel as ExperienceLevel,
     schedule: {
       sessionsPerWeek: Number(values.sessionsPerWeek),
@@ -367,6 +388,7 @@ export interface CompletenessParts {
   weightKg: string;
   healthAnswered: boolean;
   goal: string;
+  goalCycleWeeks: string;
   experienceLevel: string;
   sessionsPerWeek: string;
   sessionMinutes: string;
@@ -388,7 +410,7 @@ export interface Completeness {
   optionalTotal: number;
 }
 
-const REQUIRED_TOTAL = 9;
+const REQUIRED_TOTAL = 10;
 const OPTIONAL_TOTAL = 8;
 
 /** 画像完整度：简版必填占 60 分，增强字段占 40 分（规则可解释、可单测） */
@@ -400,6 +422,7 @@ export function computeCompleteness(parts: CompletenessParts): Completeness {
     parts.weightKg,
     parts.healthAnswered ? 'yes' : '',
     parts.goal,
+    parts.goalCycleWeeks,
     parts.experienceLevel,
     parts.sessionsPerWeek,
     parts.sessionMinutes,
@@ -435,6 +458,7 @@ export function completenessFromValues(values: ProfileFormValues): Completeness 
     weightKg: values.weightKg,
     healthAnswered: values.healthNone || hasSensitiveContent(values),
     goal: values.goal,
+    goalCycleWeeks: values.goalCycleWeeks,
     experienceLevel: values.experienceLevel,
     sessionsPerWeek: values.sessionsPerWeek,
     sessionMinutes: values.sessionMinutes,
@@ -479,6 +503,7 @@ export function completenessFromProfile(profile: ProfileView): Completeness {
     weightKg: profile.body.weightKg === null ? '' : String(profile.body.weightKg),
     healthAnswered: true,
     goal: profile.goal,
+    goalCycleWeeks: profile.goalCycleWeeks === null ? '' : String(profile.goalCycleWeeks),
     experienceLevel: profile.experienceLevel,
     sessionsPerWeek: String(profile.schedule.sessionsPerWeek),
     sessionMinutes: String(profile.schedule.sessionMinutes),
@@ -508,7 +533,9 @@ export const FIELD_KEYS = [
   'health.vitals',
   'health.reproductive',
   'health.eatingBehavior',
+  'health.cardiovascularSymptoms',
   'goal',
+  'goalCycleWeeks',
   'experienceLevel',
   'schedule.sessionsPerWeek',
   'schedule.sessionMinutes',
@@ -560,7 +587,12 @@ export function fieldStep(key: string): StepKey | 'consent' | null {
   if (key === 'consent.guardianConsentVersion') {
     return 'basics';
   }
-  if (key === 'goal' || key === 'experienceLevel' || key.startsWith('schedule.')) {
+  if (
+    key === 'goal' ||
+    key === 'goalCycleWeeks' ||
+    key === 'experienceLevel' ||
+    key.startsWith('schedule.')
+  ) {
     return 'goal';
   }
   return null;

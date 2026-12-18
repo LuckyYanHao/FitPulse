@@ -274,8 +274,8 @@ export function ProfilePage() {
         <div>
           <h1>健康画像</h1>
           <p className="muted">
-            R-PROFILE-001 · 分步建档与编辑，简版必填约 11
-            项；健康数据单独同意与风险提示为合规必选项。
+            R-PROFILE-001 · 分步建档与编辑，10 个必填字段 + 3
+            项同意；健康数据单独同意与风险提示为合规必选项。
           </p>
         </div>
         <span className="stage-tag">阶段 1 · MVP</span>

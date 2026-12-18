@@ -31,6 +31,7 @@ function validValues(overrides: Partial<ProfileFormValues> = {}): ProfileFormVal
     weightKg: '62.5',
     healthNone: true,
     goal: 'fat_loss',
+    goalCycleWeeks: '8',
     experienceLevel: 'beginner',
     sessionsPerWeek: '3',
     sessionMinutes: '45',
@@ -160,11 +161,22 @@ describe('validateGoalStep', () => {
     expect(Object.keys(errors)).toEqual(
       expect.arrayContaining([
         'goal',
+        'goalCycleWeeks',
         'experienceLevel',
         'schedule.sessionsPerWeek',
         'schedule.sessionMinutes',
       ]),
     );
+  });
+
+  it('目标周期必须是 4 / 8 / 12 周', () => {
+    expect(validateGoalStep(validValues({ goalCycleWeeks: '' })).goalCycleWeeks).toContain(
+      '请选择目标周期',
+    );
+    expect(validateGoalStep(validValues({ goalCycleWeeks: '6' })).goalCycleWeeks).toContain(
+      '4 / 8 / 12',
+    );
+    expect(validateGoalStep(validValues({ goalCycleWeeks: '12' })).goalCycleWeeks).toBeUndefined();
   });
 
   it('每周天数与单次时长边界', () => {
@@ -202,6 +214,7 @@ describe('buildCreateInput', () => {
     const input = buildCreateInput(validValues());
 
     expect(input.goal).toBe('fat_loss');
+    expect(input.goalCycleWeeks).toBe(8);
     expect(input.experienceLevel).toBe('beginner');
     expect(input.schedule).toEqual({ sessionsPerWeek: 3, sessionMinutes: 45 });
     expect(input.body).toMatchObject({ heightCm: 168, weightKg: 62.5, bodyFatPct: null });
@@ -256,12 +269,25 @@ describe('buildCreateInput', () => {
     expect(input.health?.reproductive?.pregnancyStatus).toBeNull();
   });
 
+  it('心血管症状按契约枚举提交，并计入敏感数据同意', () => {
+    const input = buildCreateInput(
+      validValues({
+        healthNone: false,
+        cardiovascularSymptoms: ['chest_pain', 'exertional_dyspnea'],
+      }),
+    );
+
+    expect(input.health?.cardiovascularSymptoms).toEqual(['chest_pain', 'exertional_dyspnea']);
+    expect(input.consent.sensitiveProcessingVersion).toBe(CONSENT_VERSIONS.sensitiveProcessing);
+  });
+
   it('勾选「以上皆无」后忽略隐藏的健康史字段', () => {
     const input = buildCreateInput(
       validValues({
         healthNone: true,
         conditions: [{ code: 'hypertension', status: 'active', note: '', sinceYear: null }],
         medications: [{ name: '示例药物', note: '' }],
+        cardiovascularSymptoms: ['chest_pain'],
       }),
     );
     expect(input.health).toBeUndefined();
@@ -302,6 +328,7 @@ describe('initFormValues', () => {
       userId: 'u1',
       status: 'active',
       goal: 'rehabilitation',
+      goalCycleWeeks: 12,
       experienceLevel: 'none',
       schedule: { sessionsPerWeek: 2, sessionMinutes: 30 },
       body: {
@@ -319,6 +346,7 @@ describe('initFormValues', () => {
         vitals: { systolicBp: 132, diastolicBp: 84, fastingGlucoseMmol: null },
         reproductive: { pregnancyStatus: null },
         eatingBehavior: { selfReportedDisorder: null },
+        cardiovascularSymptoms: ['palpitations'],
       },
       specialCategories: { present: false },
       riskFlags: [],
@@ -343,6 +371,8 @@ describe('initFormValues', () => {
     expect(values.systolicBp).toBe('132');
     expect(values.healthNone).toBe(false);
     expect(values.acceptSensitive).toBe(true);
+    expect(values.goalCycleWeeks).toBe('12');
+    expect(values.cardiovascularSymptoms).toEqual(['palpitations']);
     expect(values.sessionsPerWeek).toBe('2');
   });
 });
@@ -369,6 +399,8 @@ describe('服务端字段错误归一化', () => {
     expect(fieldStep('consent.sensitiveProcessingVersion')).toBe('health');
     expect(fieldStep('consent.dataProcessingVersion')).toBe('consent');
     expect(fieldStep('consent.guardianConsentVersion')).toBe('basics');
+    expect(fieldStep('goalCycleWeeks')).toBe('goal');
+    expect(fieldStep('health.cardiovascularSymptoms')).toBe('health');
     expect(fieldStep('schedule.sessionMinutes')).toBe('goal');
     expect(fieldStep('unexpected')).toBeNull();
   });

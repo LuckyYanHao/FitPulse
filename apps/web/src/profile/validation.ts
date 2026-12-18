@@ -1,3 +1,4 @@
+import { GOAL_CYCLE_WEEKS } from '../api/profile';
 import { AGE_RANGE, CONDITION_OPTIONS, HEIGHT_RANGE, WEIGHT_RANGE } from './constants';
 import type { StepKey } from './constants';
 import {
@@ -185,6 +186,14 @@ export function validateGoalStep(values: ProfileFormValues): FormErrors {
   if (!values.goal) {
     errors.goal = '请选择主目标';
   }
+
+  const cycle = parseNumber(values.goalCycleWeeks);
+  if (cycle === null) {
+    errors.goalCycleWeeks = '请选择目标周期';
+  } else if (!(GOAL_CYCLE_WEEKS as readonly number[]).includes(cycle)) {
+    errors.goalCycleWeeks = '目标周期应为 4 / 8 / 12 周之一';
+  }
+
   if (!values.experienceLevel) {
     errors.experienceLevel = '请选择运动基础';
   }
@@ -290,11 +299,15 @@ export function collectWarnings(values: ProfileFormValues): FormWarnings {
     }
   }
 
-  const hasCardio =
+  const hasCardioCondition =
     !values.healthNone && values.conditions.some((item) => CARDIOVASCULAR_CODES.has(item.code));
-  if (hasCardio) {
+  if (hasCardioCondition) {
     warnings['health.conditions'] =
       '已选择心血管相关情况：保存后将生成高危风险标记，并阻断中高强度计划生成';
+  }
+  if (!values.healthNone && values.cardiovascularSymptoms.length > 0) {
+    warnings['health.cardiovascularSymptoms'] =
+      '心血管症状属于高危因素，将阻断中高强度计划，请先咨询医生';
   }
 
   if (

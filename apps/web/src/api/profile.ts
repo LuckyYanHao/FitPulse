@@ -36,6 +36,20 @@ export const PREGNANCY_STATUSES = [
 ] as const;
 export type PregnancyStatus = (typeof PREGNANCY_STATUSES)[number];
 
+/** PRD F-HEALTH-03 心血管症状（S3 多选）；命中任一项触发高危风险标记 */
+export const CARDIOVASCULAR_SYMPTOMS = [
+  'chest_pain',
+  'chest_tightness',
+  'palpitations',
+  'syncope',
+  'exertional_dyspnea',
+] as const;
+export type CardiovascularSymptom = (typeof CARDIOVASCULAR_SYMPTOMS)[number];
+
+/** PRD F-GOAL-03 目标周期（周） */
+export const GOAL_CYCLE_WEEKS = [4, 8, 12] as const;
+export type GoalCycleWeeks = (typeof GOAL_CYCLE_WEEKS)[number];
+
 export type RiskSeverity = 'info' | 'caution' | 'high';
 
 export type RiskCode =
@@ -118,6 +132,7 @@ export interface HealthRevealed {
   vitals: Vitals;
   reproductive: Reproductive;
   eatingBehavior: EatingBehavior;
+  cardiovascularSymptoms: CardiovascularSymptom[];
 }
 
 export interface SensitiveCount {
@@ -137,6 +152,7 @@ export interface HealthMasked {
   vitals: SensitivePresence;
   reproductive: SensitivePresence;
   eatingBehavior: SensitivePresence;
+  cardiovascularSymptoms: SensitiveCount;
 }
 
 export type HealthView = HealthMasked | HealthRevealed;
@@ -153,6 +169,7 @@ export interface ProfileView {
   userId: string;
   status: 'active' | 'archived';
   goal: Goal;
+  goalCycleWeeks: GoalCycleWeeks | null;
   experienceLevel: ExperienceLevel;
   schedule: Schedule;
   body: BodyMetrics;
@@ -199,6 +216,7 @@ export interface HealthInput {
   vitals?: VitalsInput | null;
   reproductive?: Reproductive | null;
   eatingBehavior?: EatingBehavior | null;
+  cardiovascularSymptoms?: CardiovascularSymptom[] | null;
 }
 
 export interface BodyMetricsInput {
@@ -222,6 +240,7 @@ export interface ConsentInput {
 
 export interface ProfileCreateInput {
   goal: Goal;
+  goalCycleWeeks?: GoalCycleWeeks | null;
   experienceLevel: ExperienceLevel;
   schedule: Schedule;
   body?: BodyMetricsInput;
@@ -234,6 +253,7 @@ export interface ProfileCreateInput {
 export interface ProfileUpdateInput {
   version: number;
   goal?: Goal;
+  goalCycleWeeks?: GoalCycleWeeks | null;
   experienceLevel?: ExperienceLevel;
   schedule?: Schedule;
   body?: BodyMetricsInput | null;

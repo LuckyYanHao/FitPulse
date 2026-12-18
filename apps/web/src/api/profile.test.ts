@@ -15,6 +15,7 @@ function profileFixture(): ProfileView {
     userId: USER_ID,
     status: 'active',
     goal: 'fat_loss',
+    goalCycleWeeks: 8,
     experienceLevel: 'beginner',
     schedule: { sessionsPerWeek: 3, sessionMinutes: 45 },
     body: {
@@ -32,6 +33,7 @@ function profileFixture(): ProfileView {
       vitals: { present: false },
       reproductive: { present: false },
       eatingBehavior: { present: false },
+      cardiovascularSymptoms: { present: false, count: 0 },
     },
     specialCategories: { present: false },
     riskFlags: [],
@@ -95,6 +97,7 @@ describe('createProfile', () => {
 
     const input = {
       goal: 'fat_loss' as const,
+      goalCycleWeeks: 8 as const,
       experienceLevel: 'beginner' as const,
       schedule: { sessionsPerWeek: 3, sessionMinutes: 45 },
       body: { heightCm: 168, weightKg: 62.5 },
@@ -111,6 +114,7 @@ describe('createProfile', () => {
     expect((init?.headers as Record<string, string>)['X-User-Id']).toBe(USER_ID);
     expect(JSON.parse(String(init?.body))).toMatchObject({
       goal: 'fat_loss',
+      goalCycleWeeks: 8,
       schedule: { sessionsPerWeek: 3 },
     });
     expect(result.version).toBe(1);

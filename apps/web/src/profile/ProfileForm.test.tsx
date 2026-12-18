@@ -15,6 +15,7 @@ function editValues(overrides: Partial<ProfileFormValues> = {}): ProfileFormValu
     weightKg: '62.5',
     healthNone: true,
     goal: 'fat_loss',
+    goalCycleWeeks: '8',
     experienceLevel: 'beginner',
     sessionsPerWeek: '3',
     sessionMinutes: '45',
@@ -137,10 +138,12 @@ describe('ProfileForm 建档流程', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '完成建档' }));
     expect(screen.getByText('请选择主目标')).toBeTruthy();
+    expect(screen.getByText('请选择目标周期')).toBeTruthy();
     expect(screen.getByText('请选择运动基础')).toBeTruthy();
     expect(onSubmit).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('radio', { name: /减脂/ }));
+    fireEvent.change(screen.getByLabelText(/目标周期/), { target: { value: '8' } });
     fireEvent.change(screen.getByLabelText(/运动基础/), { target: { value: 'beginner' } });
     fireEvent.change(screen.getByLabelText(/每周可训练天数/), { target: { value: '3' } });
     fireEvent.change(screen.getByLabelText(/单次可用时长/), { target: { value: '45' } });
@@ -149,8 +152,25 @@ describe('ProfileForm 建档流程', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     const submitted = onSubmit.mock.calls[0]?.[0] as ProfileFormValues;
     expect(submitted.goal).toBe('fat_loss');
+    expect(submitted.goalCycleWeeks).toBe('8');
     expect(submitted.healthNone).toBe(true);
     expect(submitted.acceptSensitive).toBe(true);
+  });
+
+  it('心血管症状在健康史步骤多选，并提示高危风险', () => {
+    renderCreate();
+    passConsentStep();
+    fillBasicsStep();
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '胸痛' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '运动中呼吸困难' }));
+
+    expect(screen.getByText(/心血管症状属于高危因素/)).toBeTruthy();
+    expect((screen.getByRole('checkbox', { name: '胸痛' }) as HTMLInputElement).checked).toBe(true);
+    expect(
+      (screen.getByRole('checkbox', { name: '运动中呼吸困难' }) as HTMLInputElement).checked,
+    ).toBe(true);
   });
 });
 
