@@ -13,6 +13,7 @@ function buildProfile(overrides: Partial<Profile> = {}): Profile {
     userId: '22222222-2222-4222-8222-222222222222',
     status: 'active',
     goal: 'fat_loss',
+    goalCycleWeeks: 12,
     experienceLevel: 'beginner',
     schedule: { sessionsPerWeek: 3, sessionMinutes: 45 },
     body: { ...createEmptyBodyMetrics(), heightCm: 170, weightKg: 65 },
@@ -22,6 +23,7 @@ function buildProfile(overrides: Partial<Profile> = {}): Profile {
       conditions: [{ code: 'hypertension', status: 'active', sinceYear: 2020, note: '示例备注' }],
       medications: [{ name: '示例药物', note: null }],
       vitals: { systolicBp: 128, diastolicBp: 82, fastingGlucoseMmol: null },
+      cardiovascularSymptoms: ['chest_pain'],
     },
     specialCategories: { ...createEmptySpecialCategories(), mentalHealthCodes: ['anxiety'] },
     consent: {
@@ -49,8 +51,10 @@ describe('presentProfile', () => {
       vitals: { present: true },
       reproductive: { present: false },
       eatingBehavior: { present: false },
+      cardiovascularSymptoms: { present: true, count: 1 },
     });
     expect(JSON.stringify(view)).not.toContain('hypertension');
+    expect(JSON.stringify(view)).not.toContain('chest_pain');
     expect(JSON.stringify(view)).not.toContain('示例备注');
     expect(JSON.stringify(view)).not.toContain('示例药物');
   });
@@ -74,6 +78,7 @@ describe('presentProfile', () => {
       vitals: { systolicBp: 128, diastolicBp: 82, fastingGlucoseMmol: null },
       reproductive: { pregnancyStatus: null },
       eatingBehavior: { selfReportedDisorder: null },
+      cardiovascularSymptoms: ['chest_pain'],
     });
   });
 
@@ -83,5 +88,6 @@ describe('presentProfile', () => {
     expect(view.disclaimer).toBe('本画像仅用于训练计划生成与安全提示，不构成医疗诊断或治疗建议。');
     expect(view.version).toBe(2);
     expect(view.body.heightCm).toBe(170);
+    expect(view.goalCycleWeeks).toBe(12);
   });
 });

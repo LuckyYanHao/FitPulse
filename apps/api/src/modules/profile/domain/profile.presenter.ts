@@ -19,6 +19,7 @@ export type HealthMaskedView = {
   vitals: SensitivityPresenceView;
   reproductive: SensitivityPresenceView;
   eatingBehavior: SensitivityPresenceView;
+  cardiovascularSymptoms: SensitiveCountView;
 };
 
 export type HealthRevealedView = {
@@ -32,6 +33,7 @@ export type HealthRevealedView = {
   };
   reproductive: { pregnancyStatus: string | null };
   eatingBehavior: { selfReportedDisorder: boolean | null };
+  cardiovascularSymptoms: string[];
 };
 
 /** 对外响应：S4 只给 present，永不返回明文 */
@@ -40,6 +42,7 @@ export interface ProfileView {
   userId: string;
   status: Profile['status'];
   goal: Profile['goal'];
+  goalCycleWeeks: Profile['goalCycleWeeks'];
   experienceLevel: Profile['experienceLevel'];
   schedule: Profile['schedule'];
   body: Profile['body'];
@@ -60,6 +63,7 @@ export function presentProfile(profile: Profile, includeSensitive: boolean): Pro
     userId: profile.userId,
     status: profile.status,
     goal: profile.goal,
+    goalCycleWeeks: profile.goalCycleWeeks,
     experienceLevel: profile.experienceLevel,
     schedule: profile.schedule,
     body: profile.body,
@@ -84,6 +88,10 @@ function maskHealth(profile: Profile): HealthMaskedView {
     vitals: { present: hasVitals(profile) },
     reproductive: { present: health.reproductive.pregnancyStatus !== null },
     eatingBehavior: { present: health.eatingBehavior.selfReportedDisorder !== null },
+    cardiovascularSymptoms: {
+      present: health.cardiovascularSymptoms.length > 0,
+      count: health.cardiovascularSymptoms.length,
+    },
   };
 }
 
@@ -100,6 +108,7 @@ function revealHealth(profile: Profile): HealthRevealedView {
     },
     reproductive: { pregnancyStatus: health.reproductive.pregnancyStatus },
     eatingBehavior: { selfReportedDisorder: health.eatingBehavior.selfReportedDisorder },
+    cardiovascularSymptoms: health.cardiovascularSymptoms,
   };
 }
 

@@ -146,3 +146,15 @@
 2. 密钥托管方案（KMS / Vault / 云密钥管理）与轮换周期；当前仅环境变量注入。
 3. 生产鉴权上线时间点；在此之前生产环境保持 `AUTH_MODE=jwt`（拒绝请求）是否符合发布策略。
 4. S3/S4 分级是否与安全工程师的分级规范一致（本 ADR 第 7 节为后端初版，待评审定稿）。
+
+## 11. 变更记录
+
+### 2026-12-18 · R-PROFILE-002 契约缺口补齐（兼容性变更）
+
+- **新增 S3 字段** `health.cardiovascularSymptoms`（PRD F-HEALTH-03），随 S3 整体加密存于
+  `profiles.sensitive_payload`，**不新增明文列**（避免症状泄露）；旧 payload 缺该键时回退为空数组。
+- **新增 S2 字段** `profiles.goal_cycle_weeks`（PRD F-GOAL-03，4/8/12，可为 NULL），迁移 `0004` 增加列与 CHECK 约束。
+- **安全语义**：任一症状命中即产出 `RISK_CARDIOVASCULAR_HISTORY`（high，`requiresMedicalClearance=true`），
+  与心血管病史合并为同一风险码、不重复标记，供计划模块阻断高强度训练。
+- **兼容策略**：两个字段均为选填，已有字段不改名、不改语义；`goalCycleWeeks` 是否按 PRD 收敛为必填待产品确认。
+- 细节见 [R-PROFILE-002-契约补齐说明.md](./R-PROFILE-002-契约补齐说明.md)。
