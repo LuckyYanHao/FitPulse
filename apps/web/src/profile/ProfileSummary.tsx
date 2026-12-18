@@ -148,7 +148,10 @@ export function ProfileSummary({
           <span className="muted">更新于 {formatDateTime(profile.updatedAt)}</span>
         </div>
         <div className="summary__actions">
-          <button type="button" className="button button--primary" onClick={onEdit} disabled={busy}>
+          <a className="button button--primary" href="#/plan">
+            训练计划
+          </a>
+          <button type="button" className="button button--ghost" onClick={onEdit} disabled={busy}>
             编辑画像
           </button>
           <button type="button" className="button button--ghost" onClick={onReload} disabled={busy}>

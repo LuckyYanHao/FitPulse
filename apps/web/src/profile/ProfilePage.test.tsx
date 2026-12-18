@@ -127,6 +127,7 @@ describe('ProfilePage 页面态', () => {
 
     expect(await screen.findByRole('button', { name: '编辑画像' })).toBeTruthy();
     expect(screen.getByText(/已记录心血管相关健康标记/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: '训练计划' }).getAttribute('href')).toBe('#/plan');
 
     fireEvent.click(screen.getByRole('button', { name: '编辑画像' }));
 

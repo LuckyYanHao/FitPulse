@@ -1,11 +1,19 @@
 import { useEffect, useState } from 'react';
 import { HealthDashboard } from './health/HealthDashboard';
+import { PlanPage } from './plan/PlanPage';
 import { ProfilePage } from './profile/ProfilePage';
 
-type Route = 'health' | 'profile';
+type Route = 'health' | 'profile' | 'plan';
 
 function resolveRoute(hash: string): Route {
-  return hash.replace(/^#\/?/, '').toLowerCase().startsWith('profile') ? 'profile' : 'health';
+  const path = hash.replace(/^#\/?/, '').toLowerCase();
+  if (path.startsWith('profile')) {
+    return 'profile';
+  }
+  if (path.startsWith('plan')) {
+    return 'plan';
+  }
+  return 'health';
 }
 
 export default function App() {
@@ -47,12 +55,23 @@ export default function App() {
           >
             健康画像
           </a>
+          <a
+            className={`tab${route === 'plan' ? ' is-active' : ''}`}
+            href="#/plan"
+            aria-current={route === 'plan' ? 'page' : undefined}
+          >
+            训练计划
+          </a>
         </nav>
 
         <span className="stage-tag">阶段 1 · MVP</span>
       </header>
 
-      <main className="content">{route === 'profile' ? <ProfilePage /> : <HealthDashboard />}</main>
+      <main className="content">
+        {route === 'profile' ? <ProfilePage /> : null}
+        {route === 'plan' ? <PlanPage /> : null}
+        {route === 'health' ? <HealthDashboard /> : null}
+      </main>
     </div>
   );
 }
