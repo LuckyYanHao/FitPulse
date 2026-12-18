@@ -8,8 +8,9 @@
 | 评审基线 | `main@d864368`（PRD 与契约同一基线） |
 | 评审人 | 安全工程师 |
 | 评审日期 | 2026-12-18 |
-| 文档版本 | v1.0 |
-| 评审结论 | **有条件通过**：安全骨架（fail-closed、服务端唯一实现、风险只读、LLM 不参与判定）成立，但存在 **6 项否决级阻断（B-01～B-06）**，未闭环前 **不得进入 Gate 3，不得据本文阈值编码上生产** |
+| 文档版本 | v1.1（v1.0 评审；v1.1 增补规则落地状态与 `rules-v1` 校验方式） |
+| 评审结论 | **有条件通过**：安全骨架（fail-closed、服务端唯一实现、风险只读、LLM 不参与判定）成立，但存在 **6 项否决级阻断（B-01～B-06）**，未闭环前 **不得进入 Gate 3，不得据本文阈值编码上生产**。v1.1：B-02/B-03 已落为可执行规则 [rules-v1.json](./rules-v1.json)，其余 4 项仍需按 §14 闭环 |
+| 规则产出 | [rules-v1.json](./rules-v1.json)（可执行规则集）、[rules-v1.schema.json](./rules-v1.schema.json)（结构校验） |
 
 > 本文只做评审与基线定义，不含实现方案代码。所有数值均为**工程保守建议，不构成医学结论**；涉及医学判断的阈值须由专业人员复核后写入 `rules-v1`。
 
@@ -262,7 +263,7 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 
 | 字段 | 建议语义（唯一解释） |
 | :--- | :--- |
-| `requiresMedicalClearance=true` | **在获得专业医疗许可前，不得生成任何中高强度内容**（不是"整份计划不可生成"）。命中即 `restrictionLevel ≥ caution`，且 `allowModerate=false`。 |
+| `requiresMedicalClearance=true` | **获得专业医疗许可前，不得安排高强度内容**（RPE>6 或 >75% HRmax，或 HIIT、冲刺、最大重量、%1RM、力竭），并须展示就医提示；restrictionLevel 由该码显式值决定，不做隐含推导。**不代表整份计划不可生成，也不代表可放宽码级 `maxRpe`**（v1.1 澄清：v1.0 表述为"不得生成任何中高强度"，与代谢/呼吸/伤病码 `RPE≤6` 冲突，已按 `rules-v1` 语义修正）。 |
 | `requiresMedicalClearance=false` | **不表示安全**，仅表示"该标记本身不要求医疗许可"；强度仍受该码专属规则约束（如未成年）。规则引擎**不得**以该字段为 false 推导可放宽。 |
 | `requiresGuardianConsent=true` | 生成前必须存在 `guardianConsentVersion`，否则 409，服务端强制。 |
 | 缺失 `riskFlags` | 视为"风险未评估"，fail-closed，409 `RISK_EVALUATION_MISSING`（IN-06）。 |
@@ -273,9 +274,9 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 | :--- | :--- | :--- |
 | `none` | 无任何 caution/high 码 | 无横幅 |
 | `caution` | 任一 caution 码，或仅有 `vitals` 异常 | 顶部提示横幅 + 1 条依据 |
-| `medical_clearance_required` | 任一 `requiresMedicalClearance=true`，或 `goal=rehabilitation` | 强制横幅 + 就医提示 + 依据；阶段 1 无解锁入口 |
+| `medical_clearance_required` | 码级显式标注为 MCR 的码（心血管、孕产、术后、S4），或 `goal=rehabilitation`（B-04 保守口径） | 强制横幅 + 就医提示 + 依据；阶段 1 无解锁入口 |
 
-> 现有 PRD 仅在 SR-CV-01 提到 `medical_clearance_required`，且 8.7 示例把 `RISK_CARDIOVASCULAR_HISTORY` 写成 `restrictionLevel: caution` 同时 `maxRpe: 4`，与 9.3 冲突，属**文档内自相矛盾**，须修正（见 §15 待确认）。
+> 现有 PRD 仅在 SR-CV-01 提到 `medical_clearance_required`，且 8.7 示例把 `RISK_CARDIOVASCULAR_HISTORY` 写成 `restrictionLevel: caution` 同时 `maxRpe: 4`，与 9.3 冲突，属**文档内自相矛盾**，须修正（见 §16 待确认）。
 
 ---
 
@@ -526,12 +527,43 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 
 ---
 
-## 14. 上线前必须闭环项（Gate 3 检查表）
+## 14. 规则落地状态（v1.1 增补）
+
+规则以 [rules-v1.json](./rules-v1.json) 发布（`rulesetVersion=rules-v1`，状态 `draft_for_security_review`），结构由 [rules-v1.schema.json](./rules-v1.schema.json) 校验；本表说明每条否决项的落地位置与剩余动作。
+
+| 否决项 | 落地位置（rules-v1） | 状态 | 剩余动作 |
+| :--- | :--- | :--- | :--- |
+| B-01 动作库安全标签 | `actionLibrary`（`requiredExerciseFields` 19 项、`safetyTagDefinitions` 21 个标签、`exerciseValidationChecks` EV-01～EV-10、`llmContraindicationPolicy.acceptFromLlm=false`） | **规则已闭环，数据待建** | 后端按字段建表并审核动作库；`safetyTags` 必须由服务端维护 |
+| B-02 风险码可执行约束 | `riskCodeRules`（11 码 × maxRpe/maxHrPct/maxPercent1RM/restrictionLevel/forbiddenTags/maxSessionsPerWeek/maxSessionMinutes/volumeFactor）、`merge`、`semantics` | **已闭环** | 写入 ADR-003 并做规则单测 |
+| B-03 fail-closed 覆盖 | `failClosed`（36 条）、`unknownProfiles`（4 类）、`injuryAreaPolicy.unknownArea` | **规则已闭环** | 后端实现条件 DSL；补齐 SEC-18/SEC-35 自动化 |
+| B-04 医生限制/术后周数 | `FC-35`（字段缺失不构成放行依据）、`RISK_POST_SURGERY.restrictionLevel=medical_clearance_required`、`goalRules.rehabilitation` | **仍未闭环（字段缺口）** | 契约 v1.2 补 `doctorRestriction` / `surgeryRecencyWeeks`；补齐前 Gate 3 不通过 |
+| B-05 riskFlags 完整性/时效 | `riskFlagIntegrity`（TTL 24h、`riskRulesetVersion`/`riskEvaluatedAt`、完整性规则、HMAC 摘要）、`cachePolicy`（key 含 ruleset/prompt 版本、`RULESET_CHANGED`）、`FC-14`～`FC-18`、`FC-32` | **规则已闭环，契约待补** | 画像契约补字段；缓存实现按 key 失效 |
+| B-06 文案与出站校验 | `textValidation`（8 类禁用表述、必要措辞、处置动作）、`promptOutbound`（字段白名单、4 类检测器、值泄露检查） | **规则已闭环，词表待定稿** | 法务定稿禁用词；接入生成流水线 |
+
+### 14.1 校验方式
+
+1. **结构校验（必过）**
+
+```bash
+python3 -m pip install --break-system-packages jsonschema
+python3 -m jsonschema -i docs/security/rules-v1.json docs/security/rules-v1.schema.json
+```
+
+   CI 等价命令：`check-jsonschema --schemafile docs/security/rules-v1.schema.json docs/security/rules-v1.json`。
+
+2. **语义校验（15 条，JSON Schema 无法表达）**：见 `rules-v1.schema.json` 的 `x-semanticChecks`，至少覆盖：11 码全覆盖且唯一、标签/内容枚举闭合、`explanationCode` 双向一致、`maxPercent1RM` 全为 null、MCR 码上限、failClosed 错误码与 HTTP 一致、缓存 key 含规则版本、`riskFlagIntegrity.ttlHours` 与 `FC-17` 一致、`actionLibrary` 禁止 LLM 自填禁忌、标签定义覆盖全部标签、禁用表述类别齐全、`merge.workedExamples` 与码级 min 合并一致。本次已用临时脚本逐条断言通过（脚本不入库，落地时转为测试用例）。
+3. **用例基线**：§12 的 60 条用例作为规则回归集；规则变更即全量回归（PRD 9.8-4）。
+
+> 规则集为 `draft_for_security_review`，未经 C-10 阈值定稿与 C-02 单测前不得接入生产流量。
+
+---
+
+## 15. 上线前必须闭环项（Gate 3 检查表）
 
 | 编号 | 闭环项 | 对应问题 | 责任方 | 验收证据 |
 | :--- | :--- | :--- | :--- | :--- |
 | C-01 | 动作库安全标签 schema 定稿（含 `loaded`/`impact`/`supine`/`abdominalPressure`/`valsalva`/`equipment`/`minExperience`/`contraindicationTags`），规则引擎只读服务端标签 | B-01 | 产品 + 安全 + 后端 | 标签表评审记录 + 单测（LLM 自证不可放行） |
-| C-02 | `rules-v1` 约束表 + 合并算法 + `restrictionLevel` 映射写入 ADR-003，可单测、可版本化 | B-02、M-02 | 架构师 + 安全 | ADR-003 + 规则单测报告 |
+| C-02 | `rules-v1` 约束表 + 合并算法 + `restrictionLevel` 映射写入 ADR-003，可单测、可版本化（规则集与 schema 已产出，待接入与单测） | B-02、M-02 | 架构师 + 安全 | ADR-003 + 规则单测报告 + `rules-v1` schema 校验通过 |
 | C-03 | 未映射枚举 fail-closed 全表（`area`/`sex`/`goal`/缺失 `birthYear`/仅有 `vitals`/`riskFlags` 不完整） | B-03、M-11、M-12 | 后端 + 安全 | 映射表 + 用例 SEC-35/SEC-18 通过 |
 | C-04 | TBD-11 字段补齐（`doctorRestriction`、`surgeryRecencyWeeks`）或安全书面豁免 + 计划侧消费规则 | B-04 | 后端 + 安全 + 产品 | 契约变更 PR + 用例 SEC-37/38 通过 |
 | C-05 | `riskFlags` 完整性/时效字段（`riskRulesetVersion`/`riskEvaluatedAt`/`riskDigest`）+ 计划绑定 `rulesetVersion` + 缓存失效 | B-05、G-01、T-21 | 后端 + 架构师 | 契约 v1.2 + 用例 SEC-60 通过 |
@@ -539,7 +571,7 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 | C-07 | 本文 60 条用例全部自动化（含故障注入：LLM 超时/非法输出/规则引擎宕机/规则集缺失），100% 通过、0 漏判 | 9.9、16.2-1 | 测试 + 后端 | 自动化报告 + Gate 3 签字 |
 | C-08 | 日志/埋点/错误体/响应脱敏抽检报告；`inputDigest` 改 HMAC | M-04、16.2-4 | 后端 + 安全 | 抽检报告 + 代码评审记录 |
 | C-09 | 免责声明、禁用词清单、受限计划横幅文案法务定稿 | AC-20、TBD-12 | 法务 + 产品 | 定稿文案 + 页面截图 |
-| C-10 | §13 阈值 T-01～T-22 定稿并写入 `rules-v1` 与 PRD 9.7 | TBD-05 | 安全 + 产品 | 评审记录 + PRD 变更 |
+| C-10 | §13 阈值 T-01～T-22 定稿并写入 `rules-v1` 与 PRD 9.7（`rules-v1` 已按建议值预置，需确认后转 `approved`） | TBD-05 | 安全 + 产品 | 评审记录 + PRD 变更 + `rules-v1.status=approved` |
 | C-11 | 计划服务鉴权方案确认（禁止信任客户端 `X-User-Id`） | H-11 | 后端 + 架构师 | 鉴权设计 + 越权测试 |
 | C-12 | 审计字段补齐（`matchedRuleIds[]`、`riskSnapshotDigest`、逐动作 `validatedTags[]`） | M-03、9.1-4 | 后端 | 计划对象契约 + 样例 |
 | C-13 | 基线模板组合矩阵覆盖率验证（5×4×1–6×5×3） | G-10 | 后端 + 测试 | 组合矩阵表 + 全部通过 |
@@ -549,11 +581,13 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 
 ---
 
-## 15. 交付说明（团队规范四要素）
+## 16. 交付说明（团队规范四要素）
 
 ### 结论
 
-R-PLAN-001 安全规则设计**有条件通过**：fail-closed、服务端唯一实现、风险只读、LLM 不参与判定、基线兜底等骨架成立；但存在 **6 项否决级缺口**——动作库安全标签缺失（禁忌不可机器校验）、风险码缺机器可读约束与合并算法、fail-closed 枚举覆盖不完整、医生限制/术后周数安全缺口未闭环、`riskFlags` 完整性与 `rulesetVersion` 缓存失效缺失、文案与提示词无自动校验。**未闭环前不得进入编码与 Gate 3。** 本文同时给出 `rules-v1` 约束表、冲突合并算法、22 项未决阈值建议值与 60 条安全用例基线，可直接作为规则引擎与自动化测试的验收输入。
+R-PLAN-001 安全规则设计**有条件通过**：fail-closed、服务端唯一实现、风险只读、LLM 不参与判定、基线兜底等骨架成立；但存在 **6 项否决级缺口**——动作库安全标签缺失（禁忌不可机器校验）、风险码缺机器可读约束与合并算法、fail-closed 枚举覆盖不完整、医生限制/术后周数安全缺口未闭环、`riskFlags` 完整性与 `rulesetVersion` 缓存失效缺失、文案与提示词无自动校验。**未闭环前不得进入编码与 Gate 3。**
+
+v1.1 已将 B-01～B-03、B-05、B-06 落为可执行规则集 [rules-v1.json](./rules-v1.json)（11 码约束表、合并算法、36 条 fail-closed、动作库标签与 10 项动作校验、风险标记完整性/时效、缓存失效、文案与出站校验），并以 [rules-v1.schema.json](./rules-v1.schema.json) 做结构校验；B-04（医生限制/术后周数字段）与 B-05 的契约字段仍为阻断项。60 条安全用例基线可直接作为规则回归集。
 
 ### 依据
 
@@ -561,7 +595,8 @@ R-PLAN-001 安全规则设计**有条件通过**：fail-closed、服务端唯一
 - [R-PROFILE-001 PRD](../product/R-PROFILE-001-健康画像建档PRD.md) §8.4 风险码表（11 码、severity、`requiresMedicalClearance`、`requiresGuardianConsent`）、§9.1–9.3 职责边界与交接契约、§16.2 RK-07/RK-08、§17 TBD-11/TBD-13。
 - [Profile API OpenAPI v1.1.0](../tech/R-PROFILE-001-profile-api.openapi.yaml)：`RiskCode` 11 枚举、`RiskFlag.required`、`HealthInput`（含 `cardiovascularSymptoms` 5 枚举）、`Vitals`、`Injury`（`area` 模式）、`Demographics`、`ConsentRecord`、`x-assumptions A-10/A-13`、`x-data-classification`。
 - 团队知识《软件研发团队工作规范》1.3 合规约束与红线、4.4 安全一票否决、八 质量与安全红线（计划安全、数据安全、依赖安全、合规）。
-- `main@d864368` 为本次评审唯一基线，未做代码变更。
+- `main@d864368` 为本次评审唯一基线；v1.1 仅新增 [rules-v1.json](./rules-v1.json) 与 [rules-v1.schema.json](./rules-v1.schema.json) 并同步本文状态，未做代码变更。
+- 规则集结构校验：`python3 -m jsonschema -i docs/security/rules-v1.json docs/security/rules-v1.schema.json`（0 error）；语义一致性 15 条见 schema `x-semanticChecks`，本次已逐条断言通过。
 
 ### 待确认项
 
@@ -571,11 +606,13 @@ R-PLAN-001 安全规则设计**有条件通过**：fail-closed、服务端唯一
 4. T-02 `chest_tightness` 是否并入严格档、T-04 未成年 HR 是否下调至 70%，需产品经理与安全共同确认。
 5. T-19 未成年人 12 岁下限待法务确认。
 6. T-22 缓存 TTL 与按 `userId` 失效能力待 ADR-003 定稿。
+7. `rules-v1` 新增 `RULESET_CHANGED`（409）错误码与 `riskRulesetVersion`/`riskEvaluatedAt`/`riskDigest` 字段，需 PRD 与画像/计划契约同步（OI-03/OI-04）。
+8. `rules-v1` 中 `chest_tightness` 已按 T-02 并入严格档、未成年 HR 已取 70%、进阶 RPE 取 8.0，均为建议值，需产品确认后转为 `approved`。
 
 ### 下一步
 
-1. 产品经理修正上述 1、2 两处文档冲突，并将 §4.2 约束表与 §13 阈值写入 PRD 9.7（Sprint 3 前）。
-2. 架构师在 ADR-003 中承载 C-02/C-05/C-11 的规则表达、版本化、缓存与鉴权决策。
-3. 后端按 C-01/C-03/C-04/C-12 补齐动作库标签、fail-closed 映射、TBD-11 字段与审计字段。
-4. 测试按 §12 构建 60 条自动化用例与故障注入（LLM 超时/非法输出/规则引擎宕机/规则集缺失）。
-5. 安全工程师在 C-01～C-07 闭环后执行 Gate 3 复评，行使一票否决权。
+1. 产品经理修正上述 1、2 两处文档冲突，并将 §4.2 约束表、§13 阈值与 `rules-v1` 的码级上限写入 PRD 9.7（Sprint 3 前）。
+2. 架构师在 ADR-003 中承载 C-02/C-05/C-11 的规则表达、版本化、缓存与鉴权决策，并确认 `rules-v1` 加载方式（JSON + schema 校验 + checksum）。
+3. 后端按 C-01/C-03/C-04/C-12 补齐动作库标签、fail-closed 条件 DSL、TBD-11 字段与审计字段。
+4. 测试按 §12 构建 60 条自动化用例与故障注入（LLM 超时/非法输出/规则引擎宕机/规则集缺失）；规则变更触发全量回归。
+5. 安全工程师在 C-01～C-07 闭环后执行 Gate 3 复评，并将 `rules-v1` 状态由 `draft_for_security_review` 置为 `approved`。

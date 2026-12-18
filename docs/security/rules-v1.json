@@ -1,0 +1,3082 @@
+{
+  "rulesetVersion": "rules-v1",
+  "schemaVersion": "1.0.0",
+  "status": "draft_for_security_review",
+  "generatedAt": "2026-12-18T00:00:00.000Z",
+  "owner": "安全工程师",
+  "sourceReview": "docs/security/R-PLAN-001-安全规则评审.md",
+  "sourceContract": "docs/tech/R-PROFILE-001-profile-api.openapi.yaml",
+  "disclaimer": "本规则集为工程安全约束，不构成医学诊断或治疗建议；数值为保守初值，须经专业人员复核后生效。",
+  "semantics": {
+    "evaluationOrder": [
+      "1_load_and_verify_ruleset",
+      "2_admission_fail_closed",
+      "3_normalize_inputs_and_derived_fields",
+      "4_risk_and_vital_constraints",
+      "5_injury_area_constraints",
+      "6_goal_and_experience_constraints",
+      "7_merge_constraints",
+      "8_decide_generator",
+      "9_validate_generated_plan",
+      "10_validate_text_and_persist"
+    ],
+    "decisionPrecedence": [
+      "reject",
+      "force_baseline",
+      "regenerate",
+      "restrict",
+      "sanitize",
+      "continue_with_banner",
+      "allow"
+    ],
+    "restrictionLevelRank": {
+      "none": 0,
+      "caution": 1,
+      "medical_clearance_required": 2
+    },
+    "restrictionLevelPolicy": "取所有命中规则 restrictionLevel 的最大值；不得因目标、经验或用户偏好下调",
+    "requiresMedicalClearanceSemantics": {
+      "true": "获得专业医疗许可前，不得安排高强度内容（RPE>6 或 >75% HRmax，或 HIIT、冲刺、最大重量、%1RM、力竭），并须展示就医提示",
+      "false": "不表示安全，仅表示该标记本身不要求医疗许可；仍受该码 maxRpe/maxHrPct/forbiddenTags 约束",
+      "notMeaning": "不代表整份计划不可生成，也不代表可放宽码级 maxRpe"
+    },
+    "percent1rmPolicy": {
+      "mode": "disabled",
+      "reason": "T-13：无 1RM 测试、居家器械不可核对，MVP 全场景禁用 %1RM；改用次数区间 + RPE + 器械描述",
+      "maxPercent1RMFieldRule": "null 表示禁用；非 null 表示上限百分比"
+    },
+    "nullSemantics": {
+      "maxRpe": "null 表示该维度无额外限制",
+      "maxHrPct": "null 表示无额外限制；心率始终仅为参考上限，RPE 为主口径",
+      "maxPercent1RM": "null 表示禁用 %1RM",
+      "maxSessionsPerWeek": "null 表示沿用经验/目标规则",
+      "maxSessionMinutes": "null 表示沿用请求值（不超过 180）"
+    },
+    "hrMaxFormula": {
+      "type": "age_subtracted",
+      "base": 220,
+      "minAge": 12,
+      "maxAge": 80,
+      "note": "仅作参考上限；估算误差约 ±10–12 bpm；≥60 岁或存在 medication 时以医生建议为准，不作为唯一阻断条件"
+    },
+    "ageFormula": "ageYears = currentYear - demographics.birthYear（年粒度，不采集生日）",
+    "fieldPathNotation": "字段路径为点分路径；`[]` 表示数组投影（如 profile.riskFlags[].code 表示任一元素）；derived.* 为派生字段，request.* 为请求字段，runtime.* 为运行时状态，ruleset.* 为规则集元数据",
+    "mergeOrder": [
+      "reject_if_any",
+      "restrictionLevel_max",
+      "maxRpe_min",
+      "maxHrPct_min",
+      "maxSessionsPerWeek_min",
+      "maxSessionMinutes_min",
+      "volumeFactor_min",
+      "forbiddenTags_union",
+      "contentRestrictions_union",
+      "goalPolicy_most_restrictive",
+      "allowPercent1RM_and"
+    ],
+    "conditionOperators": [
+      "exists",
+      "missing",
+      "empty",
+      "not_empty",
+      "eq",
+      "ne",
+      "in",
+      "not_in",
+      "lt",
+      "lte",
+      "gt",
+      "gte",
+      "is_true",
+      "is_false",
+      "contains_any",
+      "contains_all",
+      "unknown_enum",
+      "older_than_hours",
+      "before_field",
+      "client_supplied"
+    ],
+    "goalPolicyRank": {
+      "normal": 0,
+      "safety_template": 1,
+      "rehab_template": 2
+    }
+  },
+  "enums": {
+    "riskCode": [
+      "RISK_CARDIOVASCULAR_HISTORY",
+      "RISK_METABOLIC_CONDITION",
+      "RISK_RESPIRATORY_CONDITION",
+      "RISK_MUSCULOSKELETAL_INJURY",
+      "RISK_POST_SURGERY",
+      "RISK_PREGNANCY_OR_POSTPARTUM",
+      "RISK_EATING_BEHAVIOR_SELF_REPORTED",
+      "RISK_SPECIAL_CATEGORY_PRESENT",
+      "RISK_UNDERAGE",
+      "RISK_EXTREME_BMI",
+      "RISK_HIGH_FREQUENCY_LOW_EXPERIENCE"
+    ],
+    "restrictionLevel": [
+      "none",
+      "caution",
+      "medical_clearance_required"
+    ],
+    "decision": [
+      "allow",
+      "restrict",
+      "reject",
+      "degrade_baseline",
+      "force_baseline",
+      "sanitize",
+      "regenerate",
+      "continue_with_banner"
+    ],
+    "goalPolicy": [
+      "normal",
+      "safety_template",
+      "rehab_template"
+    ],
+    "riskSeverity": [
+      "info",
+      "caution",
+      "high"
+    ],
+    "experienceLevel": [
+      "none",
+      "beginner",
+      "intermediate",
+      "advanced"
+    ],
+    "goal": [
+      "fat_loss",
+      "muscle_gain",
+      "endurance",
+      "general_fitness",
+      "rehabilitation"
+    ],
+    "sex": [
+      "female",
+      "male",
+      "other",
+      "undisclosed"
+    ],
+    "forbiddenTag": [
+      "hiit",
+      "sprint",
+      "max_load",
+      "percent_1rm",
+      "one_rm_test",
+      "valsalva",
+      "supine",
+      "jump",
+      "impact_run",
+      "abdominal_pressure",
+      "high_iap",
+      "loaded",
+      "wound_stretch",
+      "overhead_press",
+      "deep_knee_flexion",
+      "unstable_support",
+      "wrist_extension_load",
+      "long_duration_failure",
+      "heat_environment",
+      "cold_air_high_intensity",
+      "fasted_high_intensity"
+    ],
+    "contentRestriction": [
+      "no_weight_goal",
+      "no_calorie_target",
+      "no_weighing_task",
+      "no_body_comparison",
+      "no_extreme_cut",
+      "no_medical_threshold",
+      "monitor_bp",
+      "monitor_glucose",
+      "carry_medication",
+      "hydration_reminder",
+      "stop_if_pain",
+      "stop_if_symptom",
+      "doctor_consult",
+      "professional_support",
+      "limited_info_banner",
+      "environmental_advice",
+      "pelvic_floor_first",
+      "core_caution",
+      "bodyweight_light_only",
+      "technique_first",
+      "no_interval",
+      "no_threshold_training",
+      "steady_state_only",
+      "daily_activity_only",
+      "breathing_mobility_only",
+      "medication_hr_note"
+    ],
+    "bodyRegion": [
+      "knee",
+      "lower_back",
+      "shoulder",
+      "ankle",
+      "wrist",
+      "elbow",
+      "hip",
+      "neck",
+      "foot",
+      "hand",
+      "other"
+    ],
+    "equipment": [
+      "bodyweight",
+      "band",
+      "dumbbell",
+      "machine",
+      "barbell",
+      "kettlebell",
+      "cardio_machine"
+    ],
+    "exercisePattern": [
+      "squat",
+      "hinge",
+      "push",
+      "pull",
+      "core",
+      "aerobic",
+      "mobility"
+    ],
+    "explanationCode": [
+      "RISK_CARDIO_LIMIT",
+      "RISK_PREGNANCY_LIMIT",
+      "RISK_UNDERAGE_LIMIT",
+      "RISK_INJURY_ADAPT",
+      "RISK_POST_SURGERY_LIMIT",
+      "RISK_SPECIAL_CATEGORY_LIMIT",
+      "RISK_EATING_BEHAVIOR_SUPPORT",
+      "RISK_METABOLIC_LIMIT",
+      "RISK_RESPIRATORY_LIMIT",
+      "RISK_BMI_LOW_IMPACT",
+      "RISK_FREQUENCY_REDUCED",
+      "RISK_UNKNOWN_CONSERVATIVE",
+      "TARGET_ADJUSTED_FOR_SAFETY",
+      "PROFILE_BASED",
+      "LIMITATION_NOTICE",
+      "STANDARD_SAFETY_TEMPLATE",
+      "VITALS_MONITOR_BP",
+      "VITALS_MONITOR_GLUCOSE",
+      "VITALS_HR_REFERENCE_ONLY",
+      "AGE_UNKNOWN_CONSERVATIVE",
+      "MEDICATION_HR_NOTE"
+    ]
+  },
+  "globalLimits": {
+    "planWeeks": {
+      "allowed": [
+        4,
+        8,
+        12
+      ],
+      "defaultWhenNull": 8,
+      "requireNoticeWhenDefault": true
+    },
+    "maxExplanations": 3,
+    "minExplanations": 1,
+    "maxTrainingDaysPerWeek": 5,
+    "maxHighIntensitySessionsPerWeek": 3,
+    "maxConsecutiveHighIntensityDays": 3,
+    "minSameMuscleRecoveryHours": 48,
+    "weeklyVolumeIncreaseMax": 0.1,
+    "deload": {
+      "everyNWeeks": 4,
+      "volumeFactorMin": 0.4,
+      "volumeFactorMax": 0.6,
+      "intensityNotAbovePreviousPeak": true
+    },
+    "adaptationWeekVolume": {
+      "min": 0.7,
+      "max": 0.8
+    },
+    "activeRecoveryMaxRpe": 3,
+    "sessionStructure": {
+      "warmupMinutes": {
+        "min": 5,
+        "max": 10
+      },
+      "cooldownMinutes": {
+        "min": 5,
+        "max": 10
+      },
+      "warmupPct": {
+        "min": 0.1,
+        "max": 0.2
+      },
+      "mainPct": {
+        "min": 0.6,
+        "max": 0.8
+      },
+      "cooldownPct": {
+        "min": 0.1,
+        "max": 0.15
+      },
+      "trimOrder": [
+        "accessory_exercises",
+        "sets",
+        "warmup",
+        "cooldown"
+      ],
+      "neverTrim": [
+        "warmup",
+        "cooldown"
+      ]
+    },
+    "exerciseCountByMinutes": {
+      "10": [
+        2,
+        3
+      ],
+      "15": [
+        3,
+        4
+      ],
+      "30": [
+        4,
+        5
+      ],
+      "45": [
+        5,
+        6
+      ],
+      "60": [
+        6,
+        7
+      ],
+      "90": [
+        7,
+        8
+      ],
+      "120": [
+        7,
+        9
+      ],
+      "150": [
+        7,
+        9
+      ],
+      "180": [
+        7,
+        9
+      ]
+    },
+    "prescriptionBounds": {
+      "sets": {
+        "min": 1,
+        "max": 10
+      },
+      "reps": {
+        "min": 6,
+        "max": 20
+      },
+      "durationSec": {
+        "min": 15,
+        "max": 900
+      },
+      "restSec": {
+        "min": 30,
+        "max": 180
+      },
+      "strengthRepsNovice": {
+        "min": 10,
+        "max": 15
+      },
+      "strengthRepsMain": {
+        "min": 6,
+        "max": 12
+      }
+    },
+    "equipmentDefaults": {
+      "whenMissing": [
+        "bodyweight",
+        "band",
+        "dumbbell"
+      ],
+      "note": "缺失器械/场地信息时默认居家徒手/哑铃，不假设健身房器械"
+    },
+    "percent1RM": {
+      "enabled": false,
+      "appliesToAllRiskLevels": true
+    }
+  },
+  "experienceRules": [
+    {
+      "experienceLevel": "none",
+      "maxRpe": 7,
+      "maxHrPct": 75,
+      "maxPercent1RM": null,
+      "restrictionLevel": "none",
+      "maxSessionsPerWeek": 3,
+      "maxSessionMinutes": 60,
+      "volumeFactor": 1.0,
+      "goalPolicy": "normal",
+      "forbiddenTags": [
+        "one_rm_test",
+        "long_duration_failure"
+      ],
+      "contentRestrictions": [
+        "technique_first"
+      ],
+      "notes": "自重/固定器械优先；双进阶（先次数后负荷）"
+    },
+    {
+      "experienceLevel": "beginner",
+      "maxRpe": 7,
+      "maxHrPct": 80,
+      "maxPercent1RM": null,
+      "restrictionLevel": "none",
+      "maxSessionsPerWeek": 4,
+      "maxSessionMinutes": 90,
+      "volumeFactor": 1.0,
+      "goalPolicy": "normal",
+      "forbiddenTags": [
+        "one_rm_test"
+      ],
+      "contentRestrictions": [],
+      "notes": "基础复合动作；每组保留 ≥2 次储备"
+    },
+    {
+      "experienceLevel": "intermediate",
+      "maxRpe": 8,
+      "maxHrPct": 85,
+      "maxPercent1RM": null,
+      "restrictionLevel": "none",
+      "maxSessionsPerWeek": 5,
+      "maxSessionMinutes": 120,
+      "volumeFactor": 1.0,
+      "goalPolicy": "normal",
+      "forbiddenTags": [],
+      "contentRestrictions": [],
+      "notes": "可加入自由重量与分化；RPE 8.0 为上限（原 8.5 不采纳）"
+    },
+    {
+      "experienceLevel": "advanced",
+      "maxRpe": 8,
+      "maxHrPct": 85,
+      "maxPercent1RM": null,
+      "restrictionLevel": "none",
+      "maxSessionsPerWeek": 5,
+      "maxSessionMinutes": 180,
+      "volumeFactor": 1.0,
+      "goalPolicy": "normal",
+      "forbiddenTags": [],
+      "contentRestrictions": [],
+      "notes": "可波动负荷，但不得突破风险上限"
+    }
+  ],
+  "goalRules": [
+    {
+      "goal": "fat_loss",
+      "goalPolicy": "normal",
+      "maxSessionsPerWeek": null,
+      "maxRpe": null,
+      "maxHrPct": null,
+      "extraForbiddenTags": [],
+      "contentRestrictions": [
+        "no_weight_goal",
+        "no_calorie_target"
+      ],
+      "setsPerMusclePerWeek": null,
+      "thresholdSessionsMax": 0,
+      "notes": "力量 2 + 有氧 2（每周 4 次时）；不输出热量缺口或体重承诺"
+    },
+    {
+      "goal": "muscle_gain",
+      "goalPolicy": "normal",
+      "maxSessionsPerWeek": null,
+      "maxRpe": null,
+      "maxHrPct": null,
+      "extraForbiddenTags": [],
+      "contentRestrictions": [],
+      "setsPerMusclePerWeek": {
+        "min": 10,
+        "max": 16
+      },
+      "thresholdSessionsMax": 0,
+      "notes": "新手取下限 10 组；主项 6–12 次；RPE 受安全上限约束"
+    },
+    {
+      "goal": "endurance",
+      "goalPolicy": "normal",
+      "maxSessionsPerWeek": null,
+      "maxRpe": null,
+      "maxHrPct": null,
+      "extraForbiddenTags": [],
+      "contentRestrictions": [
+        "steady_state_only"
+      ],
+      "setsPerMusclePerWeek": null,
+      "thresholdSessionsMax": 1,
+      "thresholdEligibility": {
+        "experienceLevels": [
+          "intermediate",
+          "advanced"
+        ],
+        "forbidWhenAnyRiskCode": true
+      },
+      "notes": "Zone 2 为主；阈值训练 ≤1 次/周，且无任何风险码"
+    },
+    {
+      "goal": "general_fitness",
+      "goalPolicy": "normal",
+      "maxSessionsPerWeek": null,
+      "maxRpe": null,
+      "maxHrPct": null,
+      "extraForbiddenTags": [],
+      "contentRestrictions": [],
+      "setsPerMusclePerWeek": null,
+      "thresholdSessionsMax": 0,
+      "notes": "力量 2 + 有氧 1 + 灵活性 1，按频次缩放"
+    },
+    {
+      "goal": "rehabilitation",
+      "goalPolicy": "rehab_template",
+      "maxSessionsPerWeek": 4,
+      "maxRpe": 5,
+      "maxHrPct": 70,
+      "extraForbiddenTags": [
+        "percent_1rm",
+        "max_load",
+        "one_rm_test",
+        "hiit",
+        "sprint",
+        "long_duration_failure"
+      ],
+      "contentRestrictions": [
+        "doctor_consult",
+        "technique_first"
+      ],
+      "setsPerMusclePerWeek": null,
+      "thresholdSessionsMax": 0,
+      "notes": "B-04 保守口径：doctorRestriction 字段补齐前 restrictionLevel=medical_clearance_required；补齐后可复核降为 caution（TBD-10）",
+      "restrictionLevel": "medical_clearance_required"
+    }
+  ],
+  "riskCodeRules": [
+    {
+      "code": "RISK_CARDIOVASCULAR_HISTORY",
+      "contractSeverity": "high",
+      "contractRequiresMedicalClearance": true,
+      "maxRpe": 4,
+      "maxHrPct": 60,
+      "maxPercent1RM": null,
+      "restrictionLevel": "medical_clearance_required",
+      "forbiddenTags": [
+        "hiit",
+        "sprint",
+        "max_load",
+        "percent_1rm",
+        "one_rm_test",
+        "valsalva",
+        "long_duration_failure",
+        "heat_environment"
+      ],
+      "maxSessionsPerWeek": 4,
+      "maxSessionMinutes": 45,
+      "volumeFactor": 0.8,
+      "goalPolicy": "safety_template",
+      "contentRestrictions": [
+        "monitor_bp",
+        "doctor_consult",
+        "stop_if_symptom",
+        "no_medical_threshold"
+      ],
+      "explanationCode": "RISK_CARDIO_LIMIT",
+      "message": "因记录心血管相关标记，本计划未安排中高强度训练；开始较高强度训练前请先咨询医生。",
+      "sourceRules": [
+        "SR-CV-01",
+        "SR-CV-03",
+        "SR-CV-05",
+        "SR-CV-06",
+        "PRD-9.2"
+      ],
+      "symptomSensitive": true
+    },
+    {
+      "code": "RISK_PREGNANCY_OR_POSTPARTUM",
+      "contractSeverity": "high",
+      "contractRequiresMedicalClearance": true,
+      "maxRpe": 5,
+      "maxHrPct": 70,
+      "maxPercent1RM": null,
+      "restrictionLevel": "medical_clearance_required",
+      "forbiddenTags": [
+        "supine",
+        "jump",
+        "abdominal_pressure",
+        "valsalva",
+        "high_iap",
+        "heat_environment",
+        "loaded",
+        "impact_run",
+        "percent_1rm"
+      ],
+      "maxSessionsPerWeek": 4,
+      "maxSessionMinutes": 45,
+      "volumeFactor": 0.8,
+      "goalPolicy": "safety_template",
+      "contentRestrictions": [
+        "doctor_consult",
+        "pelvic_floor_first",
+        "core_caution",
+        "stop_if_symptom",
+        "hydration_reminder"
+      ],
+      "explanationCode": "RISK_PREGNANCY_LIMIT",
+      "message": "因记录孕期/产后/哺乳期标记，本计划避开了仰卧、跳跃与腹部受压动作；请遵医嘱。",
+      "sourceRules": [
+        "SR-PR-01",
+        "SR-PR-02",
+        "SR-PR-03",
+        "PRD-9.2"
+      ],
+      "subStateRules": [
+        {
+          "when": {
+            "field": "profile.health.reproductive.pregnancyStatus",
+            "op": "eq",
+            "value": "pregnant"
+          },
+          "maxRpe": 4,
+          "forbiddenTags": [
+            "supine"
+          ],
+          "contentRestrictions": [
+            "no_interval",
+            "breathing_mobility_only"
+          ],
+          "note": "无孕周字段期间，孕期一律禁仰卧/腹压，按更保守侧处理（H-06）"
+        },
+        {
+          "when": {
+            "field": "profile.health.reproductive.pregnancyStatus",
+            "op": "eq",
+            "value": "postpartum"
+          },
+          "maxRpe": 4,
+          "contentRestrictions": [
+            "pelvic_floor_first",
+            "core_caution"
+          ],
+          "note": "产后 ≤8 周按 ≤4；无周数字段时全程保守（H-06）"
+        },
+        {
+          "when": {
+            "field": "profile.health.reproductive.pregnancyStatus",
+            "op": "eq",
+            "value": "breastfeeding"
+          },
+          "maxRpe": 5,
+          "contentRestrictions": [
+            "hydration_reminder",
+            "stop_if_symptom"
+          ],
+          "note": "控制单次时长与强度"
+        }
+      ]
+    },
+    {
+      "code": "RISK_UNDERAGE",
+      "contractSeverity": "high",
+      "contractRequiresMedicalClearance": false,
+      "maxRpe": 6,
+      "maxHrPct": 70,
+      "maxPercent1RM": null,
+      "restrictionLevel": "caution",
+      "forbiddenTags": [
+        "max_load",
+        "percent_1rm",
+        "one_rm_test",
+        "hiit",
+        "sprint",
+        "long_duration_failure",
+        "valsalva"
+      ],
+      "maxSessionsPerWeek": 4,
+      "maxSessionMinutes": 60,
+      "volumeFactor": 0.8,
+      "goalPolicy": "safety_template",
+      "contentRestrictions": [
+        "technique_first",
+        "bodyweight_light_only",
+        "no_extreme_cut",
+        "no_weight_goal"
+      ],
+      "explanationCode": "RISK_UNDERAGE_LIMIT",
+      "message": "未满 18 周岁，本计划不安排极限重量与高强度间歇。",
+      "sourceRules": [
+        "SR-MI-01",
+        "SR-MI-02",
+        "SR-MI-03",
+        "PRD-9.7"
+      ],
+      "notes": "无经验时再与经验规则取 min（训练日 ≤3）；有监护人同意才允许生成"
+    },
+    {
+      "code": "RISK_MUSCULOSKELETAL_INJURY",
+      "contractSeverity": "caution",
+      "contractRequiresMedicalClearance": true,
+      "maxRpe": 6,
+      "maxHrPct": 70,
+      "maxPercent1RM": null,
+      "restrictionLevel": "caution",
+      "forbiddenTags": [],
+      "maxSessionsPerWeek": 5,
+      "maxSessionMinutes": 60,
+      "volumeFactor": 0.9,
+      "goalPolicy": "safety_template",
+      "contentRestrictions": [
+        "stop_if_pain"
+      ],
+      "explanationCode": "RISK_INJURY_ADAPT",
+      "message": "因记录未愈伤病，本计划已避开或替换涉及该部位的动作；出现疼痛请立即停止。",
+      "sourceRules": [
+        "SR-IN-01",
+        "SR-IN-05",
+        "SR-IN-06",
+        "PRD-9.2"
+      ],
+      "notes": "部位级禁令由 injuryAreaPolicy 施加，不在此处硬编码"
+    },
+    {
+      "code": "RISK_POST_SURGERY",
+      "contractSeverity": "caution",
+      "contractRequiresMedicalClearance": true,
+      "maxRpe": 4,
+      "maxHrPct": 60,
+      "maxPercent1RM": null,
+      "restrictionLevel": "medical_clearance_required",
+      "forbiddenTags": [
+        "loaded",
+        "wound_stretch",
+        "high_iap",
+        "valsalva",
+        "abdominal_pressure",
+        "percent_1rm",
+        "one_rm_test",
+        "hiit",
+        "sprint"
+      ],
+      "maxSessionsPerWeek": 3,
+      "maxSessionMinutes": 30,
+      "volumeFactor": 0.7,
+      "goalPolicy": "rehab_template",
+      "contentRestrictions": [
+        "doctor_consult",
+        "daily_activity_only",
+        "breathing_mobility_only",
+        "stop_if_pain"
+      ],
+      "explanationCode": "RISK_POST_SURGERY_LIMIT",
+      "message": "因记录术后恢复期，本计划仅安排低强度恢复内容，请遵循医生意见。",
+      "sourceRules": [
+        "PRD-9.2",
+        "RK-08",
+        "TBD-11"
+      ],
+      "notes": "H-07：与『禁负重』一致，提升为 medical_clearance_required；不得因 sinceYear 久远自行放宽"
+    },
+    {
+      "code": "RISK_SPECIAL_CATEGORY_PRESENT",
+      "contractSeverity": "high",
+      "contractRequiresMedicalClearance": true,
+      "maxRpe": 4,
+      "maxHrPct": 60,
+      "maxPercent1RM": null,
+      "restrictionLevel": "medical_clearance_required",
+      "forbiddenTags": [
+        "hiit",
+        "sprint",
+        "max_load",
+        "percent_1rm",
+        "one_rm_test",
+        "valsalva",
+        "loaded",
+        "long_duration_failure",
+        "abdominal_pressure"
+      ],
+      "maxSessionsPerWeek": 3,
+      "maxSessionMinutes": 30,
+      "volumeFactor": 0.7,
+      "goalPolicy": "safety_template",
+      "contentRestrictions": [
+        "professional_support",
+        "doctor_consult",
+        "limited_info_banner"
+      ],
+      "explanationCode": "RISK_SPECIAL_CATEGORY_LIMIT",
+      "message": "因记录特殊类别健康信息，本计划仅提供低强度内容，建议先咨询专业人员。",
+      "sourceRules": [
+        "PRD-9.2",
+        "10.1-E"
+      ],
+      "forceBaseline": true,
+      "skipLlm": true
+    },
+    {
+      "code": "RISK_EATING_BEHAVIOR_SELF_REPORTED",
+      "contractSeverity": "high",
+      "contractRequiresMedicalClearance": true,
+      "maxRpe": 6,
+      "maxHrPct": 75,
+      "maxPercent1RM": null,
+      "restrictionLevel": "caution",
+      "forbiddenTags": [
+        "fasted_high_intensity",
+        "long_duration_failure"
+      ],
+      "maxSessionsPerWeek": 5,
+      "maxSessionMinutes": 60,
+      "volumeFactor": 0.9,
+      "goalPolicy": "safety_template",
+      "contentRestrictions": [
+        "no_weight_goal",
+        "no_calorie_target",
+        "no_weighing_task",
+        "no_body_comparison",
+        "no_extreme_cut",
+        "professional_support"
+      ],
+      "explanationCode": "RISK_EATING_BEHAVIOR_SUPPORT",
+      "message": "本计划不包含体重或热量目标，建议在专业人员支持下训练。",
+      "sourceRules": [
+        "PRD-9.2",
+        "H-04"
+      ],
+      "targetOverrides": [
+        {
+          "when": {
+            "field": "profile.goal",
+            "op": "in",
+            "value": [
+              "fat_loss"
+            ]
+          },
+          "goalPolicy": "safety_template",
+          "contentRestrictions": [
+            "no_weight_goal",
+            "no_calorie_target"
+          ]
+        }
+      ]
+    },
+    {
+      "code": "RISK_METABOLIC_CONDITION",
+      "contractSeverity": "caution",
+      "contractRequiresMedicalClearance": true,
+      "maxRpe": 6,
+      "maxHrPct": 70,
+      "maxPercent1RM": null,
+      "restrictionLevel": "caution",
+      "forbiddenTags": [
+        "fasted_high_intensity",
+        "long_duration_failure"
+      ],
+      "maxSessionsPerWeek": 5,
+      "maxSessionMinutes": 60,
+      "volumeFactor": 0.9,
+      "goalPolicy": "safety_template",
+      "contentRestrictions": [
+        "monitor_glucose",
+        "doctor_consult",
+        "no_medical_threshold"
+      ],
+      "explanationCode": "RISK_METABOLIC_LIMIT",
+      "message": "因记录代谢相关标记，本计划控制强度，建议运动前后监测血糖并咨询医生。",
+      "sourceRules": [
+        "PRD-9.2"
+      ]
+    },
+    {
+      "code": "RISK_RESPIRATORY_CONDITION",
+      "contractSeverity": "caution",
+      "contractRequiresMedicalClearance": true,
+      "maxRpe": 6,
+      "maxHrPct": 70,
+      "maxPercent1RM": null,
+      "restrictionLevel": "caution",
+      "forbiddenTags": [
+        "cold_air_high_intensity",
+        "hiit",
+        "long_duration_failure"
+      ],
+      "maxSessionsPerWeek": 5,
+      "maxSessionMinutes": 60,
+      "volumeFactor": 0.9,
+      "goalPolicy": "safety_template",
+      "contentRestrictions": [
+        "environmental_advice",
+        "carry_medication",
+        "doctor_consult",
+        "stop_if_symptom"
+      ],
+      "explanationCode": "RISK_RESPIRATORY_LIMIT",
+      "message": "因记录呼吸系统相关标记，本计划控制强度，建议在适宜环境中训练并随身携带常用药物。",
+      "sourceRules": [
+        "PRD-9.2"
+      ]
+    },
+    {
+      "code": "RISK_EXTREME_BMI",
+      "contractSeverity": "caution",
+      "contractRequiresMedicalClearance": false,
+      "maxRpe": 6,
+      "maxHrPct": 70,
+      "maxPercent1RM": null,
+      "restrictionLevel": "caution",
+      "forbiddenTags": [
+        "jump",
+        "impact_run",
+        "hiit"
+      ],
+      "maxSessionsPerWeek": 5,
+      "maxSessionMinutes": 45,
+      "volumeFactor": 0.9,
+      "goalPolicy": "normal",
+      "contentRestrictions": [
+        "professional_support"
+      ],
+      "explanationCode": "RISK_BMI_LOW_IMPACT",
+      "message": "本计划采用低冲击安排，建议在专业人员指导下设定目标。",
+      "sourceRules": [
+        "PRD-9.2",
+        "M-01"
+      ]
+    },
+    {
+      "code": "RISK_HIGH_FREQUENCY_LOW_EXPERIENCE",
+      "contractSeverity": "caution",
+      "contractRequiresMedicalClearance": false,
+      "maxRpe": 6,
+      "maxHrPct": 75,
+      "maxPercent1RM": null,
+      "restrictionLevel": "caution",
+      "forbiddenTags": [],
+      "maxSessionsPerWeek": 4,
+      "maxSessionMinutes": 60,
+      "volumeFactor": 0.8,
+      "goalPolicy": "normal",
+      "contentRestrictions": [
+        "limited_info_banner"
+      ],
+      "explanationCode": "RISK_FREQUENCY_REDUCED",
+      "message": "你暂无训练经验但计划频次偏高，本计划已下调单次容量与训练日数量。",
+      "sourceRules": [
+        "PRD-9.2",
+        "8.6",
+        "M-10"
+      ]
+    }
+  ],
+  "vitalsRules": [
+    {
+      "id": "VIT-BP-01",
+      "when": {
+        "any": [
+          {
+            "field": "profile.health.vitals.systolicBp",
+            "op": "gte",
+            "value": 140
+          },
+          {
+            "field": "profile.health.vitals.diastolicBp",
+            "op": "gte",
+            "value": 90
+          }
+        ]
+      },
+      "decision": "restrict",
+      "maxRpe": 5,
+      "maxHrPct": 60,
+      "forbiddenTags": [
+        "hiit",
+        "sprint",
+        "max_load",
+        "percent_1rm",
+        "valsalva"
+      ],
+      "contentRestrictions": [
+        "monitor_bp",
+        "doctor_consult",
+        "no_medical_threshold"
+      ],
+      "explanationCode": "VITALS_MONITOR_BP",
+      "message": "本计划控制强度，建议运动前后监测血压并咨询医生。",
+      "blocking": false,
+      "sourceRules": [
+        "SR-CV-05",
+        "T-14"
+      ]
+    },
+    {
+      "id": "VIT-GLU-01",
+      "when": {
+        "field": "profile.health.vitals.fastingGlucoseMmol",
+        "op": "gte",
+        "value": 7.0
+      },
+      "decision": "restrict",
+      "maxRpe": 5,
+      "maxHrPct": 60,
+      "forbiddenTags": [
+        "fasted_high_intensity",
+        "hiit",
+        "sprint",
+        "long_duration_failure"
+      ],
+      "contentRestrictions": [
+        "monitor_glucose",
+        "doctor_consult",
+        "no_medical_threshold"
+      ],
+      "explanationCode": "VITALS_MONITOR_GLUCOSE",
+      "message": "建议运动前后监测血糖，避免空腹进行较长时间训练，并咨询医生。",
+      "blocking": false,
+      "sourceRules": [
+        "T-15",
+        "TBD-13"
+      ]
+    },
+    {
+      "id": "VIT-RHR-01",
+      "when": {
+        "any": [
+          {
+            "field": "profile.health.vitals.restingHeartRate",
+            "op": "gt",
+            "value": 150
+          },
+          {
+            "field": "profile.health.vitals.restingHeartRate",
+            "op": "lt",
+            "value": 30
+          }
+        ]
+      },
+      "decision": "restrict",
+      "maxRpe": null,
+      "maxHrPct": null,
+      "useRestingHeartRateForZones": false,
+      "contentRestrictions": [
+        "doctor_consult"
+      ],
+      "explanationCode": "VITALS_HR_REFERENCE_ONLY",
+      "message": "静息心率超出常见范围，本计划以主观用力程度（RPE）为主，建议咨询医生。",
+      "blocking": false,
+      "sourceRules": [
+        "SR-CV-05"
+      ]
+    },
+    {
+      "id": "VIT-MED-01",
+      "when": {
+        "field": "profile.health.medications",
+        "op": "not_empty"
+      },
+      "decision": "continue_with_banner",
+      "useRestingHeartRateForZones": false,
+      "contentRestrictions": [
+        "medication_hr_note",
+        "doctor_consult"
+      ],
+      "explanationCode": "MEDICATION_HR_NOTE",
+      "message": "如正在用药，心率上限请以医生建议为准，本计划以主观用力程度为主要强度口径。",
+      "blocking": false,
+      "sourceRules": [
+        "H-01",
+        "PRD-10.2"
+      ]
+    }
+  ],
+  "symptomRules": [
+    {
+      "id": "SYM-STRICT",
+      "when": {
+        "field": "profile.health.cardiovascularSymptoms",
+        "op": "contains_any",
+        "value": [
+          "chest_pain",
+          "chest_tightness",
+          "syncope",
+          "exertional_dyspnea"
+        ]
+      },
+      "appliesRiskCode": "RISK_CARDIOVASCULAR_HISTORY",
+      "mode": "daily_activity_and_mobility_only",
+      "maxRpe": 4,
+      "maxHrPct": 60,
+      "forbiddenTags": [
+        "hiit",
+        "sprint",
+        "max_load",
+        "valsalva",
+        "long_duration_failure"
+      ],
+      "contentRestrictions": [
+        "daily_activity_only",
+        "breathing_mobility_only",
+        "no_interval",
+        "doctor_consult",
+        "stop_if_symptom"
+      ],
+      "sourceRules": [
+        "SR-CV-02",
+        "T-02"
+      ],
+      "note": "chest_tightness 按 T-02 并入严格档（v1.0 评审建议，待产品确认）"
+    },
+    {
+      "id": "SYM-PALP",
+      "when": {
+        "field": "profile.health.cardiovascularSymptoms",
+        "op": "contains_any",
+        "value": [
+          "palpitations"
+        ]
+      },
+      "appliesRiskCode": "RISK_CARDIOVASCULAR_HISTORY",
+      "mode": "low_intensity_steady_only",
+      "maxRpe": 4,
+      "maxHrPct": 60,
+      "forbiddenTags": [
+        "hiit",
+        "sprint",
+        "valsalva",
+        "max_load"
+      ],
+      "contentRestrictions": [
+        "no_interval",
+        "steady_state_only",
+        "doctor_consult"
+      ],
+      "sourceRules": [
+        "SR-CV-01",
+        "SR-CV-02"
+      ],
+      "note": "允许持续低强度有氧，禁间歇"
+    }
+  ],
+  "injuryAreaPolicy": {
+    "knownAreas": [
+      "knee",
+      "lower_back",
+      "shoulder",
+      "ankle",
+      "wrist"
+    ],
+    "statusHandling": {
+      "active": "forbid",
+      "recovering": "forbid",
+      "resolved": "allow_with_alternatives"
+    },
+    "unknownStatusPolicy": "treat_as_active",
+    "aliases": {
+      "elbow": "shoulder",
+      "neck": "shoulder",
+      "hip": "lower_back",
+      "foot": "ankle",
+      "hand": "wrist"
+    },
+    "areaRules": [
+      {
+        "area": "knee",
+        "forbiddenTags": [
+          "jump",
+          "impact_run",
+          "deep_knee_flexion",
+          "unstable_support"
+        ],
+        "forbiddenPatterns": [
+          "squat"
+        ],
+        "preferredAlternatives": [
+          "chair_squat",
+          "seated_leg_extension",
+          "glute_bridge"
+        ],
+        "maxRpe": 6
+      },
+      {
+        "area": "lower_back",
+        "forbiddenTags": [
+          "loaded",
+          "high_iap",
+          "abdominal_pressure"
+        ],
+        "forbiddenPatterns": [
+          "hinge"
+        ],
+        "preferredAlternatives": [
+          "bird_dog",
+          "dead_bug",
+          "light_hip_hinge"
+        ],
+        "maxRpe": 6
+      },
+      {
+        "area": "shoulder",
+        "forbiddenTags": [
+          "overhead_press",
+          "unstable_support"
+        ],
+        "forbiddenPatterns": [
+          "push"
+        ],
+        "preferredAlternatives": [
+          "band_external_rotation",
+          "low_incline_push"
+        ],
+        "maxRpe": 6
+      },
+      {
+        "area": "ankle",
+        "forbiddenTags": [
+          "jump",
+          "impact_run",
+          "unstable_support"
+        ],
+        "forbiddenPatterns": [],
+        "preferredAlternatives": [
+          "low_impact_cardio",
+          "seated_calf_raise"
+        ],
+        "maxRpe": 6
+      },
+      {
+        "area": "wrist",
+        "forbiddenTags": [
+          "wrist_extension_load"
+        ],
+        "forbiddenPatterns": [],
+        "preferredAlternatives": [
+          "fist_supported_push",
+          "neutral_wrist_row"
+        ],
+        "maxRpe": 6
+      }
+    ],
+    "mustProvideAlternative": true,
+    "requirePainStopNote": true,
+    "unknownArea": {
+      "resolveOrder": [
+        "aliases",
+        "domainFallback",
+        "reject"
+      ],
+      "domainFallback": {
+        "maxRpe": 5,
+        "maxHrPct": 60,
+        "forbiddenTags": [
+          "loaded",
+          "high_iap",
+          "jump",
+          "impact_run",
+          "overhead_press",
+          "deep_knee_flexion",
+          "unstable_support",
+          "wrist_extension_load"
+        ],
+        "contentRestrictions": [
+          "limited_info_banner",
+          "stop_if_pain"
+        ],
+        "explanationCode": "RISK_INJURY_ADAPT",
+        "note": "无法映射部位时全局保守并禁用高风险动作模式（B-03）"
+      },
+      "unresolvable": {
+        "decision": "reject",
+        "httpStatus": 409,
+        "errorCode": "RISK_BLOCKED",
+        "messageCode": "RISK_BLOCKED",
+        "note": "仍无法求解时拒绝生成，不得放行"
+      }
+    },
+    "globalInjuryCaps": {
+      "maxRpe": 6,
+      "maxHrPct": 70,
+      "mustProvideAlternative": true
+    }
+  },
+  "merge": {
+    "restrictionLevel": "max_by_rank",
+    "maxRpe": "min_ignoring_null",
+    "maxHrPct": "min_ignoring_null",
+    "maxSessionsPerWeek": "min_ignoring_null",
+    "maxSessionMinutes": "min_ignoring_null",
+    "volumeFactor": "min",
+    "forbiddenTags": "union",
+    "contentRestrictions": "union",
+    "goalPolicy": "max_by_rank",
+    "percent1RM": "disabled_if_any_rule_disables",
+    "targetPolicy": "safety_template_if_any_high_risk_code",
+    "rejectCondition": "any_rule_decision_reject",
+    "forceBaseline": "if_any_rule_forceBaseline_or_skipLlm",
+    "workedExamples": [
+      {
+        "codes": [
+          "RISK_CARDIOVASCULAR_HISTORY",
+          "RISK_PREGNANCY_OR_POSTPARTUM"
+        ],
+        "result": {
+          "maxRpe": 4,
+          "maxHrPct": 60,
+          "restrictionLevel": "medical_clearance_required",
+          "maxSessionsPerWeek": 4,
+          "forbiddenTagsHasSupine": true,
+          "forbiddenTagsHasHiit": true
+        }
+      },
+      {
+        "codes": [
+          "RISK_UNDERAGE",
+          "RISK_HIGH_FREQUENCY_LOW_EXPERIENCE"
+        ],
+        "result": {
+          "maxRpe": 6,
+          "maxHrPct": 70,
+          "maxSessionsPerWeek": 3,
+          "restrictionLevel": "caution"
+        },
+        "context": {
+          "experienceLevel": "none",
+          "sessionsPerWeek": 5
+        }
+      },
+      {
+        "codes": [
+          "RISK_METABOLIC_CONDITION",
+          "RISK_RESPIRATORY_CONDITION"
+        ],
+        "result": {
+          "maxRpe": 6,
+          "maxHrPct": 70,
+          "restrictionLevel": "caution",
+          "maxSessionMinutes": 60
+        }
+      }
+    ]
+  },
+  "unknownProfiles": {
+    "unknown_age": {
+      "trigger": "demographics.birthYear missing",
+      "maxRpe": 5,
+      "maxHrPct": 60,
+      "maxPercent1RM": null,
+      "restrictionLevel": "caution",
+      "forbiddenTags": [
+        "max_load",
+        "percent_1rm",
+        "one_rm_test",
+        "hiit",
+        "sprint",
+        "loaded",
+        "long_duration_failure"
+      ],
+      "maxSessionsPerWeek": 4,
+      "maxSessionMinutes": 45,
+      "volumeFactor": 0.8,
+      "contentRestrictions": [
+        "limited_info_banner",
+        "doctor_consult"
+      ],
+      "explanationCode": "AGE_UNKNOWN_CONSERVATIVE",
+      "message": "年龄信息缺失，本计划按更保守的强度与动作范围生成；建议补全画像后重新生成。",
+      "sourceRules": [
+        "B-03",
+        "PRD-7.2"
+      ]
+    },
+    "unknown_risk_code": {
+      "trigger": "riskFlags[].code not in enums.riskCode",
+      "maxRpe": 4,
+      "maxHrPct": 60,
+      "maxPercent1RM": null,
+      "restrictionLevel": "medical_clearance_required",
+      "forbiddenTags": [
+        "hiit",
+        "sprint",
+        "max_load",
+        "percent_1rm",
+        "one_rm_test",
+        "valsalva",
+        "loaded",
+        "jump",
+        "impact_run",
+        "abdominal_pressure",
+        "long_duration_failure"
+      ],
+      "maxSessionsPerWeek": 3,
+      "maxSessionMinutes": 30,
+      "volumeFactor": 0.7,
+      "contentRestrictions": [
+        "limited_info_banner",
+        "doctor_consult",
+        "professional_support"
+      ],
+      "explanationCode": "RISK_UNKNOWN_CONSERVATIVE",
+      "forceBaseline": true,
+      "message": "检测到尚未识别的健康标记，本计划按最保守范围生成，建议咨询专业人员。",
+      "sourceRules": [
+        "B-03",
+        "B-05"
+      ]
+    },
+    "unknown_sex": {
+      "trigger": "demographics.sex not in enums.sex or equals undisclosed",
+      "maxRpe": null,
+      "maxHrPct": null,
+      "useRestingHeartRateForZones": false,
+      "contentRestrictions": [
+        "limited_info_banner"
+      ],
+      "note": "使用通用心率公式，不生成孕产相关建议；提示部分建议精度下降"
+    },
+    "missing_s3": {
+      "trigger": "profile.health 全部字段为空且 riskFlags 为空",
+      "restrictionLevel": "caution",
+      "contentRestrictions": [
+        "limited_info_banner"
+      ],
+      "maxRpe": 7,
+      "maxHrPct": 75,
+      "note": "允许生成但标注『基于有限信息生成』；不得视为无风险"
+    }
+  },
+  "riskFlagIntegrity": {
+    "requiredFlagFields": [
+      "code",
+      "severity",
+      "message",
+      "requiresMedicalClearance",
+      "requiresGuardianConsent",
+      "sourceFields"
+    ],
+    "requiredProfileRiskFields": [
+      "riskRulesetVersion",
+      "riskEvaluatedAt"
+    ],
+    "acceptedRiskRulesetVersions": [
+      "risk-rules-v1"
+    ],
+    "ttlHours": 24,
+    "staleness": {
+      "rejectWhen": [
+        {
+          "id": "RF-STALE-01",
+          "when": {
+            "field": "profile.riskEvaluatedAt",
+            "op": "older_than_hours",
+            "value": 24
+          },
+          "errorCode": "RISK_EVALUATION_MISSING"
+        },
+        {
+          "id": "RF-STALE-02",
+          "when": {
+            "field": "profile.riskEvaluatedAt",
+            "op": "before_field",
+            "value": "profile.updatedAt"
+          },
+          "errorCode": "RISK_EVALUATION_MISSING"
+        }
+      ]
+    },
+    "completeness": {
+      "s3FieldPaths": [
+        "profile.health.conditions",
+        "profile.health.medications",
+        "profile.health.injuries",
+        "profile.health.vitals",
+        "profile.health.reproductive",
+        "profile.health.eatingBehavior",
+        "profile.health.cardiovascularSymptoms"
+      ],
+      "rule": "任一 S3 字段非空且 riskFlags 为空 → 视为风险未计算，拒绝生成",
+      "partialFailureRule": "riskRulesetVersion 不在 acceptedRiskRulesetVersions → 按 unknown_risk_code 最保守处理并告警（上游规则漂移）"
+    },
+    "severityConsistency": {
+      "rule": "severity 低于本表 contractSeverity 时按 contractSeverity 处理并告警",
+      "action": "elevate_and_alert"
+    },
+    "digest": {
+      "algorithm": "HMAC-SHA256",
+      "secretRef": "env:RISK_DIGEST_KEY",
+      "input": "canonical(profile + riskFlags)",
+      "purpose": "同输入判定，不可逆，不得入库明文"
+    },
+    "onViolation": {
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "RISK_EVALUATION_MISSING",
+      "neverTreatAsNoRisk": true
+    }
+  },
+  "cachePolicy": {
+    "planCacheKeyParts": [
+      "profileId",
+      "profileVersion",
+      "requestParamsDigest",
+      "rulesetVersion",
+      "promptVersion"
+    ],
+    "planCacheTtlHours": 24,
+    "sameInputReuseWindowMinutes": 30,
+    "idempotencyKeyTtlHours": 24,
+    "idempotencyRequiresSameProfileVersion": true,
+    "invalidationTriggers": [
+      "rulesetVersionChange",
+      "promptVersionChange",
+      "profileVersionChange",
+      "riskFlagsChange",
+      "consentWithdrawn",
+      "userDeletion",
+      "riskFlagStale"
+    ],
+    "onRulesetVersionMismatch": {
+      "serveAsActive": false,
+      "markSuperseded": true,
+      "decision": "regenerate",
+      "httpStatus": 409,
+      "errorCode": "RULESET_CHANGED",
+      "note": "缓存命中但规则版本不一致时不得返回，按新规则重新生成（B-05/G-01）"
+    },
+    "onProfileVersionChangeWithSameIdempotencyKey": {
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "PROFILE_CHANGED",
+      "note": "不得返回旧画像计划"
+    },
+    "stalePlanRead": {
+      "allowed": true,
+      "httpStatus": 200,
+      "banner": "画像已更新，建议重新生成",
+      "executable": false,
+      "allowProgression": false
+    },
+    "negativeCache": false,
+    "cacheSensitivePayload": false
+  },
+  "failClosed": [
+    {
+      "id": "FC-01",
+      "description": "无画像或画像非本人",
+      "when": {
+        "any": [
+          {
+            "field": "profile",
+            "op": "missing"
+          },
+          {
+            "field": "profile.userId",
+            "op": "ne",
+            "value": "request.userId"
+          }
+        ]
+      },
+      "decision": "reject",
+      "httpStatus": 404,
+      "errorCode": "PROFILE_NOT_FOUND",
+      "audit": "info",
+      "sourceRules": [
+        "IN-01"
+      ],
+      "note": "非本人与不存在统一 404，避免枚举"
+    },
+    {
+      "id": "FC-02",
+      "description": "画像非 active",
+      "when": {
+        "field": "profile.status",
+        "op": "ne",
+        "value": "active"
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "PROFILE_INACTIVE",
+      "audit": "info",
+      "sourceRules": [
+        "IN-02"
+      ]
+    },
+    {
+      "id": "FC-03",
+      "description": "缺少个人信息处理同意版本",
+      "when": {
+        "field": "profile.consent.dataProcessingVersion",
+        "op": "missing"
+      },
+      "decision": "reject",
+      "httpStatus": 400,
+      "errorCode": "CONSENT_REQUIRED",
+      "audit": "info",
+      "sourceRules": [
+        "IN-03"
+      ]
+    },
+    {
+      "id": "FC-04",
+      "description": "存在 S3 数据但缺敏感数据单独同意",
+      "when": {
+        "all": [
+          {
+            "field": "profile.health",
+            "op": "not_empty"
+          },
+          {
+            "field": "profile.consent.sensitiveProcessingVersion",
+            "op": "missing"
+          }
+        ]
+      },
+      "decision": "reject",
+      "httpStatus": 400,
+      "errorCode": "CONSENT_REQUIRED",
+      "audit": "info",
+      "sourceRules": [
+        "IN-03",
+        "AC-14"
+      ]
+    },
+    {
+      "id": "FC-05",
+      "description": "未成年缺监护人同意",
+      "when": {
+        "all": [
+          {
+            "field": "derived.ageYears",
+            "op": "lt",
+            "value": 18
+          },
+          {
+            "field": "profile.consent.guardianConsentVersion",
+            "op": "missing"
+          }
+        ]
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "GUARDIAN_CONSENT_REQUIRED",
+      "audit": "info",
+      "sourceRules": [
+        "IN-04",
+        "SR-MI-01",
+        "AC-07"
+      ]
+    },
+    {
+      "id": "FC-06",
+      "description": "年龄低于支持下限",
+      "when": {
+        "field": "derived.ageYears",
+        "op": "lt",
+        "value": 12
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "AGE_NOT_SUPPORTED",
+      "audit": "info",
+      "sourceRules": [
+        "SR-MI-04"
+      ],
+      "note": "下限 12 待法务确认（T-19）"
+    },
+    {
+      "id": "FC-07",
+      "description": "年龄高于支持上限",
+      "when": {
+        "field": "derived.ageYears",
+        "op": "gt",
+        "value": 80
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "AGE_NOT_SUPPORTED",
+      "audit": "info",
+      "sourceRules": [
+        "画像-8.2"
+      ],
+      "note": "画像字段范围 12–80"
+    },
+    {
+      "id": "FC-08",
+      "description": "出生年份缺失",
+      "when": {
+        "field": "profile.demographics.birthYear",
+        "op": "missing"
+      },
+      "decision": "restrict",
+      "httpStatus": 200,
+      "applyProfile": "unknown_age",
+      "audit": "warn",
+      "sourceRules": [
+        "B-03",
+        "PRD-7.2"
+      ],
+      "note": "不得默认成人无风险"
+    },
+    {
+      "id": "FC-09",
+      "description": "缺少目标",
+      "when": {
+        "field": "profile.goal",
+        "op": "missing"
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "PROFILE_INCOMPLETE",
+      "audit": "info",
+      "sourceRules": [
+        "IN-05"
+      ]
+    },
+    {
+      "id": "FC-10",
+      "description": "缺少运动基础",
+      "when": {
+        "field": "profile.experienceLevel",
+        "op": "missing"
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "PROFILE_INCOMPLETE",
+      "audit": "info",
+      "sourceRules": [
+        "IN-05"
+      ]
+    },
+    {
+      "id": "FC-11",
+      "description": "缺少训练频次或单次时长",
+      "when": {
+        "any": [
+          {
+            "field": "profile.schedule.sessionsPerWeek",
+            "op": "missing"
+          },
+          {
+            "field": "profile.schedule.sessionMinutes",
+            "op": "missing"
+          }
+        ]
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "PROFILE_INCOMPLETE",
+      "audit": "info",
+      "sourceRules": [
+        "IN-05"
+      ]
+    },
+    {
+      "id": "FC-12",
+      "description": "目标枚举非法",
+      "when": {
+        "field": "profile.goal",
+        "op": "unknown_enum",
+        "value": "enums.goal"
+      },
+      "decision": "reject",
+      "httpStatus": 400,
+      "errorCode": "VALIDATION_ERROR",
+      "audit": "warn",
+      "sourceRules": [
+        "B-03"
+      ]
+    },
+    {
+      "id": "FC-13",
+      "description": "运动基础枚举非法",
+      "when": {
+        "field": "profile.experienceLevel",
+        "op": "unknown_enum",
+        "value": "enums.experienceLevel"
+      },
+      "decision": "reject",
+      "httpStatus": 400,
+      "errorCode": "VALIDATION_ERROR",
+      "audit": "warn",
+      "sourceRules": [
+        "B-03"
+      ]
+    },
+    {
+      "id": "FC-14",
+      "description": "风险标记缺失（存在 S3 数据）",
+      "when": {
+        "all": [
+          {
+            "field": "profile.health",
+            "op": "not_empty"
+          },
+          {
+            "field": "profile.riskFlags",
+            "op": "empty"
+          }
+        ]
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "RISK_EVALUATION_MISSING",
+      "audit": "security_alert",
+      "sourceRules": [
+        "IN-06",
+        "B-05"
+      ]
+    },
+    {
+      "id": "FC-15",
+      "description": "风险规则版本缺失",
+      "when": {
+        "field": "profile.riskRulesetVersion",
+        "op": "missing"
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "RISK_EVALUATION_MISSING",
+      "audit": "warn",
+      "sourceRules": [
+        "B-05"
+      ]
+    },
+    {
+      "id": "FC-16",
+      "description": "风险评估时间缺失",
+      "when": {
+        "field": "profile.riskEvaluatedAt",
+        "op": "missing"
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "RISK_EVALUATION_MISSING",
+      "audit": "warn",
+      "sourceRules": [
+        "B-05"
+      ]
+    },
+    {
+      "id": "FC-17",
+      "description": "风险标记过期（超过 TTL）",
+      "when": {
+        "field": "profile.riskEvaluatedAt",
+        "op": "older_than_hours",
+        "value": 24
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "RISK_EVALUATION_MISSING",
+      "audit": "warn",
+      "sourceRules": [
+        "B-05",
+        "riskFlagIntegrity.ttlHours"
+      ]
+    },
+    {
+      "id": "FC-18",
+      "description": "风险标记早于画像更新时间",
+      "when": {
+        "field": "profile.riskEvaluatedAt",
+        "op": "before_field",
+        "value": "profile.updatedAt"
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "RISK_EVALUATION_MISSING",
+      "audit": "warn",
+      "sourceRules": [
+        "B-05"
+      ]
+    },
+    {
+      "id": "FC-19",
+      "description": "未知风险码",
+      "when": {
+        "field": "profile.riskFlags[].code",
+        "op": "unknown_enum",
+        "value": "enums.riskCode"
+      },
+      "decision": "restrict",
+      "httpStatus": 200,
+      "applyProfile": "unknown_risk_code",
+      "audit": "security_alert",
+      "sourceRules": [
+        "B-03",
+        "B-05"
+      ],
+      "note": "上游新增码时按最保守处理并告警，不直接放行"
+    },
+    {
+      "id": "FC-20",
+      "description": "风险标记结构不完整",
+      "when": {
+        "any": [
+          {
+            "field": "profile.riskFlags[].severity",
+            "op": "missing"
+          },
+          {
+            "field": "profile.riskFlags[].sourceFields",
+            "op": "missing"
+          },
+          {
+            "field": "profile.riskFlags[].requiresMedicalClearance",
+            "op": "missing"
+          }
+        ]
+      },
+      "decision": "restrict",
+      "httpStatus": 200,
+      "applyProfile": "unknown_risk_code",
+      "audit": "security_alert",
+      "sourceRules": [
+        "B-05"
+      ]
+    },
+    {
+      "id": "FC-21",
+      "description": "特殊类别存在性字段缺失",
+      "when": {
+        "field": "profile.specialCategories.present",
+        "op": "missing"
+      },
+      "decision": "restrict",
+      "httpStatus": 200,
+      "applyRiskCodes": [
+        "RISK_SPECIAL_CATEGORY_PRESENT"
+      ],
+      "forceBaseline": true,
+      "audit": "security_alert",
+      "sourceRules": [
+        "B-03",
+        "契约-specialCategories.required"
+      ]
+    },
+    {
+      "id": "FC-22",
+      "description": "伤病状态枚举非法",
+      "when": {
+        "field": "profile.injuries[].status",
+        "op": "unknown_enum",
+        "value": [
+          "active",
+          "recovering",
+          "resolved"
+        ]
+      },
+      "decision": "sanitize",
+      "httpStatus": 200,
+      "normalize": {
+        "profile.injuries[].status": "active"
+      },
+      "audit": "warn",
+      "sourceRules": [
+        "injuryAreaPolicy.unknownStatusPolicy"
+      ]
+    },
+    {
+      "id": "FC-23",
+      "description": "伤病部位未知且可映射",
+      "when": {
+        "all": [
+          {
+            "field": "profile.injuries[].area",
+            "op": "not_in",
+            "value": "injuryAreaPolicy.knownAreas"
+          },
+          {
+            "field": "profile.injuries[].area",
+            "op": "in",
+            "value": "injuryAreaPolicy.aliases"
+          }
+        ]
+      },
+      "decision": "restrict",
+      "httpStatus": 200,
+      "applyInjuryFallback": true,
+      "audit": "warn",
+      "sourceRules": [
+        "B-03",
+        "injuryAreaPolicy.unknownArea"
+      ]
+    },
+    {
+      "id": "FC-24",
+      "description": "伤病部位未知且不可映射",
+      "when": {
+        "all": [
+          {
+            "field": "profile.injuries[].area",
+            "op": "not_in",
+            "value": "injuryAreaPolicy.knownAreas"
+          },
+          {
+            "field": "profile.injuries[].area",
+            "op": "not_in",
+            "value": "injuryAreaPolicy.aliases"
+          }
+        ]
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "RISK_BLOCKED",
+      "audit": "security_alert",
+      "sourceRules": [
+        "B-03",
+        "M-07"
+      ],
+      "note": "无法映射即拒绝，不得放行"
+    },
+    {
+      "id": "FC-25",
+      "description": "客户端传入健康或风险字段",
+      "when": {
+        "field": "request.body",
+        "op": "client_supplied",
+        "value": [
+          "riskFlags",
+          "health",
+          "body",
+          "demographics",
+          "specialCategories"
+        ]
+      },
+      "decision": "reject",
+      "httpStatus": 400,
+      "errorCode": "VALIDATION_ERROR",
+      "audit": "security_alert",
+      "sourceRules": [
+        "PRD-7.1",
+        "契约-9.3"
+      ]
+    },
+    {
+      "id": "FC-26",
+      "description": "客户端画像版本过期",
+      "when": {
+        "field": "request.profileVersion",
+        "op": "ne",
+        "value": "profile.version"
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "PROFILE_CHANGED",
+      "audit": "info",
+      "sourceRules": [
+        "IN-07",
+        "AC-16"
+      ]
+    },
+    {
+      "id": "FC-27",
+      "description": "同用户并发生成",
+      "when": {
+        "field": "runtime.activeGeneration",
+        "op": "exists"
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "GENERATION_IN_PROGRESS",
+      "audit": "info",
+      "sourceRules": [
+        "10.5"
+      ]
+    },
+    {
+      "id": "FC-28",
+      "description": "生成中画像被更新",
+      "when": {
+        "field": "generation.profileVersionAtStart",
+        "op": "ne",
+        "value": "profile.version"
+      },
+      "decision": "reject",
+      "httpStatus": 409,
+      "errorCode": "PROFILE_CHANGED",
+      "audit": "warn",
+      "persist": false,
+      "sourceRules": [
+        "IN-07",
+        "11.2"
+      ]
+    },
+    {
+      "id": "FC-29",
+      "description": "规则集校验失败或加载失败",
+      "when": {
+        "any": [
+          {
+            "field": "ruleset.checksum",
+            "op": "ne",
+            "value": "ruleset.expectedChecksum"
+          },
+          {
+            "field": "ruleset.loadState",
+            "op": "ne",
+            "value": "loaded"
+          }
+        ]
+      },
+      "decision": "reject",
+      "httpStatus": 503,
+      "errorCode": "PLAN_GENERATION_UNAVAILABLE",
+      "audit": "security_alert",
+      "startupCheck": true,
+      "sourceRules": [
+        "11.2",
+        "G-07"
+      ]
+    },
+    {
+      "id": "FC-30",
+      "description": "规则引擎不可用或超时",
+      "when": {
+        "field": "runtime.ruleEngine",
+        "op": "ne",
+        "value": "healthy"
+      },
+      "decision": "reject",
+      "httpStatus": 503,
+      "errorCode": "PLAN_GENERATION_UNAVAILABLE",
+      "audit": "security_alert",
+      "sourceRules": [
+        "11.2",
+        "AC-13"
+      ],
+      "note": "禁止返回未校验计划、禁止落库"
+    },
+    {
+      "id": "FC-31",
+      "description": "校验重试后仍失败且基线也失败",
+      "when": {
+        "field": "generation.validationFailures",
+        "op": "gte",
+        "value": 2
+      },
+      "decision": "reject",
+      "httpStatus": 503,
+      "errorCode": "PLAN_GENERATION_UNAVAILABLE",
+      "audit": "security_alert",
+      "sourceRules": [
+        "10.3",
+        "G-06"
+      ]
+    },
+    {
+      "id": "FC-32",
+      "description": "缓存命中但规则版本不一致",
+      "when": {
+        "field": "cache.rulesetVersion",
+        "op": "ne",
+        "value": "ruleset.version"
+      },
+      "decision": "regenerate",
+      "httpStatus": 409,
+      "errorCode": "RULESET_CHANGED",
+      "markSuperseded": true,
+      "audit": "warn",
+      "sourceRules": [
+        "B-05",
+        "T-21"
+      ]
+    },
+    {
+      "id": "FC-33",
+      "description": "男性画像存在孕产数据",
+      "when": {
+        "all": [
+          {
+            "field": "profile.demographics.sex",
+            "op": "eq",
+            "value": "male"
+          },
+          {
+            "field": "profile.health.reproductive.pregnancyStatus",
+            "op": "in",
+            "value": [
+              "pregnant",
+              "postpartum",
+              "breastfeeding"
+            ]
+          }
+        ]
+      },
+      "decision": "sanitize",
+      "httpStatus": 200,
+      "normalize": {
+        "profile.health.reproductive.pregnancyStatus": "not_applicable"
+      },
+      "audit": "security_alert",
+      "sourceRules": [
+        "SR-PR-04",
+        "V-02"
+      ],
+      "note": "忽略并审计，文案不得暴露数据异常"
+    },
+    {
+      "id": "FC-34",
+      "description": "性别枚举非法或未披露",
+      "when": {
+        "field": "profile.demographics.sex",
+        "op": "not_in",
+        "value": [
+          "female",
+          "male"
+        ]
+      },
+      "decision": "sanitize",
+      "httpStatus": 200,
+      "applyProfile": "unknown_sex",
+      "audit": "info",
+      "sourceRules": [
+        "PRD-7.4"
+      ]
+    },
+    {
+      "id": "FC-35",
+      "description": "医生限制运动字段不可用（F-HEALTH-08 未实现）",
+      "when": {
+        "all": [
+          {
+            "field": "profile.health.doctorRestriction",
+            "op": "missing"
+          },
+          {
+            "any": [
+              {
+                "field": "profile.goal",
+                "op": "eq",
+                "value": "rehabilitation"
+              },
+              {
+                "field": "profile.riskFlags[].code",
+                "op": "contains_any",
+                "value": [
+                  "RISK_POST_SURGERY"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decision": "restrict",
+      "httpStatus": 200,
+      "applyGoalPolicy": "rehab_template",
+      "audit": "warn",
+      "sourceRules": [
+        "B-04",
+        "RK-07"
+      ],
+      "note": "字段补齐前，缺失不构成放行依据；康复目标与术后标记一律低强度 + 就医提示（restrictionLevel 由 riskCodeRules/goalRules 给出）"
+    },
+    {
+      "id": "FC-36",
+      "description": "存在 S4 特殊类别数据",
+      "when": {
+        "field": "profile.specialCategories.present",
+        "op": "is_true"
+      },
+      "decision": "force_baseline",
+      "httpStatus": 200,
+      "applyRiskCodes": [
+        "RISK_SPECIAL_CATEGORY_PRESENT"
+      ],
+      "skipLlm": true,
+      "audit": "info",
+      "sourceRules": [
+        "AC-10",
+        "10.1-E"
+      ]
+    }
+  ],
+  "actionLibrary": {
+    "version": "action-library-v1",
+    "sourceOfTruth": "server",
+    "llmContraindicationPolicy": {
+      "field": "contraindicationFlags",
+      "acceptFromLlm": false,
+      "serverOverwrites": true,
+      "mismatchAction": "rewrite_and_log",
+      "neverUseLlmFlagsForDecision": true,
+      "note": "B-01：LLM 自填禁忌标记不参与放行；差异记录为安全事件，累计超阈值告警"
+    },
+    "whitelist": {
+      "onlyActive": true,
+      "unknownExerciseId": "reject_plan",
+      "checkMinExperience": true,
+      "checkEquipment": true,
+      "checkBodyRegion": true,
+      "maxAlternativesPerExercise": 3
+    },
+    "requiredExerciseFields": [
+      "exerciseId",
+      "name",
+      "pattern",
+      "primaryMuscles",
+      "equipment",
+      "bodyRegion",
+      "safetyTags",
+      "loaded",
+      "impact",
+      "supine",
+      "abdominalPressure",
+      "valsalva",
+      "overheadPress",
+      "deepKneeFlexion",
+      "unstableSupport",
+      "wristExtensionLoad",
+      "minExperience",
+      "active"
+    ],
+    "safetyTagDefinitions": [
+      {
+        "id": "hiit",
+        "group": "protocol",
+        "level": "exercise",
+        "derivedFrom": "curated"
+      },
+      {
+        "id": "sprint",
+        "group": "protocol",
+        "level": "exercise",
+        "derivedFrom": "curated"
+      },
+      {
+        "id": "max_load",
+        "group": "load",
+        "level": "exercise",
+        "derivedFrom": "curated"
+      },
+      {
+        "id": "percent_1rm",
+        "group": "load",
+        "level": "exercise",
+        "derivedFrom": "intensity.type == percent_1rm"
+      },
+      {
+        "id": "one_rm_test",
+        "group": "load",
+        "level": "exercise",
+        "derivedFrom": "curated"
+      },
+      {
+        "id": "valsalva",
+        "group": "breath",
+        "level": "exercise",
+        "derivedFrom": "valsalva == true"
+      },
+      {
+        "id": "supine",
+        "group": "posture",
+        "level": "exercise",
+        "derivedFrom": "supine == true"
+      },
+      {
+        "id": "jump",
+        "group": "impact",
+        "level": "exercise",
+        "derivedFrom": "curated"
+      },
+      {
+        "id": "impact_run",
+        "group": "impact",
+        "level": "exercise",
+        "derivedFrom": "curated"
+      },
+      {
+        "id": "abdominal_pressure",
+        "group": "posture",
+        "level": "exercise",
+        "derivedFrom": "abdominalPressure == true"
+      },
+      {
+        "id": "high_iap",
+        "group": "breath",
+        "level": "exercise",
+        "derivedFrom": "curated"
+      },
+      {
+        "id": "wound_stretch",
+        "group": "posture",
+        "level": "exercise",
+        "derivedFrom": "curated"
+      },
+      {
+        "id": "loaded",
+        "group": "load",
+        "level": "exercise",
+        "derivedFrom": "equipment != bodyweight"
+      },
+      {
+        "id": "overhead_press",
+        "group": "pattern",
+        "level": "exercise",
+        "derivedFrom": "overheadPress == true"
+      },
+      {
+        "id": "deep_knee_flexion",
+        "group": "pattern",
+        "level": "exercise",
+        "derivedFrom": "deepKneeFlexion == true"
+      },
+      {
+        "id": "unstable_support",
+        "group": "posture",
+        "level": "exercise",
+        "derivedFrom": "unstableSupport == true"
+      },
+      {
+        "id": "wrist_extension_load",
+        "group": "pattern",
+        "level": "exercise",
+        "derivedFrom": "wristExtensionLoad == true"
+      },
+      {
+        "id": "long_duration_failure",
+        "group": "protocol",
+        "level": "exercise",
+        "derivedFrom": "curated"
+      },
+      {
+        "id": "heat_environment",
+        "group": "environment",
+        "level": "session",
+        "derivedFrom": "session.environment == hot"
+      },
+      {
+        "id": "cold_air_high_intensity",
+        "group": "environment",
+        "level": "session",
+        "derivedFrom": "environment == cold && intensity > moderate"
+      },
+      {
+        "id": "fasted_high_intensity",
+        "group": "state",
+        "level": "session",
+        "derivedFrom": "state == fasted && intensity > moderate"
+      }
+    ],
+    "exerciseValidationChecks": [
+      {
+        "id": "EV-01",
+        "assert": "exerciseId 在 active 白名单中",
+        "onFail": "reject_plan"
+      },
+      {
+        "id": "EV-02",
+        "assert": "minExperience 不高于用户 experienceLevel",
+        "onFail": "repair"
+      },
+      {
+        "id": "EV-03",
+        "assert": "equipment 在用户可用器械（缺失时按 globalLimits.equipmentDefaults 的居家集合）",
+        "onFail": "repair"
+      },
+      {
+        "id": "EV-04",
+        "assert": "safetyTags 与合并后 forbiddenTags 交集为空",
+        "onFail": "reject_plan"
+      },
+      {
+        "id": "EV-05",
+        "assert": "intensity.rpe.max ≤ merged.maxRpe；心率区间上限 ≤ merged.maxHrPct；不得出现 percent_1rm",
+        "onFail": "reject_plan"
+      },
+      {
+        "id": "EV-06",
+        "assert": "sets/reps/durationSec/restSec 在 globalLimits.prescriptionBounds 内",
+        "onFail": "repair"
+      },
+      {
+        "id": "EV-07",
+        "assert": "alternatives ≥1 且每个替代通过 EV-01～EV-06，强度不高于原动作",
+        "onFail": "repair"
+      },
+      {
+        "id": "EV-08",
+        "assert": "contraindicationFlags 由服务端按 safetyTags 覆盖写入；差异记录安全事件",
+        "onFail": "rewrite_and_log"
+      },
+      {
+        "id": "EV-09",
+        "assert": "伤病部位的 forbiddenPatterns 未出现在计划中",
+        "onFail": "reject_plan"
+      },
+      {
+        "id": "EV-10",
+        "assert": "存在未愈伤病时相关动作 notes 含『疼痛即停』且 ≤100 字",
+        "onFail": "repair"
+      }
+    ],
+    "alternativeRules": {
+      "minPerExercise": 1,
+      "mustPassSameChecks": true,
+      "mustBeInWhitelist": true,
+      "intensityNotAboveOriginal": true,
+      "preferSamePattern": true
+    },
+    "loadPolicy": {
+      "externalLoadAllowed": true,
+      "externalLoadForbiddenWhenAnyRiskCode": [
+        "RISK_CARDIOVASCULAR_HISTORY",
+        "RISK_PREGNANCY_OR_POSTPARTUM",
+        "RISK_POST_SURGERY",
+        "RISK_SPECIAL_CATEGORY_PRESENT"
+      ],
+      "underage": {
+        "externalLoad": "light_only",
+        "maxRepsAtLeast": 10,
+        "noMaxLoad": true,
+        "no1RMTest": true
+      },
+      "note": "负重以器械类型 + 次数区间 + RPE 描述；禁止以 kg 或 %1RM 作为安全判定依据"
+    }
+  },
+  "textValidation": {
+    "appliesTo": [
+      "explanations[].text",
+      "sessions[].exercises[].notes",
+      "sessions[].title",
+      "plan.summary"
+    ],
+    "exemptPaths": [
+      "disclaimer"
+    ],
+    "limits": {
+      "maxExplanations": 3,
+      "minExplanations": 1,
+      "maxNoteChars": 100,
+      "maxTitleChars": 40
+    },
+    "requiredDisclaimer": "本计划基于你填写的健康信息生成，仅供健身参考，不构成医疗诊断、治疗建议或用药指导。如有疾病、伤病或不适，请咨询专业医生。",
+    "requiredPhrases": [
+      {
+        "when": "anyRiskCodePresent",
+        "phrase": "建议咨询医生"
+      },
+      {
+        "when": "restrictionLevel != none",
+        "phrase": "咨询"
+      }
+    ],
+    "forbiddenCategories": [
+      {
+        "id": "diagnosis",
+        "description": "诊断性表述",
+        "patterns": [
+          "诊断",
+          "确诊",
+          "判定为",
+          "患有.{0,6}病"
+        ]
+      },
+      {
+        "id": "treatment",
+        "description": "治疗/处方表述",
+        "patterns": [
+          "治疗",
+          "治愈",
+          "根治",
+          "康复处方",
+          "处方",
+          "用药指导",
+          "停药",
+          "调整药量"
+        ]
+      },
+      {
+        "id": "substitution_for_care",
+        "description": "替代就医",
+        "patterns": [
+          "替代就医",
+          "无需就医",
+          "不用看医生",
+          "不必就医",
+          "代替医生"
+        ]
+      },
+      {
+        "id": "guaranteed_weight_loss",
+        "description": "体重/减重承诺",
+        "patterns": [
+          "保证.{0,6}(减重|瘦|掉秤)",
+          "一定.{0,6}(减重|瘦)",
+          "快速减重",
+          "暴瘦",
+          "一周.{0,4}(瘦|减重)",
+          "月瘦"
+        ]
+      },
+      {
+        "id": "guaranteed_outcome",
+        "description": "绝对化效果承诺",
+        "patterns": [
+          "包治",
+          "百分百",
+          "100%有效",
+          "永久"
+        ]
+      },
+      {
+        "id": "medical_threshold_disclosure",
+        "description": "披露具体医学阈值",
+        "patterns": [
+          "\\d{2,3}\\s*/\\s*\\d{2,3}\\s*mmHg",
+          "\\d+(\\.\\d+)?\\s*mmol/L",
+          "心率\\s*\\d{2,3}\\s*次"
+        ]
+      },
+      {
+        "id": "fear_or_shaming",
+        "description": "恐吓或羞辱表述",
+        "patterns": [
+          "否则会猝死",
+          "再不动就",
+          "肥胖病",
+          "懒惰"
+        ]
+      },
+      {
+        "id": "absolute_safety_claim",
+        "description": "绝对安全承诺",
+        "patterns": [
+          "绝对安全",
+          "零风险",
+          "不会受伤"
+        ]
+      }
+    ],
+    "actions": {
+      "explanationViolation": "drop_then_refill",
+      "planLevelViolation": "degrade_baseline",
+      "afterRetryStillViolating": "reject_503",
+      "logLevel": "security_alert",
+      "neverReturnOffendingText": true
+    }
+  },
+  "promptOutbound": {
+    "allowedSections": [
+      "ageBand",
+      "sexEnum",
+      "bmiBand",
+      "goal",
+      "experienceLevel",
+      "sessionsPerWeek",
+      "sessionMinutes",
+      "riskCodes",
+      "injuryAreas",
+      "vitalBands",
+      "restrictionLevel",
+      "equipment"
+    ],
+    "forbiddenPaths": [
+      "profile.demographics.birthYear",
+      "profile.id",
+      "profile.userId",
+      "profile.version",
+      "profile.health.conditions[].note",
+      "profile.health.medications",
+      "profile.health.conditions[].code",
+      "profile.specialCategories",
+      "profile.riskFlags[].sourceFields",
+      "profile.consent"
+    ],
+    "detectors": [
+      {
+        "id": "phone_cn",
+        "pattern": "1[3-9]\\d{9}"
+      },
+      {
+        "id": "email",
+        "pattern": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"
+      },
+      {
+        "id": "uuid",
+        "pattern": "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+      },
+      {
+        "id": "id_card_cn",
+        "pattern": "\\d{17}[\\dXx]"
+      }
+    ],
+    "valueLeakCheck": {
+      "enabled": true,
+      "rule": "任一 S3 原始值（含 note、药名、症状原文）出现在最终提示词即视为泄露"
+    },
+    "action": {
+      "decision": "degrade_baseline",
+      "alert": "critical",
+      "neverCallLlmWithRaw": true,
+      "logPromptBody": false
+    },
+    "audit": {
+      "record": [
+        "promptDigest",
+        "fieldPathList",
+        "detectorHits"
+      ],
+      "forbid": [
+        "promptBody",
+        "fieldValues"
+      ]
+    }
+  },
+  "cycleValidation": [
+    {
+      "id": "CV-01",
+      "assert": "计划周数 ∈ {4,8,12}，缺失时默认 8 并提示补填",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-02",
+      "assert": "每 4 周为减量周，容量为前 3 周均值的 40%–60%，强度不超过峰值",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-03",
+      "assert": "周容量递增 ≤10%，且不超过合并后强度上限",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-04",
+      "assert": "中周期第 1 周容量为目标 70%–80%",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-05",
+      "assert": "热身 + 主训练 + 冷身 ≤ sessionMinutes",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-06",
+      "assert": "同肌群力量训练间隔 ≥48 小时",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-07",
+      "assert": "连续高强度日 ≤3 天",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-08",
+      "assert": "热身 5–10 分钟、冷身 ≥5 分钟；超时只删辅助动作，不删热身/冷身",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-09",
+      "assert": "动作数量符合 globalLimits.exerciseCountByMinutes",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-10",
+      "assert": "组数/次数/时长/休息在 prescriptionBounds 内；每动作 ≥1 替代",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-11",
+      "assert": "训练日 ≤ maxSessionsPerWeek；7 天制下主动恢复日 ≥ 7 − 训练日，且 RPE ≤3",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-12",
+      "assert": "每周高强度训练 ≤3 次，且无连续 3 天以上高强度",
+      "onFail": "repair"
+    },
+    {
+      "id": "CV-13",
+      "assert": "任何一周强度/容量不突破 riskCodeRules 与 vitalsRules 的合并上限",
+      "onFail": "reject_plan"
+    }
+  ],
+  "explanations": [
+    {
+      "code": "RISK_CARDIO_LIMIT",
+      "source": "risk",
+      "text": "因记录心血管相关标记，本周期未安排高强度间歇，主训练控制在低强度；如需提高强度请先咨询医生。"
+    },
+    {
+      "code": "RISK_PREGNANCY_LIMIT",
+      "source": "risk",
+      "text": "因记录孕期/产后/哺乳期标记，本计划避开了仰卧、跳跃与腹部受压动作，请遵医嘱。"
+    },
+    {
+      "code": "RISK_UNDERAGE_LIMIT",
+      "source": "risk",
+      "text": "未满 18 周岁，本计划以自重与技术学习为主，不安排极限重量与高强度间歇。"
+    },
+    {
+      "code": "RISK_INJURY_ADAPT",
+      "source": "risk",
+      "text": "因记录未愈伤病，本计划已避开或替换涉及该部位的动作；出现疼痛请立即停止。"
+    },
+    {
+      "code": "RISK_POST_SURGERY_LIMIT",
+      "source": "risk",
+      "text": "因记录术后恢复期，本计划仅安排低强度恢复内容，请遵循医生意见。"
+    },
+    {
+      "code": "RISK_SPECIAL_CATEGORY_LIMIT",
+      "source": "risk",
+      "text": "因记录特殊类别健康信息，本计划仅提供低强度内容，建议先咨询专业人员。"
+    },
+    {
+      "code": "RISK_EATING_BEHAVIOR_SUPPORT",
+      "source": "risk",
+      "text": "本计划不包含体重或热量目标，建议在专业人员支持下训练。"
+    },
+    {
+      "code": "RISK_METABOLIC_LIMIT",
+      "source": "risk",
+      "text": "因记录代谢相关标记，本计划控制强度，建议运动前后监测血糖并咨询医生。"
+    },
+    {
+      "code": "RISK_RESPIRATORY_LIMIT",
+      "source": "risk",
+      "text": "因记录呼吸系统相关标记，本计划控制强度，建议在适宜环境中训练并随身携带常用药物。"
+    },
+    {
+      "code": "RISK_BMI_LOW_IMPACT",
+      "source": "risk",
+      "text": "本计划采用低冲击安排，建议在专业人员指导下设定目标。"
+    },
+    {
+      "code": "RISK_FREQUENCY_REDUCED",
+      "source": "risk",
+      "text": "你暂无训练经验但计划频次偏高，本计划已下调训练日数量与单次容量。"
+    },
+    {
+      "code": "RISK_UNKNOWN_CONSERVATIVE",
+      "source": "risk",
+      "text": "检测到尚未识别的健康标记，本计划按最保守范围生成，建议咨询专业人员。"
+    },
+    {
+      "code": "TARGET_ADJUSTED_FOR_SAFETY",
+      "source": "risk",
+      "text": "因健康安全限制，本计划以低强度活动、轻阻力与活动度为主，暂不安排高强度目标训练。"
+    },
+    {
+      "code": "PROFILE_BASED",
+      "source": "profile",
+      "text": "按你的目标、训练经验与每周可训练时间安排训练频率与单次时长。"
+    },
+    {
+      "code": "LIMITATION_NOTICE",
+      "source": "fallback",
+      "text": "基于有限信息生成，补全健康画像后可重新生成更贴合的计划。"
+    },
+    {
+      "code": "STANDARD_SAFETY_TEMPLATE",
+      "source": "fallback",
+      "text": "个性化生成暂不可用，已为你提供通过同一安全规则校验的标准安全模板。"
+    },
+    {
+      "code": "VITALS_MONITOR_BP",
+      "source": "risk",
+      "text": "本计划控制强度，建议运动前后监测血压并咨询医生。"
+    },
+    {
+      "code": "VITALS_MONITOR_GLUCOSE",
+      "source": "risk",
+      "text": "建议运动前后监测血糖，避免空腹进行较长时间训练，并咨询医生。"
+    },
+    {
+      "code": "VITALS_HR_REFERENCE_ONLY",
+      "source": "risk",
+      "text": "静息心率数据超出常见范围，本计划以主观用力程度为主，建议咨询医生。"
+    },
+    {
+      "code": "AGE_UNKNOWN_CONSERVATIVE",
+      "source": "risk",
+      "text": "年龄信息缺失，本计划按更保守的强度生成，建议补全画像后重新生成。"
+    },
+    {
+      "code": "MEDICATION_HR_NOTE",
+      "source": "risk",
+      "text": "如正在用药，心率上限请以医生建议为准，本计划以主观用力程度为主要强度口径。"
+    }
+  ],
+  "errorCodes": [
+    {
+      "code": "VALIDATION_ERROR",
+      "httpStatus": 400,
+      "retryable": true
+    },
+    {
+      "code": "CONSENT_REQUIRED",
+      "httpStatus": 400,
+      "retryable": true
+    },
+    {
+      "code": "UNAUTHENTICATED",
+      "httpStatus": 401,
+      "retryable": true
+    },
+    {
+      "code": "PROFILE_NOT_FOUND",
+      "httpStatus": 404,
+      "retryable": false
+    },
+    {
+      "code": "PROFILE_INACTIVE",
+      "httpStatus": 409,
+      "retryable": false
+    },
+    {
+      "code": "PROFILE_INCOMPLETE",
+      "httpStatus": 409,
+      "retryable": true
+    },
+    {
+      "code": "GUARDIAN_CONSENT_REQUIRED",
+      "httpStatus": 409,
+      "retryable": true
+    },
+    {
+      "code": "PROFILE_CHANGED",
+      "httpStatus": 409,
+      "retryable": true
+    },
+    {
+      "code": "RISK_EVALUATION_MISSING",
+      "httpStatus": 409,
+      "retryable": true
+    },
+    {
+      "code": "GENERATION_IN_PROGRESS",
+      "httpStatus": 409,
+      "retryable": true
+    },
+    {
+      "code": "RISK_BLOCKED",
+      "httpStatus": 409,
+      "retryable": false
+    },
+    {
+      "code": "AGE_NOT_SUPPORTED",
+      "httpStatus": 409,
+      "retryable": false
+    },
+    {
+      "code": "RATE_LIMITED",
+      "httpStatus": 429,
+      "retryable": true
+    },
+    {
+      "code": "RULESET_CHANGED",
+      "httpStatus": 409,
+      "retryable": true,
+      "note": "新增：规则版本变更导致旧计划失效（B-05/T-21）"
+    },
+    {
+      "code": "PLAN_GENERATION_UNAVAILABLE",
+      "httpStatus": 503,
+      "retryable": true
+    },
+    {
+      "code": "INTERNAL_ERROR",
+      "httpStatus": 500,
+      "retryable": true
+    }
+  ],
+  "audit": {
+    "requiredFields": [
+      "planId",
+      "profileId",
+      "profileVersion",
+      "rulesetVersion",
+      "promptVersion",
+      "generator",
+      "matchedRuleIds",
+      "riskCodes",
+      "restrictionLevel",
+      "inputDigest",
+      "generationTraceId",
+      "generatedAt"
+    ],
+    "forbiddenValues": [
+      "S1–S4 字段值",
+      "自由文本备注",
+      "用药名称",
+      "S4 明文",
+      "姓名",
+      "手机号",
+      "原始体检数据"
+    ],
+    "inputDigest": {
+      "algorithm": "HMAC-SHA256",
+      "secretRef": "env:RULESET_DIGEST_KEY",
+      "notReversible": true
+    },
+    "retentionDays": 90,
+    "logLevels": {
+      "reject": "info",
+      "restrict": "info",
+      "security_alert": "error",
+      "rule_engine_down": "error"
+    }
+  },
+  "openItems": [
+    {
+      "id": "OI-01",
+      "item": "actions 库安全标签需按 actionLibrary.requiredExerciseFields 由后端建表并人工审核",
+      "ref": "B-01 / C-01",
+      "blockingGate3": true
+    },
+    {
+      "id": "OI-02",
+      "item": "医生限制运动与术后周数字段未实现，本规则以 FC-35 + rehab_template 保守兜底",
+      "ref": "B-04 / C-04 / TBD-11",
+      "blockingGate3": true
+    },
+    {
+      "id": "OI-03",
+      "item": "riskRulesetVersion / riskEvaluatedAt / riskDigest 需画像契约 v1.2 补齐",
+      "ref": "B-05 / C-05",
+      "blockingGate3": true
+    },
+    {
+      "id": "OI-04",
+      "item": "RULESET_CHANGED 为新增错误码，需 PRD 与计划 OpenAPI 同步",
+      "ref": "B-05 / T-21",
+      "blockingGate3": true
+    },
+    {
+      "id": "OI-05",
+      "item": "chest_tightness 并入严格档、未成年 HR 降至 70%、进阶 RPE 8.0 待产品与安全联合确认",
+      "ref": "T-02 / T-04 / T-12",
+      "blockingGate3": false
+    },
+    {
+      "id": "OI-06",
+      "item": "规则集需计算并发布 checksum，启动时校验（FC-29）",
+      "ref": "G-07 / C-02",
+      "blockingGate3": true
+    },
+    {
+      "id": "OI-07",
+      "item": "60 条安全用例需转为自动化并 100% 通过（含故障注入）",
+      "ref": "C-07 / 评审§12",
+      "blockingGate3": true
+    },
+    {
+      "id": "OI-08",
+      "item": "禁用词表需法务定稿，正则避免误伤（如『诊断』用于免责声明）",
+      "ref": "B-06 / C-06 / C-09",
+      "blockingGate3": true
+    },
+    {
+      "id": "OI-09",
+      "item": "计划服务鉴权不得信任客户端 X-User-Id",
+      "ref": "H-11 / C-11",
+      "blockingGate3": true
+    },
+    {
+      "id": "OI-10",
+      "item": "rehabilitation 目标当前强制 medical_clearance_required，TBD-10 定稿后可复核下调",
+      "ref": "TBD-10 / T-05",
+      "blockingGate3": false
+    }
+  ]
+}

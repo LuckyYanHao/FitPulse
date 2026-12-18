@@ -8,7 +8,7 @@
 | `docs/design`   | 交互稿、多端适配规范、设计走查                     | 占位，待 UI/UX 产出                                                    |
 | `docs/tech`     | 技术方案、ADR、接口契约、部署说明                  | 已有 ADR-001、健康画像 OpenAPI 契约、实现假设与 R-PROFILE-002 补齐说明 |
 | `docs/test`     | 测试用例、测试报告、上线建议                       | 占位，待测试产出                                                       |
-| `docs/security` | 健康数据合规评估、安全规则引擎评审、渗透与脱敏检查 | 已有 R-PLAN-001 安全规则评审（有条件通过，含否决项与 60 条用例基线）   |
+| `docs/security` | 健康数据合规评估、安全规则引擎评审、渗透与脱敏检查 | 已有 R-PLAN-001 安全评审与 rules-v1 可执行规则集（有条件通过，含否决项与 60 条用例） |
 
 ## 当前已产出文档
 
@@ -19,6 +19,7 @@
 | R-PROFILE-001（假设与阻塞） | [实现假设与阻塞记录](./tech/R-PROFILE-001-实现假设与阻塞.md)                         |
 | R-PROFILE-002               | [契约缺口补齐说明（心血管症状 / 目标周期）](./tech/R-PROFILE-002-契约补齐说明.md)    |
 | R-PLAN-001（安全评审）      | [训练计划安全规则评审（结论/否决项/60 条用例基线）](./security/R-PLAN-001-安全规则评审.md) |
+| R-PLAN-001（规则集）        | [rules-v1 可执行安全规则](./security/rules-v1.json) / [结构校验 schema](./security/rules-v1.schema.json) |
 
 ## 约定
 
