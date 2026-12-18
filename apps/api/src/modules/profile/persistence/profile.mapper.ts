@@ -7,6 +7,7 @@ import type {
   Demographics,
   ExperienceLevel,
   Goal,
+  GoalCycleWeeks,
   HealthProfile,
   Profile,
   ProfileStatus,
@@ -25,6 +26,7 @@ export interface ProfileRow {
   user_id: string;
   status: ProfileStatus;
   goal: Goal;
+  goal_cycle_weeks: number | null;
   experience_level: ExperienceLevel;
   sessions_per_week: number;
   session_minutes: number;
@@ -72,6 +74,7 @@ export function mapRowToProfile(
     userId: row.user_id,
     status: row.status,
     goal: row.goal,
+    goalCycleWeeks: mapGoalCycleWeeks(row.goal_cycle_weeks),
     experienceLevel: row.experience_level,
     schedule: {
       sessionsPerWeek: row.sessions_per_week,
@@ -135,6 +138,11 @@ function mapDemographics(row: ProfileRow): Demographics {
   return { birthYear: row.birth_year, sex: row.sex };
 }
 
+/** 仅接受 PRD F-GOAL-03 允许的 4/8/12，历史/异常数据按未填写处理 */
+function mapGoalCycleWeeks(value: number | null): GoalCycleWeeks | null {
+  return value === 4 || value === 8 || value === 12 ? value : null;
+}
+
 function mapHealth(raw: Partial<HealthProfile> | undefined): HealthProfile {
   const empty = createEmptyHealth();
   return {
@@ -144,6 +152,8 @@ function mapHealth(raw: Partial<HealthProfile> | undefined): HealthProfile {
     vitals: { ...empty.vitals, ...(raw?.vitals ?? {}) },
     reproductive: { ...empty.reproductive, ...(raw?.reproductive ?? {}) },
     eatingBehavior: { ...empty.eatingBehavior, ...(raw?.eatingBehavior ?? {}) },
+    // 旧 payload（R-PROFILE-001 版本）没有该字段，缺失时回退为空数组以保持向后兼容
+    cardiovascularSymptoms: raw?.cardiovascularSymptoms ?? empty.cardiovascularSymptoms,
   };
 }
 

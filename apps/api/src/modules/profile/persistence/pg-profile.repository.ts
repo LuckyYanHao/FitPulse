@@ -17,7 +17,7 @@ import { encodeSensitivePayload, mapRowToProfile } from './profile.mapper';
 import type { ProfileRow, RiskFlagRow } from './profile.mapper';
 
 const SELECT_COLUMNS = `
-  id, user_id, status, goal, experience_level, sessions_per_week, session_minutes,
+  id, user_id, status, goal, goal_cycle_weeks, experience_level, sessions_per_week, session_minutes,
   birth_year, sex, height_cm, weight_kg, body_fat_pct, waist_cm, resting_heart_rate,
   sensitive_payload, sensitive_key_version,
   data_processing_consent_version, sensitive_processing_consent_version, guardian_consent_version,
@@ -26,17 +26,17 @@ const SELECT_COLUMNS = `
 
 const INSERT_PROFILE = `
   INSERT INTO profiles (
-    id, user_id, status, goal, experience_level, sessions_per_week, session_minutes,
+    id, user_id, status, goal, goal_cycle_weeks, experience_level, sessions_per_week, session_minutes,
     birth_year, sex, height_cm, weight_kg, body_fat_pct, waist_cm, resting_heart_rate,
     sensitive_payload, sensitive_key_version,
     data_processing_consent_version, sensitive_processing_consent_version, guardian_consent_version,
     consent_updated_at
   ) VALUES (
-    $1, $2, 'active', $3, $4, $5, $6,
-    $7, $8, $9, $10, $11, $12, $13,
-    $14, $15,
-    $16, $17, $18,
-    $19
+    $1, $2, 'active', $3, $4, $5, $6, $7,
+    $8, $9, $10, $11, $12, $13, $14,
+    $15, $16,
+    $17, $18, $19,
+    $20
   )
   RETURNING ${SELECT_COLUMNS}
 `;
@@ -44,25 +44,26 @@ const INSERT_PROFILE = `
 const UPDATE_PROFILE = `
   UPDATE profiles SET
     goal = $3,
-    experience_level = $4,
-    sessions_per_week = $5,
-    session_minutes = $6,
-    birth_year = $7,
-    sex = $8,
-    height_cm = $9,
-    weight_kg = $10,
-    body_fat_pct = $11,
-    waist_cm = $12,
-    resting_heart_rate = $13,
-    sensitive_payload = $14,
-    sensitive_key_version = $15,
-    data_processing_consent_version = $16,
-    sensitive_processing_consent_version = $17,
-    guardian_consent_version = $18,
-    consent_updated_at = $19,
+    goal_cycle_weeks = $4,
+    experience_level = $5,
+    sessions_per_week = $6,
+    session_minutes = $7,
+    birth_year = $8,
+    sex = $9,
+    height_cm = $10,
+    weight_kg = $11,
+    body_fat_pct = $12,
+    waist_cm = $13,
+    resting_heart_rate = $14,
+    sensitive_payload = $15,
+    sensitive_key_version = $16,
+    data_processing_consent_version = $17,
+    sensitive_processing_consent_version = $18,
+    guardian_consent_version = $19,
+    consent_updated_at = $20,
     version = version + 1,
     updated_at = now()
-  WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND version = $20
+  WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND version = $21
   RETURNING ${SELECT_COLUMNS}
 `;
 
@@ -112,6 +113,7 @@ export class PgProfileRepository extends ProfileRepository {
         profileId,
         userId,
         state.goal,
+        state.goalCycleWeeks,
         state.experienceLevel,
         state.schedule.sessionsPerWeek,
         state.schedule.sessionMinutes,
@@ -191,6 +193,7 @@ export class PgProfileRepository extends ProfileRepository {
         profileId,
         userId,
         state.goal,
+        state.goalCycleWeeks,
         state.experienceLevel,
         state.schedule.sessionsPerWeek,
         state.schedule.sessionMinutes,

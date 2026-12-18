@@ -36,6 +36,24 @@ export const PREGNANCY_STATUSES = [
 ] as const;
 export type PregnancyStatus = (typeof PREGNANCY_STATUSES)[number];
 
+/**
+ * PRD F-HEALTH-03 心血管症状（S3，多选）。
+ * 命中任一项即触发 RISK_CARDIOVASCULAR_HISTORY（高危，需医疗许可），
+ * 由安全规则引擎阻断高强度计划，而不是仅存储字段。
+ */
+export const CARDIOVASCULAR_SYMPTOMS = [
+  'chest_pain',
+  'chest_tightness',
+  'palpitations',
+  'syncope',
+  'exertional_dyspnea',
+] as const;
+export type CardiovascularSymptom = (typeof CARDIOVASCULAR_SYMPTOMS)[number];
+
+/** PRD F-GOAL-03 目标周期（S2）：4 / 8 / 12 周 */
+export const GOAL_CYCLE_WEEKS = [4, 8, 12] as const;
+export type GoalCycleWeeks = (typeof GOAL_CYCLE_WEEKS)[number];
+
 export interface Schedule {
   sessionsPerWeek: number;
   sessionMinutes: number;
@@ -96,6 +114,8 @@ export interface HealthProfile {
   vitals: Vitals;
   reproductive: Reproductive;
   eatingBehavior: EatingBehavior;
+  /** PRD F-HEALTH-03：心血管症状多选，非空即触发高危风险标记 */
+  cardiovascularSymptoms: CardiovascularSymptom[];
 }
 
 /** S4：特殊类别（加密存储，只写不读） */
@@ -145,6 +165,8 @@ export interface Profile {
   userId: string;
   status: ProfileStatus;
   goal: Goal;
+  /** PRD F-GOAL-03：目标周期（周），未填写为 null */
+  goalCycleWeeks: GoalCycleWeeks | null;
   experienceLevel: ExperienceLevel;
   schedule: Schedule;
   body: BodyMetrics;
@@ -162,6 +184,7 @@ export interface Profile {
 export type ProfileWritableState = Pick<
   Profile,
   | 'goal'
+  | 'goalCycleWeeks'
   | 'experienceLevel'
   | 'schedule'
   | 'body'
@@ -191,6 +214,7 @@ export function createEmptyHealth(): HealthProfile {
     vitals: { systolicBp: null, diastolicBp: null, fastingGlucoseMmol: null },
     reproductive: { pregnancyStatus: null },
     eatingBehavior: { selfReportedDisorder: null },
+    cardiovascularSymptoms: [],
   };
 }
 

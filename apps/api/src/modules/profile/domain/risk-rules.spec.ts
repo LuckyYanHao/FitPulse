@@ -49,6 +49,43 @@ describe('evaluateRiskFlags', () => {
     });
   });
 
+  it('PRD F-HEALTH-03：命中任一心血管症状即触发 RISK_CARDIOVASCULAR_HISTORY', () => {
+    for (const symptom of [
+      'chest_pain',
+      'chest_tightness',
+      'palpitations',
+      'syncope',
+      'exertional_dyspnea',
+    ] as const) {
+      const flags = evaluateRiskFlags(withHealth({ cardiovascularSymptoms: [symptom] }));
+
+      expect(flags).toHaveLength(1);
+      expect(flags[0]).toMatchObject({
+        code: 'RISK_CARDIOVASCULAR_HISTORY',
+        severity: 'high',
+        requiresMedicalClearance: true,
+        sourceFields: ['health.cardiovascularSymptoms'],
+      });
+    }
+  });
+
+  it('症状与心血管病史并存时只产生一个风险标记，并记录两个来源字段', () => {
+    const flags = evaluateRiskFlags(
+      withHealth({
+        conditions: [{ code: 'hypertension', status: 'active', sinceYear: 2020, note: null }],
+        cardiovascularSymptoms: ['palpitations'],
+      }),
+    );
+
+    expect(flags).toHaveLength(1);
+    expect(flags[0]?.code).toBe('RISK_CARDIOVASCULAR_HISTORY');
+    expect(flags[0]?.sourceFields).toEqual(['health.cardiovascularSymptoms', 'health.conditions']);
+  });
+
+  it('症状数组为空（以上皆无）时不触发风险标记', () => {
+    expect(evaluateRiskFlags(withHealth({ cardiovascularSymptoms: [] }))).toEqual([]);
+  });
+
   it('代谢与呼吸系统病史分别标记', () => {
     const flags = evaluateRiskFlags(
       withHealth({

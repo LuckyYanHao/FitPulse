@@ -71,10 +71,88 @@ describe('健康画像 HTTP 契约 (e2e)', () => {
     expect(response.body).toMatchObject({
       userId: USER_ID,
       goal: 'fat_loss',
+      goalCycleWeeks: null,
       version: 1,
       specialCategories: { present: false },
+      health: { cardiovascularSymptoms: { present: false, count: 0 } },
     });
     expect(response.body.disclaimer).toContain('不构成医疗诊断');
+  });
+
+  it('PRD F-GOAL-03：目标周期创建/更新/回显，非法取值 400', async () => {
+    const created = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send({ ...validCreatePayload(), goalCycleWeeks: 4 });
+
+    expect(created.status).toBe(201);
+    expect(created.body.goalCycleWeeks).toBe(4);
+
+    const updated = await request(context.app.getHttpServer())
+      .patch(`/api/v1/profiles/${created.body.id}`)
+      .set('X-User-Id', USER_ID)
+      .send({ version: 1, goalCycleWeeks: 12 });
+
+    expect(updated.status).toBe(200);
+    expect(updated.body.goalCycleWeeks).toBe(12);
+
+    const invalid = await request(context.app.getHttpServer())
+      .patch(`/api/v1/profiles/${created.body.id}`)
+      .set('X-User-Id', USER_ID)
+      .send({ version: 2, goalCycleWeeks: 7 });
+
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+    expect(invalid.body.error.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: 'goalCycleWeeks' })]),
+    );
+  });
+
+  it('PRD F-HEALTH-03：心血管症状触发高危标记，掩码读取后再按同意返回明文', async () => {
+    const created = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send({
+        ...validCreatePayload(),
+        health: { cardiovascularSymptoms: ['chest_pain', 'exertional_dyspnea'] },
+        consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+      });
+
+    expect(created.status).toBe(201);
+    expect(created.body.health.cardiovascularSymptoms).toEqual({ present: true, count: 2 });
+    expect(JSON.stringify(created.body)).not.toContain('chest_pain');
+    expect(created.body.riskFlags).toEqual([
+      expect.objectContaining({
+        code: 'RISK_CARDIOVASCULAR_HISTORY',
+        severity: 'high',
+        requiresMedicalClearance: true,
+        sourceFields: ['health.cardiovascularSymptoms'],
+      }),
+    ]);
+
+    const revealed = await request(context.app.getHttpServer())
+      .get('/api/v1/profiles/me?includeSensitive=true')
+      .set('X-User-Id', USER_ID);
+
+    expect(revealed.status).toBe(200);
+    expect(revealed.body.health.cardiovascularSymptoms).toEqual([
+      'chest_pain',
+      'exertional_dyspnea',
+    ]);
+  });
+
+  it('PRD F-HEALTH-03：无敏感数据同意时提交心血管症状被拒绝，且不落库', async () => {
+    const response = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send({
+        ...validCreatePayload(),
+        health: { cardiovascularSymptoms: ['palpitations'] },
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('CONSENT_REQUIRED');
+    expect(context.repository.profiles.size).toBe(0);
   });
 
   it('无经验且周频次偏高时返回风险标记', async () => {

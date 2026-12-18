@@ -256,6 +256,98 @@ describe('ProfileService', () => {
     ).rejects.toBeInstanceOf(ApiError);
   });
 
+  it('PRD F-HEALTH-03：心血管症状触发高危标记，且仅为标记不做诊断', async () => {
+    const profile = await service.create(
+      USER_ID,
+      createDto({
+        health: { cardiovascularSymptoms: ['chest_tightness', 'exertional_dyspnea'] },
+        consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+      }),
+      null,
+    );
+
+    expect(profile.health.cardiovascularSymptoms).toEqual([
+      'chest_tightness',
+      'exertional_dyspnea',
+    ]);
+    expect(profile.riskFlags).toEqual([
+      expect.objectContaining({
+        code: 'RISK_CARDIOVASCULAR_HISTORY',
+        severity: 'high',
+        requiresMedicalClearance: true,
+        sourceFields: ['health.cardiovascularSymptoms'],
+      }),
+    ]);
+    expect(profile.riskFlags[0]?.message).not.toMatch(/确诊|患有|诊断为/);
+  });
+
+  it('PRD F-HEALTH-03：未同意敏感数据处理时不得提交心血管症状', async () => {
+    await expect(
+      service.create(
+        USER_ID,
+        createDto({ health: { cardiovascularSymptoms: ['chest_pain'] } }),
+        null,
+      ),
+    ).rejects.toMatchObject({
+      code: 'CONSENT_REQUIRED',
+      details: [{ field: 'consent.sensitiveProcessingVersion' }],
+    });
+
+    expect(repository.profiles.size).toBe(0);
+  });
+
+  it('PATCH 清空症状后风险标记同步移除（不做增量残留）', async () => {
+    const profile = await service.create(
+      USER_ID,
+      createDto({
+        health: { cardiovascularSymptoms: ['syncope'] },
+        consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+      }),
+      null,
+    );
+    expect(profile.riskFlags.map((flag) => flag.code)).toEqual(['RISK_CARDIOVASCULAR_HISTORY']);
+
+    const cleared = await service.update(
+      USER_ID,
+      profile.id,
+      { version: 1, health: { cardiovascularSymptoms: [] } },
+      null,
+    );
+    expect(cleared.health.cardiovascularSymptoms).toEqual([]);
+    expect(cleared.riskFlags).toEqual([]);
+  });
+
+  it('PRD F-GOAL-03：目标周期在创建、更新、清空与回显中保持一致', async () => {
+    const created = await service.create(USER_ID, createDto({ goalCycleWeeks: 8 }), null);
+    expect(created.goalCycleWeeks).toBe(8);
+
+    const updated = await service.update(
+      USER_ID,
+      created.id,
+      { version: 1, goalCycleWeeks: 12 },
+      null,
+    );
+    expect(updated.goalCycleWeeks).toBe(12);
+    expect(repository.accessLog.at(-1)?.changedFields).toEqual(['goalCycleWeeks']);
+
+    // 未提供该字段时保持原值（向后兼容：旧客户端不传不会清空）
+    const untouched = await service.update(
+      USER_ID,
+      created.id,
+      { version: 2, goal: 'endurance' },
+      null,
+    );
+    expect(untouched.goalCycleWeeks).toBe(12);
+
+    const cleared = await service.update(
+      USER_ID,
+      created.id,
+      { version: 3, goalCycleWeeks: null },
+      null,
+    );
+    expect(cleared.goalCycleWeeks).toBeNull();
+  });
+
   it('创建后读取返回副本，调用方修改不影响仓储状态', async () => {
     const created = await service.create(USER_ID, createDto(), null);
     created.body.heightCm = 999;
