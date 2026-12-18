@@ -34,6 +34,8 @@ function profileFixture(): ProfileView {
       reproductive: { present: false },
       eatingBehavior: { present: false },
       cardiovascularSymptoms: { present: false, count: 0 },
+      doctorRestriction: { present: false },
+      surgeryRecencyWeeks: { present: false },
     },
     specialCategories: { present: false },
     riskFlags: [],
@@ -127,6 +129,7 @@ describe('createProfile', () => {
       createProfile(
         {
           goal: 'fat_loss',
+          goalCycleWeeks: 8,
           experienceLevel: 'beginner',
           schedule: { sessionsPerWeek: 3, sessionMinutes: 45 },
           consent: { dataProcessingVersion: 'v1' },
@@ -149,6 +152,7 @@ describe('createProfile', () => {
     const error = await createProfile(
       {
         goal: 'fat_loss',
+        goalCycleWeeks: 12,
         experienceLevel: 'beginner',
         schedule: { sessionsPerWeek: 3, sessionMinutes: 45 },
         consent: { dataProcessingVersion: 'v1' },

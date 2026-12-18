@@ -567,6 +567,10 @@ export function ProfileForm({
                 pregnancyStatus: '',
                 eatingDisorder: false,
                 cardiovascularSymptoms: [],
+                doctorRestrictionAnswered: false,
+                doctorRestricted: false,
+                doctorRestrictionNote: '',
+                surgeryRecencyWeeks: '',
               }));
               clearErrors([
                 'health.conditions',
@@ -576,6 +580,8 @@ export function ProfileForm({
                 'health.reproductive',
                 'health.eatingBehavior',
                 'health.cardiovascularSymptoms',
+                'health.doctorRestriction',
+                'health.surgeryRecencyWeeks',
                 'consent.sensitiveProcessingVersion',
               ]);
               return;
@@ -621,6 +627,62 @@ export function ProfileForm({
               <p className="field__warn">{warnings['health.cardiovascularSymptoms']}</p>
             ) : null}
           </fieldset>
+
+          <div className="consent-card consent-card--warn">
+            <Checkbox
+              id={fieldDomId('health.doctorRestriction')}
+              checked={values.doctorRestricted}
+              onChange={(checked) => {
+                setValues((previous) => ({
+                  ...previous,
+                  doctorRestrictionAnswered: true,
+                  doctorRestricted: checked,
+                  doctorRestrictionNote: checked ? previous.doctorRestrictionNote : '',
+                }));
+                clearErrors(['health.doctorRestriction']);
+              }}
+              label="医生建议我限制运动"
+              hint="开启后必须填写医生限制说明；未获得医生许可前不会生成训练计划"
+            />
+            {values.doctorRestricted ? (
+              <div className="field">
+                <label
+                  className="field__label"
+                  htmlFor={fieldDomId('health.doctorRestriction.note')}
+                >
+                  医生限制说明
+                  <span className="field__req">必填</span>
+                </label>
+                <textarea
+                  id={fieldDomId('health.doctorRestriction.note')}
+                  className={`input textarea${errors['health.doctorRestriction'] ? ' input--invalid' : ''}`}
+                  placeholder="例如：避免跑跳、负重深蹲与高强度间歇（最多 300 字）"
+                  maxLength={300}
+                  value={values.doctorRestrictionNote}
+                  aria-invalid={errors['health.doctorRestriction'] ? true : undefined}
+                  onChange={(event) => {
+                    setValue('doctorRestrictionNote', event.target.value, [
+                      'health.doctorRestriction',
+                    ]);
+                  }}
+                />
+                <p className="field__hint">{values.doctorRestrictionNote.length}/300</p>
+                {errors['health.doctorRestriction'] ? (
+                  <p className="field__error" role="alert">
+                    {errors['health.doctorRestriction']}
+                  </p>
+                ) : null}
+                {warnings['health.doctorRestriction'] ? (
+                  <p className="field__warn">{warnings['health.doctorRestriction']}</p>
+                ) : null}
+              </div>
+            ) : null}
+            {!values.doctorRestricted && errors['health.doctorRestriction'] ? (
+              <p className="field__error" role="alert">
+                {errors['health.doctorRestriction']}
+              </p>
+            ) : null}
+          </div>
 
           <fieldset
             className="field field--group"
@@ -727,6 +789,25 @@ export function ProfileForm({
               </p>
             ) : null}
           </fieldset>
+
+          <div className="form-grid">
+            <TextField
+              id={fieldDomId('health.surgeryRecencyWeeks')}
+              label="术后周数（周）"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={520}
+              placeholder="例如 12"
+              hint="选填；填写距离最近一次手术的周数，术后不足 6 周将触发高危标记"
+              value={values.surgeryRecencyWeeks}
+              warning={warnings['health.surgeryRecencyWeeks']}
+              error={errors['health.surgeryRecencyWeeks']}
+              onChange={(value) =>
+                setValue('surgeryRecencyWeeks', value, ['health.surgeryRecencyWeeks'])
+              }
+            />
+          </div>
 
           <details className="enhanced" open={values.medications.length > 0}>
             <summary>增强健康信息（选填，可跳过）</summary>

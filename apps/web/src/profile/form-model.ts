@@ -64,6 +64,10 @@ export interface ProfileFormValues {
   pregnancyStatus: PregnancyStatus | '';
   eatingDisorder: boolean;
   cardiovascularSymptoms: CardiovascularSymptom[];
+  doctorRestrictionAnswered: boolean;
+  doctorRestricted: boolean;
+  doctorRestrictionNote: string;
+  surgeryRecencyWeeks: string;
 
   goal: Goal | '';
   goalCycleWeeks: string;
@@ -97,6 +101,10 @@ export function createEmptyFormValues(): ProfileFormValues {
     pregnancyStatus: '',
     eatingDisorder: false,
     cardiovascularSymptoms: [],
+    doctorRestrictionAnswered: false,
+    doctorRestricted: false,
+    doctorRestrictionNote: '',
+    surgeryRecencyWeeks: '',
 
     goal: '',
     goalCycleWeeks: '',
@@ -158,6 +166,10 @@ export function initFormValues(profile: ProfileView): ProfileFormValues {
     pregnancyStatus: health?.reproductive.pregnancyStatus ?? '',
     eatingDisorder: health?.eatingBehavior.selfReportedDisorder === true,
     cardiovascularSymptoms: health?.cardiovascularSymptoms ?? [],
+    doctorRestrictionAnswered: health?.doctorRestriction.restricted != null,
+    doctorRestricted: health?.doctorRestriction.restricted === true,
+    doctorRestrictionNote: health?.doctorRestriction.note ?? '',
+    surgeryRecencyWeeks: toText(health?.surgeryRecencyWeeks ?? null),
     goal: profile.goal,
     goalCycleWeeks: profile.goalCycleWeeks === null ? '' : String(profile.goalCycleWeeks),
     experienceLevel: profile.experienceLevel,
@@ -212,7 +224,9 @@ export function hasSensitiveContent(values: ProfileFormValues): boolean {
     parseNumber(values.fastingGlucose) !== null ||
     values.pregnancyStatus !== '' ||
     values.eatingDisorder ||
-    values.cardiovascularSymptoms.length > 0
+    values.cardiovascularSymptoms.length > 0 ||
+    values.doctorRestrictionAnswered ||
+    parseNumber(values.surgeryRecencyWeeks) !== null
   );
 }
 
@@ -236,6 +250,8 @@ function buildHealthInput(values: ProfileFormValues): HealthInput {
       reproductive: { pregnancyStatus: null },
       eatingBehavior: { selfReportedDisorder: null },
       cardiovascularSymptoms: [],
+      doctorRestriction: null,
+      surgeryRecencyWeeks: null,
     };
   }
 
@@ -273,6 +289,14 @@ function buildHealthInput(values: ProfileFormValues): HealthInput {
       selfReportedDisorder: values.eatingDisorder ? true : null,
     },
     cardiovascularSymptoms: values.cardiovascularSymptoms,
+    // 仅在用户明确回答过医生限制时提交；未回答保持 null，避免误记为 S3
+    doctorRestriction: values.doctorRestrictionAnswered
+      ? {
+          restricted: values.doctorRestricted,
+          note: values.doctorRestricted ? trimOrNull(values.doctorRestrictionNote) : null,
+        }
+      : null,
+    surgeryRecencyWeeks: parseNumber(values.surgeryRecencyWeeks),
   };
 }
 
@@ -315,7 +339,8 @@ export function buildCreateInput(values: ProfileFormValues): ProfileCreateInput 
 
   const input: ProfileCreateInput = {
     goal: values.goal as Goal,
-    goalCycleWeeks: parseGoalCycleWeeks(values.goalCycleWeeks),
+    // POST 必填；表单校验保证非空，这里保留断言以匹配契约
+    goalCycleWeeks: parseGoalCycleWeeks(values.goalCycleWeeks) as GoalCycleWeeks,
     experienceLevel: values.experienceLevel as ExperienceLevel,
     schedule: {
       sessionsPerWeek: Number(values.sessionsPerWeek),
@@ -350,7 +375,6 @@ export function buildUpdateInput(
   const input: ProfileUpdateInput = {
     version,
     goal: values.goal as Goal,
-    goalCycleWeeks: parseGoalCycleWeeks(values.goalCycleWeeks),
     experienceLevel: values.experienceLevel as ExperienceLevel,
     schedule: {
       sessionsPerWeek: Number(values.sessionsPerWeek),
@@ -360,6 +384,12 @@ export function buildUpdateInput(
     demographics: buildDemographicsInput(values),
     health: buildHealthInput(values),
   };
+
+  // PATCH 允许补填但不允许清空：仅在解析成功时提交该字段
+  const goalCycleWeeks = parseGoalCycleWeeks(values.goalCycleWeeks);
+  if (goalCycleWeeks !== null) {
+    input.goalCycleWeeks = goalCycleWeeks;
+  }
 
   const needsSensitive =
     hasEffectiveSensitiveContent(values) && !consentState.sensitiveConsentRecorded;
@@ -534,6 +564,8 @@ export const FIELD_KEYS = [
   'health.reproductive',
   'health.eatingBehavior',
   'health.cardiovascularSymptoms',
+  'health.doctorRestriction',
+  'health.surgeryRecencyWeeks',
   'goal',
   'goalCycleWeeks',
   'experienceLevel',

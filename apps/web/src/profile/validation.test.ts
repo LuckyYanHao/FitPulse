@@ -153,6 +153,63 @@ describe('validateHealthStep', () => {
       '用药名称',
     );
   });
+
+  it('医生限制运动开启后必须填写说明，且不超过 300 字', () => {
+    const missingNote = validValues({
+      healthNone: false,
+      doctorRestrictionAnswered: true,
+      doctorRestricted: true,
+      doctorRestrictionNote: '',
+    });
+    expect(validateHealthStep(missingNote, consentRecorded)['health.doctorRestriction']).toContain(
+      '必须填写说明',
+    );
+
+    const tooLong = validValues({
+      healthNone: false,
+      doctorRestrictionAnswered: true,
+      doctorRestricted: true,
+      doctorRestrictionNote: '禁'.repeat(301),
+    });
+    expect(validateHealthStep(tooLong, consentRecorded)['health.doctorRestriction']).toContain(
+      '300',
+    );
+
+    const valid = validValues({
+      healthNone: false,
+      doctorRestrictionAnswered: true,
+      doctorRestricted: true,
+      doctorRestrictionNote: '避免跑跳与负重深蹲',
+    });
+    expect(validateHealthStep(valid, consentRecorded)['health.doctorRestriction']).toBeUndefined();
+  });
+
+  it('术后周数限制在 0–520 的整数', () => {
+    expect(
+      validateHealthStep(
+        validValues({ healthNone: false, surgeryRecencyWeeks: '-1' }),
+        consentRecorded,
+      )['health.surgeryRecencyWeeks'],
+    ).toContain('0–520');
+    expect(
+      validateHealthStep(
+        validValues({ healthNone: false, surgeryRecencyWeeks: '521' }),
+        consentRecorded,
+      )['health.surgeryRecencyWeeks'],
+    ).toContain('0–520');
+    expect(
+      validateHealthStep(
+        validValues({ healthNone: false, surgeryRecencyWeeks: '3.5' }),
+        consentRecorded,
+      )['health.surgeryRecencyWeeks'],
+    ).toContain('0–520');
+    expect(
+      validateHealthStep(
+        validValues({ healthNone: false, surgeryRecencyWeeks: '0' }),
+        consentRecorded,
+      )['health.surgeryRecencyWeeks'],
+    ).toBeUndefined();
+  });
 });
 
 describe('validateGoalStep', () => {
@@ -281,6 +338,29 @@ describe('buildCreateInput', () => {
     expect(input.consent.sensitiveProcessingVersion).toBe(CONSENT_VERSIONS.sensitiveProcessing);
   });
 
+  it('医生限制与术后周数写入 health，未回答限制时保持 null', () => {
+    const restricted = buildCreateInput(
+      validValues({
+        healthNone: false,
+        doctorRestrictionAnswered: true,
+        doctorRestricted: true,
+        doctorRestrictionNote: ' 避免跑跳 ',
+        surgeryRecencyWeeks: '12',
+      }),
+    );
+    expect(restricted.health?.doctorRestriction).toEqual({
+      restricted: true,
+      note: '避免跑跳',
+    });
+    expect(restricted.health?.surgeryRecencyWeeks).toBe(12);
+
+    const unanswered = buildCreateInput(
+      validValues({ healthNone: false, cardiovascularSymptoms: ['chest_pain'] }),
+    );
+    expect(unanswered.health?.doctorRestriction).toBeNull();
+    expect(unanswered.health?.surgeryRecencyWeeks).toBeNull();
+  });
+
   it('勾选「以上皆无」后忽略隐藏的健康史字段', () => {
     const input = buildCreateInput(
       validValues({
@@ -319,6 +399,20 @@ describe('buildUpdateInput', () => {
     expect(input.consent?.sensitiveProcessingVersion).toBe(CONSENT_VERSIONS.sensitiveProcessing);
     expect(input.consent?.dataProcessingVersion).toBe(CONSENT_VERSIONS.dataProcessing);
   });
+
+  it('目标周期为空时 PATCH 不提交该字段，避免清空已有值', () => {
+    const input = buildUpdateInput(validValues({ goalCycleWeeks: '' }), 4, {
+      sensitiveConsentRecorded: true,
+      guardianConsentRecorded: false,
+    });
+    expect('goalCycleWeeks' in input).toBe(false);
+
+    const filled = buildUpdateInput(validValues({ goalCycleWeeks: '12' }), 4, {
+      sensitiveConsentRecorded: true,
+      guardianConsentRecorded: false,
+    });
+    expect(filled.goalCycleWeeks).toBe(12);
+  });
 });
 
 describe('initFormValues', () => {
@@ -347,6 +441,8 @@ describe('initFormValues', () => {
         reproductive: { pregnancyStatus: null },
         eatingBehavior: { selfReportedDisorder: null },
         cardiovascularSymptoms: ['palpitations'],
+        doctorRestriction: { restricted: true, note: '避免跑跳' },
+        surgeryRecencyWeeks: 10,
       },
       specialCategories: { present: false },
       riskFlags: [],
@@ -370,6 +466,10 @@ describe('initFormValues', () => {
     expect(values.medications).toEqual([{ name: '示例药物', note: '每日一次' }]);
     expect(values.systolicBp).toBe('132');
     expect(values.healthNone).toBe(false);
+    expect(values.doctorRestrictionAnswered).toBe(true);
+    expect(values.doctorRestricted).toBe(true);
+    expect(values.doctorRestrictionNote).toBe('避免跑跳');
+    expect(values.surgeryRecencyWeeks).toBe('10');
     expect(values.acceptSensitive).toBe(true);
     expect(values.goalCycleWeeks).toBe('12');
     expect(values.cardiovascularSymptoms).toEqual(['palpitations']);

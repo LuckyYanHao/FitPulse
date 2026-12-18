@@ -172,6 +172,36 @@ describe('ProfileForm 建档流程', () => {
       (screen.getByRole('checkbox', { name: '运动中呼吸困难' }) as HTMLInputElement).checked,
     ).toBe(true);
   });
+
+  it('医生限制开关展示说明输入并校验必填', () => {
+    renderCreate();
+    passConsentStep();
+    fillBasicsStep();
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /医生建议我限制运动/ }));
+    expect(screen.getByRole('textbox', { name: /医生限制说明/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    expect(screen.getByText('医生限制运动时必须填写说明')).toBeTruthy();
+
+    fireEvent.change(screen.getByRole('textbox', { name: /医生限制说明/ }), {
+      target: { value: '避免跑跳与负重深蹲' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    expect(screen.getByRole('heading', { name: '目标与训练安排' })).toBeTruthy();
+  });
+
+  it('术后周数限制在 0–520 周', () => {
+    renderCreate();
+    passConsentStep();
+    fillBasicsStep();
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+
+    fireEvent.change(screen.getByLabelText(/术后周数/), { target: { value: '521' } });
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    expect(screen.getByText('术后周数应为 0–520 的整数')).toBeTruthy();
+  });
 });
 
 describe('ProfileForm 编辑态', () => {
@@ -208,6 +238,31 @@ describe('ProfileForm 编辑态', () => {
     expect(screen.getByText('未成年人监护人同意')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '下一步' }));
     expect(screen.getByText('未满 18 岁需监护人同意后方可继续')).toBeTruthy();
+  });
+
+  it('编辑态回填医生限制说明与术后周数', () => {
+    render(
+      <ProfileForm
+        mode="edit"
+        initialValues={editValues({
+          healthNone: false,
+          doctorRestrictionAnswered: true,
+          doctorRestricted: true,
+          doctorRestrictionNote: '避免跑跳',
+          surgeryRecencyWeeks: '24',
+        })}
+        recordedConsent={recordedConsent}
+        saving={false}
+        serverErrors={{}}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    expect(
+      (screen.getByRole('textbox', { name: /医生限制说明/ }) as HTMLTextAreaElement).value,
+    ).toBe('避免跑跳');
+    expect((screen.getByLabelText(/术后周数/) as HTMLInputElement).value).toBe('24');
   });
 
   it('服务端字段错误自动定位到对应步骤', () => {

@@ -171,6 +171,28 @@ export function validateHealthStep(values: ProfileFormValues, consent: ConsentSt
     errors['health.vitals'] = '空腹血糖应在 2–30 mmol/L 之间';
   }
 
+  if (values.doctorRestrictionAnswered && values.doctorRestricted) {
+    const note = values.doctorRestrictionNote.trim();
+    if (!note) {
+      errors['health.doctorRestriction'] = '医生限制运动时必须填写说明';
+    } else if (note.length > MAX_NOTE_LENGTH) {
+      errors['health.doctorRestriction'] = '医生限制说明最多 300 字';
+    }
+  } else if (values.doctorRestrictionNote.trim().length > MAX_NOTE_LENGTH) {
+    errors['health.doctorRestriction'] = '医生限制说明最多 300 字';
+  }
+
+  const surgeryWeeks = parseNumber(values.surgeryRecencyWeeks);
+  if (
+    values.surgeryRecencyWeeks.trim() &&
+    (surgeryWeeks === null ||
+      !Number.isInteger(surgeryWeeks) ||
+      surgeryWeeks < 0 ||
+      surgeryWeeks > 520)
+  ) {
+    errors['health.surgeryRecencyWeeks'] = '术后周数应为 0–520 的整数';
+  }
+
   const needsSensitiveConsent =
     hasEffectiveSensitiveContent(values) && !consent.sensitiveConsentRecorded;
   if (needsSensitiveConsent && !values.acceptSensitive) {
@@ -334,6 +356,19 @@ export function collectWarnings(values: ProfileFormValues): FormWarnings {
   const glucose = parseNumber(values.fastingGlucose);
   if (!values.healthNone && glucose !== null && glucose >= 7) {
     warnings['health.vitals'] = '空腹血糖偏高，建议运动前后监测血糖并咨询医生';
+  }
+
+  if (!values.healthNone && values.doctorRestrictionAnswered && values.doctorRestricted) {
+    warnings['health.doctorRestriction'] =
+      '医生已限制运动：属于高危红线，未获得医生许可前不会生成训练计划';
+  }
+
+  const surgeryWeeks = parseNumber(values.surgeryRecencyWeeks);
+  if (!values.healthNone && surgeryWeeks !== null) {
+    warnings['health.surgeryRecencyWeeks'] =
+      surgeryWeeks < 6
+        ? '术后不足 6 周：将按高危标记阻断中高强度计划，请先咨询医生'
+        : '已记录术后周数，将生成术后风险标记，训练强度会相应受限';
   }
 
   if (values.goal === 'rehabilitation') {

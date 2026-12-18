@@ -83,6 +83,20 @@ export function ProfileSummary({
               ? '未填写'
               : `${health.cardiovascularSymptoms.length} 项`,
         },
+        {
+          label: '医生限制运动',
+          value:
+            health.doctorRestriction.restricted === true
+              ? '受限（说明已记录）'
+              : health.doctorRestriction.restricted === false
+                ? '无限制'
+                : '未填写',
+        },
+        {
+          label: '术后周数',
+          value:
+            health.surgeryRecencyWeeks === null ? '未填写' : `${health.surgeryRecencyWeeks} 周`,
+        },
       ]
     : [
         {
@@ -112,6 +126,14 @@ export function ProfileSummary({
           value: health.cardiovascularSymptoms.present
             ? `${health.cardiovascularSymptoms.count ?? 0} 项（已掩码）`
             : '未填写',
+        },
+        {
+          label: '医生限制运动',
+          value: health.doctorRestriction.present ? '已记录（已掩码）' : '未填写',
+        },
+        {
+          label: '术后周数',
+          value: health.surgeryRecencyWeeks.present ? '已填写（已掩码）' : '未填写',
         },
       ];
 

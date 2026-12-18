@@ -58,6 +58,7 @@ export type RiskCode =
   | 'RISK_RESPIRATORY_CONDITION'
   | 'RISK_MUSCULOSKELETAL_INJURY'
   | 'RISK_POST_SURGERY'
+  | 'RISK_MEDICAL_RESTRICTION'
   | 'RISK_PREGNANCY_OR_POSTPARTUM'
   | 'RISK_EATING_BEHAVIOR_SELF_REPORTED'
   | 'RISK_SPECIAL_CATEGORY_PRESENT'
@@ -125,6 +126,17 @@ export interface EatingBehavior {
   selfReportedDisorder: boolean | null;
 }
 
+/** PRD F-HEALTH-08 医生限制运动（S3）：restricted=true 时 note 必填 */
+export interface DoctorRestriction {
+  restricted: boolean | null;
+  note: string | null;
+}
+
+export interface DoctorRestrictionInput {
+  restricted: boolean;
+  note?: string | null;
+}
+
 export interface HealthRevealed {
   conditions: Condition[];
   medications: Medication[];
@@ -133,6 +145,8 @@ export interface HealthRevealed {
   reproductive: Reproductive;
   eatingBehavior: EatingBehavior;
   cardiovascularSymptoms: CardiovascularSymptom[];
+  doctorRestriction: DoctorRestriction;
+  surgeryRecencyWeeks: number | null;
 }
 
 export interface SensitiveCount {
@@ -153,6 +167,8 @@ export interface HealthMasked {
   reproductive: SensitivePresence;
   eatingBehavior: SensitivePresence;
   cardiovascularSymptoms: SensitiveCount;
+  doctorRestriction: SensitivePresence;
+  surgeryRecencyWeeks: SensitivePresence;
 }
 
 export type HealthView = HealthMasked | HealthRevealed;
@@ -217,6 +233,8 @@ export interface HealthInput {
   reproductive?: Reproductive | null;
   eatingBehavior?: EatingBehavior | null;
   cardiovascularSymptoms?: CardiovascularSymptom[] | null;
+  doctorRestriction?: DoctorRestrictionInput | null;
+  surgeryRecencyWeeks?: number | null;
 }
 
 export interface BodyMetricsInput {
@@ -240,7 +258,8 @@ export interface ConsentInput {
 
 export interface ProfileCreateInput {
   goal: Goal;
-  goalCycleWeeks?: GoalCycleWeeks | null;
+  /** v1.2 起 POST 必填 */
+  goalCycleWeeks: GoalCycleWeeks;
   experienceLevel: ExperienceLevel;
   schedule: Schedule;
   body?: BodyMetricsInput;
@@ -253,7 +272,8 @@ export interface ProfileCreateInput {
 export interface ProfileUpdateInput {
   version: number;
   goal?: Goal;
-  goalCycleWeeks?: GoalCycleWeeks | null;
+  /** v1.2 起允许补填，但不可清空为 null */
+  goalCycleWeeks?: GoalCycleWeeks;
   experienceLevel?: ExperienceLevel;
   schedule?: Schedule;
   body?: BodyMetricsInput | null;

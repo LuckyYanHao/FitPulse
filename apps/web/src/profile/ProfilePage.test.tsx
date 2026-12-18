@@ -43,6 +43,8 @@ const maskedProfile: ProfileView = {
     reproductive: { present: false },
     eatingBehavior: { present: false },
     cardiovascularSymptoms: { present: true, count: 1 },
+    doctorRestriction: { present: true },
+    surgeryRecencyWeeks: { present: false },
   },
   specialCategories: { present: false },
   riskFlags: [
@@ -77,6 +79,8 @@ const revealedProfile: ProfileView = {
     reproductive: { pregnancyStatus: null },
     eatingBehavior: { selfReportedDisorder: null },
     cardiovascularSymptoms: ['chest_pain'],
+    doctorRestriction: { restricted: true, note: '避免高强度间歇' },
+    surgeryRecencyWeeks: 24,
   },
 };
 
