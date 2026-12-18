@@ -24,6 +24,14 @@
     </view>
 
     <view class="card">
+      <view class="section-title">训练计划</view>
+      <text class="muted">
+        基于当前画像版本 v{{version}} 查看或生成计划；已有计划时直接读取当前计划，无计划时按最新画像生成。
+      </text>
+      <button class="primary-button" bindtap="goPlan">查看我的训练计划</button>
+    </view>
+
+    <view class="card">
       <view class="section-title">风险标记与建议</view>
       <view wx:if="{{riskCount === 0}}" class="empty-risk">
         <text>未命中风险标记</text>

@@ -195,6 +195,10 @@ Page({
     wx.redirectTo({ url: '/pages/profile/profile?mode=edit' });
   },
 
+  goPlan() {
+    wx.navigateTo({ url: '/pages/plan/plan?autoGenerate=1' });
+  },
+
   goCreate() {
     wx.redirectTo({ url: '/pages/profile/profile' });
   },

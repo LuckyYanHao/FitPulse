@@ -1,3 +1,5 @@
 {
-  "navigationBarTitleText": "我的训练计划"
+  "navigationBarTitleText": "我的训练计划",
+  "enablePullDownRefresh": true,
+  "backgroundTextStyle": "dark"
 }

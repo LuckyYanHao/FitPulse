@@ -41,7 +41,9 @@
 
   <view class="card">
     <view class="title">训练计划</view>
-    <text class="muted">计划生成与训练执行将在阶段 1 后续迭代接入（R-PLAN 系列需求）。</text>
-    <button class="primary-button" bindtap="goPlan">查看计划占位页</button>
+    <text class="muted">
+      查看当前计划；无计划时可按最新画像生成。计划由服务端安全规则引擎校验，并附带非医疗诊断提示。
+    </text>
+    <button class="primary-button" bindtap="goPlan">进入训练计划</button>
   </view>
 </view>
