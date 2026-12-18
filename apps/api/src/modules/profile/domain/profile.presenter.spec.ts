@@ -24,6 +24,8 @@ function buildProfile(overrides: Partial<Profile> = {}): Profile {
       medications: [{ name: '示例药物', note: null }],
       vitals: { systolicBp: 128, diastolicBp: 82, fastingGlucoseMmol: null },
       cardiovascularSymptoms: ['chest_pain'],
+      doctorRestriction: { restricted: true, note: '医生要求 6 周内避免负重' },
+      surgeryRecencyWeeks: 3,
     },
     specialCategories: { ...createEmptySpecialCategories(), mentalHealthCodes: ['anxiety'] },
     consent: {
@@ -52,9 +54,12 @@ describe('presentProfile', () => {
       reproductive: { present: false },
       eatingBehavior: { present: false },
       cardiovascularSymptoms: { present: true, count: 1 },
+      doctorRestriction: { present: true },
+      surgeryRecencyWeeks: { present: true },
     });
     expect(JSON.stringify(view)).not.toContain('hypertension');
     expect(JSON.stringify(view)).not.toContain('chest_pain');
+    expect(JSON.stringify(view)).not.toContain('医生要求');
     expect(JSON.stringify(view)).not.toContain('示例备注');
     expect(JSON.stringify(view)).not.toContain('示例药物');
   });
@@ -79,6 +84,8 @@ describe('presentProfile', () => {
       reproductive: { pregnancyStatus: null },
       eatingBehavior: { selfReportedDisorder: null },
       cardiovascularSymptoms: ['chest_pain'],
+      doctorRestriction: { restricted: true, note: '医生要求 6 周内避免负重' },
+      surgeryRecencyWeeks: 3,
     });
   });
 

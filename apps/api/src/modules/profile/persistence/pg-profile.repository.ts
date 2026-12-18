@@ -19,7 +19,7 @@ import type { ProfileRow, RiskFlagRow } from './profile.mapper';
 const SELECT_COLUMNS = `
   id, user_id, status, goal, goal_cycle_weeks, experience_level, sessions_per_week, session_minutes,
   birth_year, sex, height_cm, weight_kg, body_fat_pct, waist_cm, resting_heart_rate,
-  sensitive_payload, sensitive_key_version,
+  sensitive_payload, sensitive_key_version, sensitive_schema_version,
   data_processing_consent_version, sensitive_processing_consent_version, guardian_consent_version,
   consent_updated_at, version, created_at, updated_at
 `;
@@ -28,15 +28,15 @@ const INSERT_PROFILE = `
   INSERT INTO profiles (
     id, user_id, status, goal, goal_cycle_weeks, experience_level, sessions_per_week, session_minutes,
     birth_year, sex, height_cm, weight_kg, body_fat_pct, waist_cm, resting_heart_rate,
-    sensitive_payload, sensitive_key_version,
+    sensitive_payload, sensitive_key_version, sensitive_schema_version,
     data_processing_consent_version, sensitive_processing_consent_version, guardian_consent_version,
     consent_updated_at
   ) VALUES (
     $1, $2, 'active', $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, $13, $14,
-    $15, $16,
-    $17, $18, $19,
-    $20
+    $15, $16, $17,
+    $18, $19, $20,
+    $21
   )
   RETURNING ${SELECT_COLUMNS}
 `;
@@ -57,13 +57,14 @@ const UPDATE_PROFILE = `
     resting_heart_rate = $14,
     sensitive_payload = $15,
     sensitive_key_version = $16,
-    data_processing_consent_version = $17,
-    sensitive_processing_consent_version = $18,
-    guardian_consent_version = $19,
-    consent_updated_at = $20,
+    sensitive_schema_version = $17,
+    data_processing_consent_version = $18,
+    sensitive_processing_consent_version = $19,
+    guardian_consent_version = $20,
+    consent_updated_at = $21,
     version = version + 1,
     updated_at = now()
-  WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND version = $21
+  WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND version = $22
   RETURNING ${SELECT_COLUMNS}
 `;
 
@@ -126,6 +127,7 @@ export class PgProfileRepository extends ProfileRepository {
         state.body.restingHeartRate,
         encoded.payload,
         encoded.keyVersion,
+        encoded.schemaVersion,
         state.consent.dataProcessingVersion,
         state.consent.sensitiveProcessingVersion,
         state.consent.guardianConsentVersion,
@@ -206,6 +208,7 @@ export class PgProfileRepository extends ProfileRepository {
         state.body.restingHeartRate,
         encoded.payload,
         encoded.keyVersion,
+        encoded.schemaVersion,
         state.consent.dataProcessingVersion,
         state.consent.sensitiveProcessingVersion,
         state.consent.guardianConsentVersion,

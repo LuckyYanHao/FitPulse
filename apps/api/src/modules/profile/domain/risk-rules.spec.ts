@@ -86,6 +86,67 @@ describe('evaluateRiskFlags', () => {
     expect(evaluateRiskFlags(withHealth({ cardiovascularSymptoms: [] }))).toEqual([]);
   });
 
+  it('PRD F-HEALTH-08：医生明确限制运动触发 RISK_MEDICAL_RESTRICTION（high）', () => {
+    const flags = evaluateRiskFlags(
+      withHealth({ doctorRestriction: { restricted: true, note: '医生要求暂缓剧烈运动' } }),
+    );
+
+    expect(flags).toHaveLength(1);
+    expect(flags[0]).toMatchObject({
+      code: 'RISK_MEDICAL_RESTRICTION',
+      severity: 'high',
+      requiresMedicalClearance: true,
+      requiresGuardianConsent: false,
+      sourceFields: ['health.doctorRestriction.restricted'],
+    });
+    expect(flags[0]?.message).not.toMatch(/确诊|患有|诊断为/);
+
+    expect(
+      evaluateRiskFlags(withHealth({ doctorRestriction: { restricted: false, note: null } })),
+    ).toEqual([]);
+    expect(
+      evaluateRiskFlags(withHealth({ doctorRestriction: { restricted: null, note: null } })),
+    ).toEqual([]);
+  });
+
+  it('术后周数：<6 周高危，≥6 周 caution，未填写不触发', () => {
+    const recent = evaluateRiskFlags(withHealth({ surgeryRecencyWeeks: 3 }));
+    expect(recent).toEqual([
+      expect.objectContaining({
+        code: 'RISK_POST_SURGERY',
+        severity: 'high',
+        requiresMedicalClearance: true,
+        sourceFields: ['health.surgeryRecencyWeeks'],
+      }),
+    ]);
+
+    const boundary = evaluateRiskFlags(withHealth({ surgeryRecencyWeeks: 6 }));
+    expect(boundary).toEqual([
+      expect.objectContaining({ code: 'RISK_POST_SURGERY', severity: 'caution' }),
+    ]);
+
+    const older = evaluateRiskFlags(withHealth({ surgeryRecencyWeeks: 10 }));
+    expect(older[0]?.severity).toBe('caution');
+
+    expect(evaluateRiskFlags(withHealth({ surgeryRecencyWeeks: null }))).toEqual([]);
+  });
+
+  it('术后周数与手术史并存时只产生 1 条标记，并记录两个来源字段', () => {
+    const flags = evaluateRiskFlags(
+      withHealth({
+        conditions: [{ code: 'post_surgery', status: 'active', sinceYear: 2026, note: null }],
+        surgeryRecencyWeeks: 2,
+      }),
+    );
+
+    expect(flags).toHaveLength(1);
+    expect(flags[0]).toMatchObject({
+      code: 'RISK_POST_SURGERY',
+      severity: 'high',
+      sourceFields: ['health.surgeryRecencyWeeks', 'health.conditions'],
+    });
+  });
+
   it('代谢与呼吸系统病史分别标记', () => {
     const flags = evaluateRiskFlags(
       withHealth({

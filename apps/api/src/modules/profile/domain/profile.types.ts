@@ -106,6 +106,16 @@ export interface EatingBehavior {
   selfReportedDisorder: boolean | null;
 }
 
+/**
+ * PRD F-HEALTH-08 医生限制运动建议（S3）。
+ * 命中 restricted=true 即产出 RISK_MEDICAL_RESTRICTION（high，需医疗许可），
+ * 在获得医生许可前不得生成训练计划。
+ */
+export interface DoctorRestriction {
+  restricted: boolean | null;
+  note: string | null;
+}
+
 /** S3：敏感健康信息（加密存储） */
 export interface HealthProfile {
   conditions: Condition[];
@@ -116,6 +126,10 @@ export interface HealthProfile {
   eatingBehavior: EatingBehavior;
   /** PRD F-HEALTH-03：心血管症状多选，非空即触发高危风险标记 */
   cardiovascularSymptoms: CardiovascularSymptom[];
+  /** PRD F-HEALTH-08：医生明确限制运动（布尔 + 说明） */
+  doctorRestriction: DoctorRestriction;
+  /** PRD F-HEALTH-04/TBD-11：术后周数（< 6 周按高危拦截） */
+  surgeryRecencyWeeks: number | null;
 }
 
 /** S4：特殊类别（加密存储，只写不读） */
@@ -145,6 +159,7 @@ export type RiskCode =
   | 'RISK_PREGNANCY_OR_POSTPARTUM'
   | 'RISK_EATING_BEHAVIOR_SELF_REPORTED'
   | 'RISK_SPECIAL_CATEGORY_PRESENT'
+  | 'RISK_MEDICAL_RESTRICTION'
   | 'RISK_UNDERAGE'
   | 'RISK_EXTREME_BMI'
   | 'RISK_HIGH_FREQUENCY_LOW_EXPERIENCE';
@@ -215,6 +230,8 @@ export function createEmptyHealth(): HealthProfile {
     reproductive: { pregnancyStatus: null },
     eatingBehavior: { selfReportedDisorder: null },
     cardiovascularSymptoms: [],
+    doctorRestriction: { restricted: null, note: null },
+    surgeryRecencyWeeks: null,
   };
 }
 

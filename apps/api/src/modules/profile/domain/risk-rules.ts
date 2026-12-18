@@ -42,6 +42,12 @@ const RESPIRATORY_CODES = new Set(['asthma', 'copd', 'sleep_apnea', 'chronic_bro
 
 const POST_SURGERY_CODES = new Set(['post_surgery', 'recent_surgery']);
 
+/**
+ * 术后高危窗口：PRD 提及「术后 <6 周」为高危，但该阈值尚未由安全工程师最终定稿，
+ * 本实现沿用 PRD 现有值 6 周并在此标注（TBD-11 / RK-08）。
+ */
+const POST_OP_HIGH_RISK_WEEKS = 6;
+
 const MINOR_AGE = 18;
 const BMI_LOW = 16;
 const BMI_HIGH = 35;
@@ -119,13 +125,43 @@ export function evaluateRiskFlags(input: RiskEvaluationInput): RiskFlag[] {
     );
   }
 
-  if (activeConditions.some((condition) => POST_SURGERY_CODES.has(condition.code))) {
+  const hasPostSurgeryCondition = activeConditions.some((condition) =>
+    POST_SURGERY_CODES.has(condition.code),
+  );
+  const surgeryRecencyWeeks = input.health.surgeryRecencyWeeks;
+  const isRecentSurgery =
+    surgeryRecencyWeeks !== null && surgeryRecencyWeeks < POST_OP_HIGH_RISK_WEEKS;
+
+  if (hasPostSurgeryCondition || surgeryRecencyWeeks !== null) {
+    const sourceFields: string[] = [];
+    if (surgeryRecencyWeeks !== null) {
+      sourceFields.push('health.surgeryRecencyWeeks');
+    }
+    if (hasPostSurgeryCondition) {
+      sourceFields.push('health.conditions');
+    }
+
     flags.push(
       flag(
         'RISK_POST_SURGERY',
-        'caution',
-        '已记录术后恢复期标记；恢复性训练需遵循专业人员意见。',
-        ['health.conditions'],
+        isRecentSurgery ? 'high' : 'caution',
+        isRecentSurgery
+          ? `已记录术后 ${POST_OP_HIGH_RISK_WEEKS} 周内恢复期标记；高强度计划需先获得专业医疗许可，请先咨询医生。`
+          : '已记录术后恢复期标记；恢复性训练需遵循专业人员意见。',
+        sourceFields,
+        true,
+      ),
+    );
+  }
+
+  // PRD F-HEALTH-08：医生明确限制运动——高危红线，未获医生许可前不得生成训练计划
+  if (input.health.doctorRestriction.restricted === true) {
+    flags.push(
+      flag(
+        'RISK_MEDICAL_RESTRICTION',
+        'high',
+        '已记录医生限制运动标记；在获得医生许可前不生成训练计划，请先咨询医生。',
+        ['health.doctorRestriction.restricted'],
         true,
       ),
     );

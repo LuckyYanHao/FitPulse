@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FitPulse API · 健康画像（R-PROFILE-001）
-  version: 1.1.0
+  version: 1.2.0
   description: |
     健康画像（Profile）服务端契约，覆盖创建、读取、更新三个接口。
 
@@ -474,7 +474,8 @@ components:
         - `RISK_METABOLIC_CONDITION` 代谢相关病史标记（caution，需医疗许可）
         - `RISK_RESPIRATORY_CONDITION` 呼吸系统相关病史标记（caution，需医疗许可）
         - `RISK_MUSCULOSKELETAL_INJURY` 未愈伤病标记（caution，需医疗许可）
-        - `RISK_POST_SURGERY` 术后恢复期标记（caution，需医疗许可）
+        - `RISK_POST_SURGERY` 术后恢复期标记（`health.surgeryRecencyWeeks < 6` 为 high，其余为 caution，需医疗许可）
+        - `RISK_MEDICAL_RESTRICTION` 医生明确限制运动（high，需医疗许可；获医生许可前不得生成训练计划）
         - `RISK_PREGNANCY_OR_POSTPARTUM` 孕期/产后/哺乳期标记（high，需医疗许可）
         - `RISK_EATING_BEHAVIOR_SELF_REPORTED` 自述进食行为异常标记（high，需医疗许可）
         - `RISK_SPECIAL_CATEGORY_PRESENT` 存在 S4 特殊类别数据（high，需医疗许可）
@@ -490,6 +491,7 @@ components:
         - RISK_PREGNANCY_OR_POSTPARTUM
         - RISK_EATING_BEHAVIOR_SELF_REPORTED
         - RISK_SPECIAL_CATEGORY_PRESENT
+        - RISK_MEDICAL_RESTRICTION
         - RISK_UNDERAGE
         - RISK_EXTREME_BMI
         - RISK_HIGH_FREQUENCY_LOW_EXPERIENCE
@@ -685,6 +687,22 @@ components:
         - palpitations
         - syncope
         - exertional_dyspnea
+    DoctorRestriction:
+      type: object
+      description: |
+        PRD F-HEALTH-08 医生限制运动建议（S3）。条件必填：`restricted=true` 时必须提供 `note`，
+        否则 `400 VALIDATION_ERROR`（field=`health.doctorRestriction.note`）。
+        `restricted=true` 触发 `RISK_MEDICAL_RESTRICTION`（high，需医疗许可）。
+      additionalProperties: false
+      required: [restricted]
+      properties:
+        restricted:
+          type: boolean
+          description: 医生是否明确限制运动
+        note:
+          type: string
+          maxLength: 300
+          description: 限制说明（`restricted=true` 时必填）
     HealthInput:
       type: object
       description: 'S3 敏感健康区块（加密存储）'
@@ -720,6 +738,20 @@ components:
             替换语义与 `conditions` 一致（整体替换），命中任一项即触发高危风险标记。
           items:
             $ref: '#/components/schemas/CardiovascularSymptom'
+        doctorRestriction:
+          description: PRD F-HEALTH-08 医生限制运动（S3）；`null` 表示清空
+          oneOf:
+            - $ref: '#/components/schemas/DoctorRestriction'
+            - type: 'null'
+        surgeryRecencyWeeks:
+          description: |
+            PRD F-HEALTH-04 / TBD-11 术后周数（S3）。`< 6` 周触发 `RISK_POST_SURGERY`（high），
+            `>= 6` 为 caution；阈值沿用 PRD 现有 6 周，未决前由安全工程师复核（RK-08）。
+          oneOf:
+            - type: integer
+              minimum: 0
+              maximum: 520
+            - type: 'null'
     SpecialCategoriesInput:
       type: object
       description: 'S4 特殊类别（只写不读，加密存储）'
@@ -767,15 +799,15 @@ components:
     ProfileCreateRequest:
       type: object
       additionalProperties: false
-      required: [goal, experienceLevel, schedule, consent]
+      required: [goal, goalCycleWeeks, experienceLevel, schedule, consent]
       properties:
         goal:
           $ref: '#/components/schemas/Goal'
         goalCycleWeeks:
           type: integer
           description: |
-            PRD F-GOAL-03 目标周期（周），S2。PRD 标为必填；为保持既有客户端与存量数据
-            向后兼容，契约暂按选填受理（未提供为 `null`），收敛为必填需产品与前端确认。
+            PRD F-GOAL-03 目标周期（周），S2。v1.2 起 **POST 必填**（D-02 / TBD-14）；
+            存量 `null` 画像仍可读取，并通过 PATCH 补填。
           enum: [4, 8, 12]
         experienceLevel:
           $ref: '#/components/schemas/ExperienceLevel'
@@ -804,11 +836,11 @@ components:
         goal:
           $ref: '#/components/schemas/Goal'
         goalCycleWeeks:
-          description: PRD F-GOAL-03 目标周期；`null` 表示清空，未出现则保持原值
-          oneOf:
-            - type: integer
-              enum: [4, 8, 12]
-            - type: 'null'
+          type: integer
+          description: |
+            PRD F-GOAL-03 目标周期。v1.2 起允许补填、**不允许清空为 null**（传 null → 400）；
+            未出现则保持原值。
+          enum: [4, 8, 12]
         experienceLevel:
           $ref: '#/components/schemas/ExperienceLevel'
         schedule:
@@ -872,6 +904,10 @@ components:
           $ref: '#/components/schemas/SensitivityPresence'
         cardiovascularSymptoms:
           $ref: '#/components/schemas/SensitiveCount'
+        doctorRestriction:
+          $ref: '#/components/schemas/SensitivityPresence'
+        surgeryRecencyWeeks:
+          $ref: '#/components/schemas/SensitivityPresence'
     HealthRevealed:
       type: object
       description: S3 明文视图（`includeSensitive=true` 且已存敏感数据同意）
@@ -898,6 +934,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CardiovascularSymptom'
+        doctorRestriction:
+          $ref: '#/components/schemas/DoctorRestriction'
+        surgeryRecencyWeeks:
+          description: 术后周数；未填写为 null
+          oneOf:
+            - type: integer
+              minimum: 0
+              maximum: 520
+            - type: 'null'
     RiskFlag:
       type: object
       additionalProperties: false
@@ -1066,7 +1111,11 @@ x-assumptions:
   - id: A-13
     text: 按 PRD F-HEALTH-03 补齐 `health.cardiovascularSymptoms`（S3，5 个枚举），命中任一项即触发 `RISK_CARDIOVASCULAR_HISTORY` 并置 `requiresMedicalClearance=true`，用于阻断高强度计划；症状随 S3 整体加密，不新增明文列。
   - id: A-14
-    text: 按 PRD F-GOAL-03 补齐 `goalCycleWeeks`（S2，4/8/12）。PRD 标为必填，但为不破坏既有客户端与存量画像，契约暂按选填受理（缺省 null），收敛为必填需产品与前端确认。
+    text: 按 PRD F-GOAL-03 补齐 `goalCycleWeeks`（S2，4/8/12）。v1.2 起 POST 必填、PATCH 允许补填但禁止清空（D-02 / TBD-14）；存量 null 画像允许读取。
+  - id: A-15
+    text: 按 PRD F-HEALTH-08 补齐 `health.doctorRestriction`（S3，restricted + note，note 在 restricted=true 时必填），触发 `RISK_MEDICAL_RESTRICTION`（high，需医疗许可），随 S3 整体加密、默认掩码。
+  - id: A-16
+    text: 按 PRD F-HEALTH-04/TBD-11 补齐 `health.surgeryRecencyWeeks`（S3，0–520 周）；`< 6` 周使 `RISK_POST_SURGERY` 升为 high，`>= 6` 维持 caution。6 周阈值为 PRD 现值，安全工程师未最终定稿前按此实现并标注（RK-08）。
 x-data-classification:
   S1: [status, goal, experienceLevel, schedule, version, createdAt, updatedAt]
   S2: [goalCycleWeeks, body, demographics]
@@ -1079,5 +1128,7 @@ x-data-classification:
       health.reproductive,
       health.eatingBehavior,
       health.cardiovascularSymptoms,
+      health.doctorRestriction,
+      health.surgeryRecencyWeeks,
     ]
   S4: [specialCategories]

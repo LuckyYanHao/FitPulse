@@ -37,6 +37,7 @@ function buildRow(overrides: Partial<ProfileRow> = {}): ProfileRow {
     resting_heart_rate: null,
     sensitive_payload: null,
     sensitive_key_version: null,
+    sensitive_schema_version: 1,
     data_processing_consent_version: 'v1',
     sensitive_processing_consent_version: null,
     guardian_consent_version: null,
@@ -74,6 +75,8 @@ describe('profile.mapper 向后兼容', () => {
     const profile = mapRowToProfile(row, [], cipher);
 
     expect(profile.health.cardiovascularSymptoms).toEqual([]);
+    expect(profile.health.doctorRestriction).toEqual({ restricted: null, note: null });
+    expect(profile.health.surgeryRecencyWeeks).toBeNull();
     expect(profile.health.conditions).toHaveLength(1);
     expect(profile.goalCycleWeeks).toBe(8);
   });
@@ -89,6 +92,8 @@ describe('profile.mapper 向后兼容', () => {
           reproductive: { pregnancyStatus: null },
           eatingBehavior: { selfReportedDisorder: null },
           cardiovascularSymptoms: ['chest_pain', 'syncope'],
+          doctorRestriction: { restricted: true, note: '医生说暂缓剧烈运动' },
+          surgeryRecencyWeeks: 4,
         },
         specialCategories: createEmptySpecialCategories(),
       },
@@ -97,15 +102,23 @@ describe('profile.mapper 向后兼容', () => {
     );
 
     expect(encoded.payload).not.toContain('chest_pain');
+    expect(encoded.payload).not.toContain('医生说暂缓剧烈运动');
+    expect(encoded.schemaVersion).toBe(3);
     const profile = mapRowToProfile(
       buildRow({
         sensitive_payload: encoded.payload,
         sensitive_key_version: encoded.keyVersion,
+        sensitive_schema_version: encoded.schemaVersion,
       }),
       [],
       cipher,
     );
     expect(profile.health.cardiovascularSymptoms).toEqual(['chest_pain', 'syncope']);
+    expect(profile.health.doctorRestriction).toEqual({
+      restricted: true,
+      note: '医生说暂缓剧烈运动',
+    });
+    expect(profile.health.surgeryRecencyWeeks).toBe(4);
   });
 
   it('目标周期只接受 4/8/12，异常历史值按未填写处理', () => {

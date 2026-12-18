@@ -13,6 +13,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import {
@@ -177,6 +178,21 @@ export class EatingBehaviorDto {
   selfReportedDisorder?: boolean | null;
 }
 
+/**
+ * PRD F-HEALTH-08 医生限制运动建议。
+ * 条件必填：`restricted=true` 时 `note` 必须补充说明（由 ValidateIf 保证）。
+ */
+export class DoctorRestrictionDto {
+  @IsBoolean({ message: 'health.doctorRestriction.restricted 必须是布尔值' })
+  restricted!: boolean;
+
+  @ValidateIf((o: DoctorRestrictionDto) => o.restricted === true)
+  @IsString({ message: 'health.doctorRestriction.note 必须是字符串' })
+  @MinLength(1, { message: '医生限制运动时 health.doctorRestriction.note 必填' })
+  @MaxLength(300, { message: 'health.doctorRestriction.note 最多 300 字' })
+  note?: string | null;
+}
+
 export class HealthDto {
   @IsOptional()
   @IsArray({ message: 'health.conditions 必须是数组' })
@@ -227,6 +243,19 @@ export class HealthDto {
       'health.cardiovascularSymptoms 仅支持 chest_pain/chest_tightness/palpitations/syncope/exertional_dyspnea',
   })
   cardiovascularSymptoms?: CardiovascularSymptom[] | null;
+
+  /** PRD F-HEALTH-08：医生限制运动（S3，restricted=true 时 note 必填） */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DoctorRestrictionDto)
+  doctorRestriction?: DoctorRestrictionDto | null;
+
+  /** PRD F-HEALTH-04 / TBD-11：术后周数，0–520；< 6 周按高危拦截（阈值沿用 PRD 现值） */
+  @IsOptional()
+  @IsInt({ message: 'health.surgeryRecencyWeeks 必须为整数' })
+  @Min(0, { message: 'health.surgeryRecencyWeeks 必须在 0 到 520 之间' })
+  @Max(520, { message: 'health.surgeryRecencyWeeks 必须在 0 到 520 之间' })
+  surgeryRecencyWeeks?: number | null;
 }
 
 export class SpecialCategoriesDto {

@@ -20,6 +20,14 @@ import type {
 } from '../domain/profile.types';
 import { hasAnySensitiveData } from '../domain/sensitivity';
 
+/**
+ * 加密 payload 的 schema 版本（落库 `profiles.sensitive_schema_version`）：
+ * 1 = R-PROFILE-001 基线；2 = 增补心血管症状；3 = 增补医生限制与术后周数。
+ * 读路径始终按「缺字段回退空值」解码，不依赖版本号做分支，保证向后兼容。
+ */
+export const SENSITIVE_SCHEMA_VERSION_BASE = 1;
+export const SENSITIVE_SCHEMA_VERSION_CURRENT = 3;
+
 /** profiles 表行结构（pg 对 numeric 返回字符串，smallint/integer 返回 number） */
 export interface ProfileRow {
   id: string;
@@ -39,6 +47,7 @@ export interface ProfileRow {
   resting_heart_rate: number | null;
   sensitive_payload: string | null;
   sensitive_key_version: number | null;
+  sensitive_schema_version: number;
   data_processing_consent_version: string;
   sensitive_processing_consent_version: string | null;
   guardian_consent_version: string | null;
@@ -95,14 +104,16 @@ export function mapRowToProfile(
 /**
  * 加密 S3+S4 payload。
  * 无敏感数据时返回 null，避免「空密文」误判为已采集。
+ * `schemaVersion`：1 = R-PROFILE-001 基线；2 = 增补心血管症状（R-PROFILE-002）；
+ * 3 = 增补医生限制与术后周数（R-PROFILE-003）。
  */
 export function encodeSensitivePayload(
   state: Pick<ProfileWritableState, 'health' | 'specialCategories'>,
   cipher: FieldCipherService,
   profileId: string,
-): { payload: string | null; keyVersion: number | null } {
+): { payload: string | null; keyVersion: number | null; schemaVersion: number } {
   if (!hasAnySensitiveData(state)) {
-    return { payload: null, keyVersion: null };
+    return { payload: null, keyVersion: null, schemaVersion: SENSITIVE_SCHEMA_VERSION_BASE };
   }
 
   const payload: SensitivePayload = {
@@ -113,6 +124,7 @@ export function encodeSensitivePayload(
   return {
     payload: cipher.encrypt(JSON.stringify(payload), sensitivePayloadAad(profileId)),
     keyVersion: cipher.keyVersion,
+    schemaVersion: SENSITIVE_SCHEMA_VERSION_CURRENT,
   };
 }
 
@@ -154,6 +166,9 @@ function mapHealth(raw: Partial<HealthProfile> | undefined): HealthProfile {
     eatingBehavior: { ...empty.eatingBehavior, ...(raw?.eatingBehavior ?? {}) },
     // 旧 payload（R-PROFILE-001 版本）没有该字段，缺失时回退为空数组以保持向后兼容
     cardiovascularSymptoms: raw?.cardiovascularSymptoms ?? empty.cardiovascularSymptoms,
+    // 旧 payload（≤ R-PROFILE-002）没有以下字段，缺失时回退为空值（向后兼容）
+    doctorRestriction: { ...empty.doctorRestriction, ...(raw?.doctorRestriction ?? {}) },
+    surgeryRecencyWeeks: raw?.surgeryRecencyWeeks ?? null,
   };
 }
 

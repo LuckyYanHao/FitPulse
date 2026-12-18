@@ -38,7 +38,7 @@ export class UpdateProfileDto {
   })
   experienceLevel?: ExperienceLevel | null;
 
-  /** PRD F-GOAL-03 目标周期；传 `null` 表示清空 */
+  /** PRD F-GOAL-03 目标周期；允许补填，但**不允许清空为 null**（v1.2 / TBD-14） */
   @IsOptional()
   @IsIn([...GOAL_CYCLE_WEEKS], { message: 'goalCycleWeeks 必须是 4/8/12 之一' })
   goalCycleWeeks?: GoalCycleWeeks | null;

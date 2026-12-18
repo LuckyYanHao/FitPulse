@@ -106,13 +106,13 @@ docker compose -f infra/docker-compose.yml --profile app up
 | ---------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `pnpm install`                           | 安装工作区依赖                                      | ✅ 通过，706 个包（pnpm 10.12.4 / Node 22.23.4）                               |
 | `pnpm lint`                              | API + Web ESLint（flat config）                     | ✅ 通过，0 error 0 warning                                                     |
-| `pnpm test`                              | API Jest（单测 + e2e）+ Web Vitest                  | ✅ API 11 套件 / 83 用例（78 通过、5 个真库用例默认跳过）；Web 2 文件 / 6 用例 |
+| `pnpm test`                              | API Jest（单测 + e2e）+ Web Vitest                  | ✅ API 11 套件 / 90 用例（85 通过、5 个真库用例默认跳过）；Web 2 文件 / 6 用例 |
 | `pnpm --filter @fitpulse/api test:db`    | 真库 e2e（需 PostgreSQL + 迁移）                    | ✅ 4 用例通过（PostgreSQL 17.5，`RUN_DB_TESTS=1`）                             |
 | `pnpm build`                             | API `nest build` + Web `tsc --noEmit && vite build` | ✅ 通过，Web 产物 148.90 kB（gzip 48.62 kB）                                   |
 | `pnpm check:mini`                        | 小程序 JSON/JS/页面完整性静态校验                   | ✅ 通过：2 页面 / 5 JSON / 4 JS                                                |
 | `pnpm verify`                            | 上述 lint + test + build + check:mini 串行门禁      | ✅ 通过                                                                        |
 | `pnpm format:check`                      | Prettier 格式检查                                   | ✅ 通过                                                                        |
-| `pnpm --filter @fitpulse/api db:migrate` | 应用 SQL 迁移                                       | ✅ 4 个迁移全部应用（`0001`–`0004`）                                           |
+| `pnpm --filter @fitpulse/api db:migrate` | 应用 SQL 迁移                                       | ✅ 5 个迁移全部应用（`0001`–`0005`）                                           |
 | `pnpm --filter @fitpulse/api db:seed`    | 写入开发种子（仅 S1/S2，可重复执行）                | ✅ 通过，重复执行不产生重复数据                                                |
 
 运行时 HTTP 实测（API 以 `node apps/api/dist/main.js` 启动，连接真实 PostgreSQL 17.5）：
@@ -195,9 +195,12 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 要点：
 
 - **分级**：S1 枚举/时间戳明文；S2 体格与人口学明文但仅 owner 可读；S3 健康史等加密且默认掩码；S4 特殊类别只写不读。
-- **PRD 回补字段（R-PROFILE-002）**：`goalCycleWeeks`（S2，4/8/12，选填）与
-  `health.cardiovascularSymptoms`（S3，5 个症状枚举）；任一症状即产出
-  `RISK_CARDIOVASCULAR_HISTORY`（high，需医疗许可），不是仅存字段。
+- **PRD 回补字段（R-PROFILE-002/003）**：
+  - `goalCycleWeeks`（S2，4/8/12）：v1.2 起 POST 必填，PATCH 允许补填、禁止清空；
+  - `health.cardiovascularSymptoms`（S3，5 个症状枚举）：命中任一项 → `RISK_CARDIOVASCULAR_HISTORY`（high）；
+  - `health.doctorRestriction`（S3，restricted + note）：`restricted=true` → `RISK_MEDICAL_RESTRICTION`（high）；
+  - `health.surgeryRecencyWeeks`（S3，0–520 周）：`<6` 周 → `RISK_POST_SURGERY` 升为 high，其余 caution。
+    以上均写入即触发风险标记，不是仅存字段。
 - **同意**：写入 S3/S4 需 `consent.sensitiveProcessingVersion`；未成年需 `consent.guardianConsentVersion`。
 - **风险标记**：服务端确定性规则输出 `riskFlags`（`RISK_*`），只做标记与提示，响应固定附 `disclaimer`，不做医疗诊断。
 - **错误体**：`{"error":{"code","message","details"?,"requestId"}}`，`code` 为稳定契约。

@@ -28,13 +28,12 @@ export class CreateProfileDto {
   experienceLevel!: ExperienceLevel;
 
   /**
-   * PRD F-GOAL-03 目标周期（S2）。
-   * PRD 标为必填；为保持既有客户端向后兼容，契约暂按选填受理，未提供则为 null，
-   * 由前端/PRD 后续版本收紧（见 docs/tech/R-PROFILE-002-契约补齐说明.md）。
+   * PRD F-GOAL-03 目标周期（S2）。v1.2 起按产品口径（D-02 / TBD-14）收敛为**必填**；
+   * 存量画像可能为 null，仅通过 PATCH 补填。
    */
-  @IsOptional()
+  @IsDefined({ message: 'goalCycleWeeks 必填' })
   @IsIn([...GOAL_CYCLE_WEEKS], { message: 'goalCycleWeeks 必须是 4/8/12 之一' })
-  goalCycleWeeks?: GoalCycleWeeks | null;
+  goalCycleWeeks!: GoalCycleWeeks;
 
   @IsDefined({ message: 'schedule 必填' })
   @ValidateNested()
