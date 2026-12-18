@@ -1,0 +1,3261 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fitpulse.local/schemas/rules-v1.schema.json",
+  "title": "FitPulse R-PLAN-001 安全规则集 rules-v1 结构校验",
+  "description": "用于校验 docs/security/rules-v1.json 的结构与枚举合法性。语义约束见文件末尾 x-semanticChecks，需由测试断言覆盖（JSON Schema 无法表达跨字段一致性）。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "rulesetVersion",
+    "schemaVersion",
+    "status",
+    "generatedAt",
+    "owner",
+    "sourceReview",
+    "sourceContract",
+    "disclaimer",
+    "semantics",
+    "enums",
+    "globalLimits",
+    "experienceRules",
+    "goalRules",
+    "riskCodeRules",
+    "vitalsRules",
+    "symptomRules",
+    "injuryAreaPolicy",
+    "merge",
+    "unknownProfiles",
+    "riskFlagIntegrity",
+    "cachePolicy",
+    "failClosed",
+    "actionLibrary",
+    "textValidation",
+    "promptOutbound",
+    "cycleValidation",
+    "explanations",
+    "errorCodes",
+    "audit",
+    "openItems"
+  ],
+  "properties": {
+    "rulesetVersion": {
+      "const": "rules-v1"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "draft_for_security_review",
+        "approved",
+        "deprecated"
+      ]
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sourceReview": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sourceContract": {
+      "type": "string",
+      "minLength": 1
+    },
+    "disclaimer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "semantics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluationOrder",
+        "decisionPrecedence",
+        "restrictionLevelRank",
+        "restrictionLevelPolicy",
+        "requiresMedicalClearanceSemantics",
+        "percent1rmPolicy",
+        "nullSemantics",
+        "hrMaxFormula",
+        "ageFormula",
+        "fieldPathNotation",
+        "mergeOrder",
+        "conditionOperators",
+        "goalPolicyRank"
+      ],
+      "properties": {
+        "evaluationOrder": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "decisionPrecedence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/decision"
+          }
+        },
+        "restrictionLevelRank": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "none",
+            "caution",
+            "medical_clearance_required"
+          ],
+          "properties": {
+            "none": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "caution": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "medical_clearance_required": {
+              "type": "integer",
+              "minimum": 2
+            }
+          }
+        },
+        "restrictionLevelPolicy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requiresMedicalClearanceSemantics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "true",
+            "false",
+            "notMeaning"
+          ],
+          "properties": {
+            "true": {
+              "type": "string",
+              "minLength": 1
+            },
+            "false": {
+              "type": "string",
+              "minLength": 1
+            },
+            "notMeaning": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "percent1rmPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "reason",
+            "maxPercent1RMFieldRule"
+          ],
+          "properties": {
+            "mode": {
+              "const": "disabled"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "maxPercent1RMFieldRule": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "nullSemantics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "maxRpe",
+            "maxHrPct",
+            "maxPercent1RM",
+            "maxSessionsPerWeek",
+            "maxSessionMinutes"
+          ],
+          "properties": {
+            "maxRpe": {
+              "type": "string"
+            },
+            "maxHrPct": {
+              "type": "string"
+            },
+            "maxPercent1RM": {
+              "type": "string"
+            },
+            "maxSessionsPerWeek": {
+              "type": "string"
+            },
+            "maxSessionMinutes": {
+              "type": "string"
+            }
+          }
+        },
+        "hrMaxFormula": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "base",
+            "minAge",
+            "maxAge",
+            "note"
+          ],
+          "properties": {
+            "type": {
+              "const": "age_subtracted"
+            },
+            "base": {
+              "const": 220
+            },
+            "minAge": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "maxAge": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "ageFormula": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fieldPathNotation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mergeOrder": {
+          "type": "array",
+          "minItems": 11,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "reject_if_any",
+              "restrictionLevel_max",
+              "maxRpe_min",
+              "maxHrPct_min",
+              "maxSessionsPerWeek_min",
+              "maxSessionMinutes_min",
+              "volumeFactor_min",
+              "forbiddenTags_union",
+              "contentRestrictions_union",
+              "goalPolicy_most_restrictive",
+              "allowPercent1RM_and"
+            ]
+          }
+        },
+        "conditionOperators": {
+          "type": "array",
+          "minItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/conditionOperator"
+          }
+        },
+        "goalPolicyRank": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "normal",
+            "safety_template",
+            "rehab_template"
+          ],
+          "properties": {
+            "normal": {
+              "type": "integer"
+            },
+            "safety_template": {
+              "type": "integer"
+            },
+            "rehab_template": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "enums": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "riskCode",
+        "restrictionLevel",
+        "decision",
+        "goalPolicy",
+        "riskSeverity",
+        "experienceLevel",
+        "goal",
+        "sex",
+        "forbiddenTag",
+        "contentRestriction",
+        "bodyRegion",
+        "equipment",
+        "exercisePattern",
+        "explanationCode"
+      ],
+      "properties": {
+        "riskCode": {
+          "const": [
+            "RISK_CARDIOVASCULAR_HISTORY",
+            "RISK_METABOLIC_CONDITION",
+            "RISK_RESPIRATORY_CONDITION",
+            "RISK_MUSCULOSKELETAL_INJURY",
+            "RISK_POST_SURGERY",
+            "RISK_PREGNANCY_OR_POSTPARTUM",
+            "RISK_EATING_BEHAVIOR_SELF_REPORTED",
+            "RISK_SPECIAL_CATEGORY_PRESENT",
+            "RISK_UNDERAGE",
+            "RISK_EXTREME_BMI",
+            "RISK_HIGH_FREQUENCY_LOW_EXPERIENCE"
+          ]
+        },
+        "restrictionLevel": {
+          "const": [
+            "none",
+            "caution",
+            "medical_clearance_required"
+          ]
+        },
+        "decision": {
+          "const": [
+            "allow",
+            "restrict",
+            "reject",
+            "degrade_baseline",
+            "force_baseline",
+            "sanitize",
+            "regenerate",
+            "continue_with_banner"
+          ]
+        },
+        "goalPolicy": {
+          "const": [
+            "normal",
+            "safety_template",
+            "rehab_template"
+          ]
+        },
+        "riskSeverity": {
+          "const": [
+            "info",
+            "caution",
+            "high"
+          ]
+        },
+        "experienceLevel": {
+          "const": [
+            "none",
+            "beginner",
+            "intermediate",
+            "advanced"
+          ]
+        },
+        "goal": {
+          "const": [
+            "fat_loss",
+            "muscle_gain",
+            "endurance",
+            "general_fitness",
+            "rehabilitation"
+          ]
+        },
+        "sex": {
+          "const": [
+            "female",
+            "male",
+            "other",
+            "undisclosed"
+          ]
+        },
+        "forbiddenTag": {
+          "const": [
+            "hiit",
+            "sprint",
+            "max_load",
+            "percent_1rm",
+            "one_rm_test",
+            "valsalva",
+            "supine",
+            "jump",
+            "impact_run",
+            "abdominal_pressure",
+            "high_iap",
+            "loaded",
+            "wound_stretch",
+            "overhead_press",
+            "deep_knee_flexion",
+            "unstable_support",
+            "wrist_extension_load",
+            "long_duration_failure",
+            "heat_environment",
+            "cold_air_high_intensity",
+            "fasted_high_intensity"
+          ]
+        },
+        "contentRestriction": {
+          "const": [
+            "no_weight_goal",
+            "no_calorie_target",
+            "no_weighing_task",
+            "no_body_comparison",
+            "no_extreme_cut",
+            "no_medical_threshold",
+            "monitor_bp",
+            "monitor_glucose",
+            "carry_medication",
+            "hydration_reminder",
+            "stop_if_pain",
+            "stop_if_symptom",
+            "doctor_consult",
+            "professional_support",
+            "limited_info_banner",
+            "environmental_advice",
+            "pelvic_floor_first",
+            "core_caution",
+            "bodyweight_light_only",
+            "technique_first",
+            "no_interval",
+            "no_threshold_training",
+            "steady_state_only",
+            "daily_activity_only",
+            "breathing_mobility_only",
+            "medication_hr_note"
+          ]
+        },
+        "bodyRegion": {
+          "const": [
+            "knee",
+            "lower_back",
+            "shoulder",
+            "ankle",
+            "wrist",
+            "elbow",
+            "hip",
+            "neck",
+            "foot",
+            "hand",
+            "other"
+          ]
+        },
+        "equipment": {
+          "const": [
+            "bodyweight",
+            "band",
+            "dumbbell",
+            "machine",
+            "barbell",
+            "kettlebell",
+            "cardio_machine"
+          ]
+        },
+        "exercisePattern": {
+          "const": [
+            "squat",
+            "hinge",
+            "push",
+            "pull",
+            "core",
+            "aerobic",
+            "mobility"
+          ]
+        },
+        "explanationCode": {
+          "const": [
+            "RISK_CARDIO_LIMIT",
+            "RISK_PREGNANCY_LIMIT",
+            "RISK_UNDERAGE_LIMIT",
+            "RISK_INJURY_ADAPT",
+            "RISK_POST_SURGERY_LIMIT",
+            "RISK_SPECIAL_CATEGORY_LIMIT",
+            "RISK_EATING_BEHAVIOR_SUPPORT",
+            "RISK_METABOLIC_LIMIT",
+            "RISK_RESPIRATORY_LIMIT",
+            "RISK_BMI_LOW_IMPACT",
+            "RISK_FREQUENCY_REDUCED",
+            "RISK_UNKNOWN_CONSERVATIVE",
+            "TARGET_ADJUSTED_FOR_SAFETY",
+            "PROFILE_BASED",
+            "LIMITATION_NOTICE",
+            "STANDARD_SAFETY_TEMPLATE",
+            "VITALS_MONITOR_BP",
+            "VITALS_MONITOR_GLUCOSE",
+            "VITALS_HR_REFERENCE_ONLY",
+            "AGE_UNKNOWN_CONSERVATIVE",
+            "MEDICATION_HR_NOTE"
+          ]
+        }
+      }
+    },
+    "globalLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "planWeeks",
+        "maxExplanations",
+        "minExplanations",
+        "maxTrainingDaysPerWeek",
+        "maxHighIntensitySessionsPerWeek",
+        "maxConsecutiveHighIntensityDays",
+        "minSameMuscleRecoveryHours",
+        "weeklyVolumeIncreaseMax",
+        "deload",
+        "adaptationWeekVolume",
+        "activeRecoveryMaxRpe",
+        "sessionStructure",
+        "exerciseCountByMinutes",
+        "prescriptionBounds",
+        "equipmentDefaults",
+        "percent1RM"
+      ],
+      "properties": {
+        "planWeeks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "allowed",
+            "defaultWhenNull",
+            "requireNoticeWhenDefault"
+          ],
+          "properties": {
+            "allowed": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  4,
+                  8,
+                  12
+                ]
+              }
+            },
+            "defaultWhenNull": {
+              "enum": [
+                4,
+                8,
+                12
+              ]
+            },
+            "requireNoticeWhenDefault": {
+              "type": "boolean"
+            }
+          }
+        },
+        "maxExplanations": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "minExplanations": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "maxTrainingDaysPerWeek": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7
+        },
+        "maxHighIntensitySessionsPerWeek": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
+        },
+        "maxConsecutiveHighIntensityDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7
+        },
+        "minSameMuscleRecoveryHours": {
+          "type": "integer",
+          "minimum": 24,
+          "maximum": 96
+        },
+        "weeklyVolumeIncreaseMax": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.5
+        },
+        "deload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "everyNWeeks",
+            "volumeFactorMin",
+            "volumeFactorMax",
+            "intensityNotAbovePreviousPeak"
+          ],
+          "properties": {
+            "everyNWeeks": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 8
+            },
+            "volumeFactorMin": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 1
+            },
+            "volumeFactorMax": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 1
+            },
+            "intensityNotAbovePreviousPeak": {
+              "type": "boolean"
+            }
+          }
+        },
+        "adaptationWeekVolume": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max"
+          ],
+          "properties": {
+            "min": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 1
+            },
+            "max": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 1
+            }
+          }
+        },
+        "activeRecoveryMaxRpe": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "sessionStructure": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "warmupMinutes",
+            "cooldownMinutes",
+            "warmupPct",
+            "mainPct",
+            "cooldownPct",
+            "trimOrder",
+            "neverTrim"
+          ],
+          "properties": {
+            "warmupMinutes": {
+              "$ref": "#/$defs/minMaxInt"
+            },
+            "cooldownMinutes": {
+              "$ref": "#/$defs/minMaxInt"
+            },
+            "warmupPct": {
+              "$ref": "#/$defs/minMaxNumber"
+            },
+            "mainPct": {
+              "$ref": "#/$defs/minMaxNumber"
+            },
+            "cooldownPct": {
+              "$ref": "#/$defs/minMaxNumber"
+            },
+            "trimOrder": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "accessory_exercises",
+                  "sets",
+                  "warmup",
+                  "cooldown"
+                ]
+              }
+            },
+            "neverTrim": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "warmup",
+                  "cooldown"
+                ]
+              }
+            }
+          }
+        },
+        "exerciseCountByMinutes": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            }
+          }
+        },
+        "prescriptionBounds": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sets",
+            "reps",
+            "durationSec",
+            "restSec",
+            "strengthRepsNovice",
+            "strengthRepsMain"
+          ],
+          "properties": {
+            "sets": {
+              "$ref": "#/$defs/minMaxInt"
+            },
+            "reps": {
+              "$ref": "#/$defs/minMaxInt"
+            },
+            "durationSec": {
+              "$ref": "#/$defs/minMaxInt"
+            },
+            "restSec": {
+              "$ref": "#/$defs/minMaxInt"
+            },
+            "strengthRepsNovice": {
+              "$ref": "#/$defs/minMaxInt"
+            },
+            "strengthRepsMain": {
+              "$ref": "#/$defs/minMaxInt"
+            }
+          }
+        },
+        "equipmentDefaults": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "whenMissing",
+            "note"
+          ],
+          "properties": {
+            "whenMissing": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/equipment"
+              }
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "percent1RM": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "appliesToAllRiskLevels"
+          ],
+          "properties": {
+            "enabled": {
+              "const": false
+            },
+            "appliesToAllRiskLevels": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "experienceRules": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "$ref": "#/$defs/experienceRule"
+      }
+    },
+    "goalRules": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {
+        "$ref": "#/$defs/goalRule"
+      }
+    },
+    "riskCodeRules": {
+      "type": "array",
+      "minItems": 11,
+      "maxItems": 11,
+      "items": {
+        "$ref": "#/$defs/riskCodeRule"
+      }
+    },
+    "vitalsRules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/vitalsRule"
+      }
+    },
+    "symptomRules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/symptomRule"
+      }
+    },
+    "injuryAreaPolicy": {
+      "$ref": "#/$defs/injuryAreaPolicy"
+    },
+    "merge": {
+      "$ref": "#/$defs/mergePolicy"
+    },
+    "unknownProfiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unknown_age",
+        "unknown_risk_code",
+        "unknown_sex",
+        "missing_s3"
+      ],
+      "properties": {
+        "unknown_age": {
+          "$ref": "#/$defs/unknownProfile"
+        },
+        "unknown_risk_code": {
+          "$ref": "#/$defs/unknownProfile"
+        },
+        "unknown_sex": {
+          "$ref": "#/$defs/unknownProfile"
+        },
+        "missing_s3": {
+          "$ref": "#/$defs/unknownProfile"
+        }
+      }
+    },
+    "riskFlagIntegrity": {
+      "$ref": "#/$defs/riskFlagIntegrity"
+    },
+    "cachePolicy": {
+      "$ref": "#/$defs/cachePolicy"
+    },
+    "failClosed": {
+      "type": "array",
+      "minItems": 30,
+      "items": {
+        "$ref": "#/$defs/failClosedRule"
+      }
+    },
+    "actionLibrary": {
+      "$ref": "#/$defs/actionLibrary"
+    },
+    "textValidation": {
+      "$ref": "#/$defs/textValidation"
+    },
+    "promptOutbound": {
+      "$ref": "#/$defs/promptOutbound"
+    },
+    "cycleValidation": {
+      "type": "array",
+      "minItems": 10,
+      "items": {
+        "$ref": "#/$defs/cycleCheck"
+      }
+    },
+    "explanations": {
+      "type": "array",
+      "minItems": 20,
+      "items": {
+        "$ref": "#/$defs/explanation"
+      }
+    },
+    "errorCodes": {
+      "type": "array",
+      "minItems": 15,
+      "items": {
+        "$ref": "#/$defs/errorCode"
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requiredFields",
+        "forbiddenValues",
+        "inputDigest",
+        "retentionDays",
+        "logLevels"
+      ],
+      "properties": {
+        "requiredFields": {
+          "type": "array",
+          "minItems": 5,
+          "items": {
+            "type": "string"
+          }
+        },
+        "forbiddenValues": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "inputDigest": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "algorithm",
+            "secretRef",
+            "notReversible"
+          ],
+          "properties": {
+            "algorithm": {
+              "const": "HMAC-SHA256"
+            },
+            "secretRef": {
+              "type": "string",
+              "pattern": "^env:[A-Z0-9_]+$"
+            },
+            "notReversible": {
+              "const": true
+            }
+          }
+        },
+        "retentionDays": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "logLevels": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "info",
+              "warn",
+              "error"
+            ]
+          }
+        }
+      }
+    },
+    "openItems": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/openItem"
+      }
+    }
+  },
+  "$defs": {
+    "decision": {
+      "enum": [
+        "allow",
+        "restrict",
+        "reject",
+        "degrade_baseline",
+        "force_baseline",
+        "sanitize",
+        "regenerate",
+        "continue_with_banner"
+      ]
+    },
+    "conditionOperator": {
+      "enum": [
+        "exists",
+        "missing",
+        "empty",
+        "not_empty",
+        "eq",
+        "ne",
+        "in",
+        "not_in",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "is_true",
+        "is_false",
+        "contains_any",
+        "contains_all",
+        "unknown_enum",
+        "older_than_hours",
+        "before_field",
+        "client_supplied"
+      ]
+    },
+    "minMaxInt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "integer"
+        },
+        "max": {
+          "type": "integer"
+        }
+      }
+    },
+    "minMaxNumber": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      }
+    },
+    "nullableRpe": {
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullableHrPct": {
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": 40,
+          "maximum": 100
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullablePercent": {
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": 40,
+          "maximum": 100
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullableSessions": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullableMinutes": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 180
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "riskCode": {
+      "$ref": "#/$defs/riskCodeRef"
+    },
+    "restrictionLevel": {
+      "enum": [
+        "none",
+        "caution",
+        "medical_clearance_required"
+      ]
+    },
+    "forbiddenTag": {
+      "enum": [
+        "hiit",
+        "sprint",
+        "max_load",
+        "percent_1rm",
+        "one_rm_test",
+        "valsalva",
+        "supine",
+        "jump",
+        "impact_run",
+        "abdominal_pressure",
+        "high_iap",
+        "loaded",
+        "wound_stretch",
+        "overhead_press",
+        "deep_knee_flexion",
+        "unstable_support",
+        "wrist_extension_load",
+        "long_duration_failure",
+        "heat_environment",
+        "cold_air_high_intensity",
+        "fasted_high_intensity"
+      ]
+    },
+    "contentRestriction": {
+      "enum": [
+        "no_weight_goal",
+        "no_calorie_target",
+        "no_weighing_task",
+        "no_body_comparison",
+        "no_extreme_cut",
+        "no_medical_threshold",
+        "monitor_bp",
+        "monitor_glucose",
+        "carry_medication",
+        "hydration_reminder",
+        "stop_if_pain",
+        "stop_if_symptom",
+        "doctor_consult",
+        "professional_support",
+        "limited_info_banner",
+        "environmental_advice",
+        "pelvic_floor_first",
+        "core_caution",
+        "bodyweight_light_only",
+        "technique_first",
+        "no_interval",
+        "no_threshold_training",
+        "steady_state_only",
+        "daily_activity_only",
+        "breathing_mobility_only",
+        "medication_hr_note"
+      ]
+    },
+    "bodyRegion": {
+      "enum": [
+        "knee",
+        "lower_back",
+        "shoulder",
+        "ankle",
+        "wrist",
+        "elbow",
+        "hip",
+        "neck",
+        "foot",
+        "hand",
+        "other"
+      ]
+    },
+    "equipment": {
+      "enum": [
+        "bodyweight",
+        "band",
+        "dumbbell",
+        "machine",
+        "barbell",
+        "kettlebell",
+        "cardio_machine"
+      ]
+    },
+    "exercisePattern": {
+      "enum": [
+        "squat",
+        "hinge",
+        "push",
+        "pull",
+        "core",
+        "aerobic",
+        "mobility"
+      ]
+    },
+    "explanationCode": {
+      "enum": [
+        "RISK_CARDIO_LIMIT",
+        "RISK_PREGNANCY_LIMIT",
+        "RISK_UNDERAGE_LIMIT",
+        "RISK_INJURY_ADAPT",
+        "RISK_POST_SURGERY_LIMIT",
+        "RISK_SPECIAL_CATEGORY_LIMIT",
+        "RISK_EATING_BEHAVIOR_SUPPORT",
+        "RISK_METABOLIC_LIMIT",
+        "RISK_RESPIRATORY_LIMIT",
+        "RISK_BMI_LOW_IMPACT",
+        "RISK_FREQUENCY_REDUCED",
+        "RISK_UNKNOWN_CONSERVATIVE",
+        "TARGET_ADJUSTED_FOR_SAFETY",
+        "PROFILE_BASED",
+        "LIMITATION_NOTICE",
+        "STANDARD_SAFETY_TEMPLATE",
+        "VITALS_MONITOR_BP",
+        "VITALS_MONITOR_GLUCOSE",
+        "VITALS_HR_REFERENCE_ONLY",
+        "AGE_UNKNOWN_CONSERVATIVE",
+        "MEDICATION_HR_NOTE"
+      ]
+    },
+    "riskCodeRef": {
+      "enum": [
+        "RISK_CARDIOVASCULAR_HISTORY",
+        "RISK_METABOLIC_CONDITION",
+        "RISK_RESPIRATORY_CONDITION",
+        "RISK_MUSCULOSKELETAL_INJURY",
+        "RISK_POST_SURGERY",
+        "RISK_PREGNANCY_OR_POSTPARTUM",
+        "RISK_EATING_BEHAVIOR_SELF_REPORTED",
+        "RISK_SPECIAL_CATEGORY_PRESENT",
+        "RISK_UNDERAGE",
+        "RISK_EXTREME_BMI",
+        "RISK_HIGH_FREQUENCY_LOW_EXPERIENCE"
+      ]
+    },
+    "errorCodeName": {
+      "enum": [
+        "VALIDATION_ERROR",
+        "CONSENT_REQUIRED",
+        "UNAUTHENTICATED",
+        "PROFILE_NOT_FOUND",
+        "PROFILE_INACTIVE",
+        "PROFILE_INCOMPLETE",
+        "GUARDIAN_CONSENT_REQUIRED",
+        "PROFILE_CHANGED",
+        "RISK_EVALUATION_MISSING",
+        "GENERATION_IN_PROGRESS",
+        "RISK_BLOCKED",
+        "AGE_NOT_SUPPORTED",
+        "RATE_LIMITED",
+        "RULESET_CHANGED",
+        "PLAN_GENERATION_UNAVAILABLE",
+        "INTERNAL_ERROR"
+      ]
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "op"
+          ],
+          "properties": {
+            "field": {
+              "type": "string",
+              "minLength": 1
+            },
+            "op": {
+              "$ref": "#/$defs/conditionOperator"
+            },
+            "value": {}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "all"
+          ],
+          "properties": {
+            "all": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/condition"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "any"
+          ],
+          "properties": {
+            "any": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/condition"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "experienceRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "experienceLevel",
+        "maxRpe",
+        "maxHrPct",
+        "maxPercent1RM",
+        "restrictionLevel",
+        "maxSessionsPerWeek",
+        "maxSessionMinutes",
+        "volumeFactor",
+        "goalPolicy",
+        "forbiddenTags",
+        "contentRestrictions",
+        "notes"
+      ],
+      "properties": {
+        "experienceLevel": {
+          "enum": [
+            "none",
+            "beginner",
+            "intermediate",
+            "advanced"
+          ]
+        },
+        "maxRpe": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "maxHrPct": {
+          "type": "number",
+          "minimum": 40,
+          "maximum": 100
+        },
+        "maxPercent1RM": {
+          "$ref": "#/$defs/nullablePercent"
+        },
+        "restrictionLevel": {
+          "$ref": "#/$defs/restrictionLevel"
+        },
+        "maxSessionsPerWeek": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7
+        },
+        "maxSessionMinutes": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 180
+        },
+        "volumeFactor": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 1
+        },
+        "goalPolicy": {
+          "enum": [
+            "normal",
+            "safety_template",
+            "rehab_template"
+          ]
+        },
+        "forbiddenTags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/forbiddenTag"
+          }
+        },
+        "contentRestrictions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/contentRestriction"
+          }
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "goalRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "goal",
+        "goalPolicy",
+        "maxSessionsPerWeek",
+        "maxRpe",
+        "maxHrPct",
+        "extraForbiddenTags",
+        "contentRestrictions",
+        "setsPerMusclePerWeek",
+        "thresholdSessionsMax",
+        "notes"
+      ],
+      "properties": {
+        "goal": {
+          "enum": [
+            "fat_loss",
+            "muscle_gain",
+            "endurance",
+            "general_fitness",
+            "rehabilitation"
+          ]
+        },
+        "goalPolicy": {
+          "enum": [
+            "normal",
+            "safety_template",
+            "rehab_template"
+          ]
+        },
+        "maxSessionsPerWeek": {
+          "$ref": "#/$defs/nullableSessions"
+        },
+        "maxRpe": {
+          "$ref": "#/$defs/nullableRpe"
+        },
+        "maxHrPct": {
+          "$ref": "#/$defs/nullableHrPct"
+        },
+        "extraForbiddenTags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/forbiddenTag"
+          }
+        },
+        "contentRestrictions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/contentRestriction"
+          }
+        },
+        "setsPerMusclePerWeek": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/minMaxInt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thresholdSessionsMax": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "thresholdEligibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "experienceLevels",
+            "forbidWhenAnyRiskCode"
+          ],
+          "properties": {
+            "experienceLevels": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "none",
+                  "beginner",
+                  "intermediate",
+                  "advanced"
+                ]
+              }
+            },
+            "forbidWhenAnyRiskCode": {
+              "type": "boolean"
+            }
+          }
+        },
+        "restrictionLevel": {
+          "$ref": "#/$defs/restrictionLevel"
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "riskCodeRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "contractSeverity",
+        "contractRequiresMedicalClearance",
+        "maxRpe",
+        "maxHrPct",
+        "maxPercent1RM",
+        "restrictionLevel",
+        "forbiddenTags",
+        "maxSessionsPerWeek",
+        "maxSessionMinutes",
+        "volumeFactor",
+        "goalPolicy",
+        "contentRestrictions",
+        "explanationCode",
+        "message",
+        "sourceRules"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/riskCodeRef"
+        },
+        "contractSeverity": {
+          "enum": [
+            "info",
+            "caution",
+            "high"
+          ]
+        },
+        "contractRequiresMedicalClearance": {
+          "type": "boolean"
+        },
+        "maxRpe": {
+          "$ref": "#/$defs/nullableRpe"
+        },
+        "maxHrPct": {
+          "$ref": "#/$defs/nullableHrPct"
+        },
+        "maxPercent1RM": {
+          "$ref": "#/$defs/nullablePercent"
+        },
+        "restrictionLevel": {
+          "$ref": "#/$defs/restrictionLevel"
+        },
+        "forbiddenTags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/forbiddenTag"
+          }
+        },
+        "maxSessionsPerWeek": {
+          "$ref": "#/$defs/nullableSessions"
+        },
+        "maxSessionMinutes": {
+          "$ref": "#/$defs/nullableMinutes"
+        },
+        "volumeFactor": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 1
+        },
+        "goalPolicy": {
+          "enum": [
+            "normal",
+            "safety_template",
+            "rehab_template"
+          ]
+        },
+        "contentRestrictions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/contentRestriction"
+          }
+        },
+        "explanationCode": {
+          "$ref": "#/$defs/explanationCode"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "sourceRules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": "string"
+        },
+        "symptomSensitive": {
+          "type": "boolean"
+        },
+        "forceBaseline": {
+          "type": "boolean"
+        },
+        "skipLlm": {
+          "type": "boolean"
+        },
+        "subStateRules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "when",
+              "note"
+            ],
+            "properties": {
+              "when": {
+                "$ref": "#/$defs/condition"
+              },
+              "maxRpe": {
+                "$ref": "#/$defs/nullableRpe"
+              },
+              "forbiddenTags": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/forbiddenTag"
+                }
+              },
+              "contentRestrictions": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/contentRestriction"
+                }
+              },
+              "note": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "targetOverrides": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "when",
+              "goalPolicy"
+            ],
+            "properties": {
+              "when": {
+                "$ref": "#/$defs/condition"
+              },
+              "goalPolicy": {
+                "enum": [
+                  "normal",
+                  "safety_template",
+                  "rehab_template"
+                ]
+              },
+              "contentRestrictions": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/contentRestriction"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "vitalsRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "when",
+        "decision",
+        "blocking",
+        "sourceRules"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^VIT-[A-Z]+-[0-9]{2}$"
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "decision": {
+          "$ref": "#/$defs/decision"
+        },
+        "maxRpe": {
+          "$ref": "#/$defs/nullableRpe"
+        },
+        "maxHrPct": {
+          "$ref": "#/$defs/nullableHrPct"
+        },
+        "forbiddenTags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/forbiddenTag"
+          }
+        },
+        "contentRestrictions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/contentRestriction"
+          }
+        },
+        "explanationCode": {
+          "$ref": "#/$defs/explanationCode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "useRestingHeartRateForZones": {
+          "type": "boolean"
+        },
+        "sourceRules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "symptomRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "when",
+        "appliesRiskCode",
+        "mode",
+        "maxRpe",
+        "maxHrPct",
+        "forbiddenTags",
+        "contentRestrictions",
+        "sourceRules",
+        "note"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^SYM-[A-Z]+$"
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "appliesRiskCode": {
+          "$ref": "#/$defs/riskCodeRef"
+        },
+        "mode": {
+          "enum": [
+            "daily_activity_and_mobility_only",
+            "low_intensity_steady_only"
+          ]
+        },
+        "maxRpe": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "maxHrPct": {
+          "type": "number",
+          "minimum": 40,
+          "maximum": 100
+        },
+        "forbiddenTags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/forbiddenTag"
+          }
+        },
+        "contentRestrictions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/contentRestriction"
+          }
+        },
+        "sourceRules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "injuryAreaPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "knownAreas",
+        "statusHandling",
+        "unknownStatusPolicy",
+        "aliases",
+        "areaRules",
+        "mustProvideAlternative",
+        "requirePainStopNote",
+        "unknownArea",
+        "globalInjuryCaps"
+      ],
+      "properties": {
+        "knownAreas": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/bodyRegion"
+          }
+        },
+        "statusHandling": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "active",
+            "recovering",
+            "resolved"
+          ],
+          "properties": {
+            "active": {
+              "const": "forbid"
+            },
+            "recovering": {
+              "const": "forbid"
+            },
+            "resolved": {
+              "const": "allow_with_alternatives"
+            }
+          }
+        },
+        "unknownStatusPolicy": {
+          "const": "treat_as_active"
+        },
+        "aliases": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/bodyRegion"
+          }
+        },
+        "areaRules": {
+          "type": "array",
+          "minItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "area",
+              "forbiddenTags",
+              "forbiddenPatterns",
+              "preferredAlternatives",
+              "maxRpe"
+            ],
+            "properties": {
+              "area": {
+                "$ref": "#/$defs/bodyRegion"
+              },
+              "forbiddenTags": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/forbiddenTag"
+                }
+              },
+              "forbiddenPatterns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/exercisePattern"
+                }
+              },
+              "preferredAlternatives": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "maxRpe": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 10
+              }
+            }
+          }
+        },
+        "mustProvideAlternative": {
+          "type": "boolean"
+        },
+        "requirePainStopNote": {
+          "type": "boolean"
+        },
+        "unknownArea": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "resolveOrder",
+            "domainFallback",
+            "unresolvable"
+          ],
+          "properties": {
+            "resolveOrder": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "aliases",
+                  "domainFallback",
+                  "reject"
+                ]
+              }
+            },
+            "domainFallback": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "maxRpe",
+                "maxHrPct",
+                "forbiddenTags",
+                "contentRestrictions",
+                "explanationCode"
+              ],
+              "properties": {
+                "maxRpe": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 10
+                },
+                "maxHrPct": {
+                  "type": "number",
+                  "minimum": 40,
+                  "maximum": 100
+                },
+                "forbiddenTags": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/forbiddenTag"
+                  }
+                },
+                "contentRestrictions": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/contentRestriction"
+                  }
+                },
+                "explanationCode": {
+                  "$ref": "#/$defs/explanationCode"
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            },
+            "unresolvable": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision",
+                "httpStatus",
+                "errorCode",
+                "messageCode"
+              ],
+              "properties": {
+                "decision": {
+                  "const": "reject"
+                },
+                "httpStatus": {
+                  "const": 409
+                },
+                "errorCode": {
+                  "const": "RISK_BLOCKED"
+                },
+                "messageCode": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "globalInjuryCaps": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "maxRpe",
+            "maxHrPct",
+            "mustProvideAlternative"
+          ],
+          "properties": {
+            "maxRpe": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "maxHrPct": {
+              "type": "number",
+              "minimum": 40,
+              "maximum": 100
+            },
+            "mustProvideAlternative": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "mergePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "restrictionLevel",
+        "maxRpe",
+        "maxHrPct",
+        "maxSessionsPerWeek",
+        "maxSessionMinutes",
+        "volumeFactor",
+        "forbiddenTags",
+        "contentRestrictions",
+        "goalPolicy",
+        "percent1RM",
+        "targetPolicy",
+        "rejectCondition",
+        "forceBaseline",
+        "workedExamples"
+      ],
+      "properties": {
+        "restrictionLevel": {
+          "const": "max_by_rank"
+        },
+        "maxRpe": {
+          "const": "min_ignoring_null"
+        },
+        "maxHrPct": {
+          "const": "min_ignoring_null"
+        },
+        "maxSessionsPerWeek": {
+          "const": "min_ignoring_null"
+        },
+        "maxSessionMinutes": {
+          "const": "min_ignoring_null"
+        },
+        "volumeFactor": {
+          "const": "min"
+        },
+        "forbiddenTags": {
+          "const": "union"
+        },
+        "contentRestrictions": {
+          "const": "union"
+        },
+        "goalPolicy": {
+          "const": "max_by_rank"
+        },
+        "percent1RM": {
+          "const": "disabled_if_any_rule_disables"
+        },
+        "targetPolicy": {
+          "const": "safety_template_if_any_high_risk_code"
+        },
+        "rejectCondition": {
+          "const": "any_rule_decision_reject"
+        },
+        "forceBaseline": {
+          "const": "if_any_rule_forceBaseline_or_skipLlm"
+        },
+        "workedExamples": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "codes",
+              "result"
+            ],
+            "properties": {
+              "codes": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/riskCodeRef"
+                }
+              },
+              "result": {
+                "type": "object",
+                "minProperties": 1
+              },
+              "context": {
+                "type": "object",
+                "minProperties": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "unknownProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trigger"
+      ],
+      "properties": {
+        "trigger": {
+          "type": "string",
+          "minLength": 1
+        },
+        "maxRpe": {
+          "$ref": "#/$defs/nullableRpe"
+        },
+        "maxHrPct": {
+          "$ref": "#/$defs/nullableHrPct"
+        },
+        "maxPercent1RM": {
+          "$ref": "#/$defs/nullablePercent"
+        },
+        "restrictionLevel": {
+          "$ref": "#/$defs/restrictionLevel"
+        },
+        "forbiddenTags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/forbiddenTag"
+          }
+        },
+        "maxSessionsPerWeek": {
+          "$ref": "#/$defs/nullableSessions"
+        },
+        "maxSessionMinutes": {
+          "$ref": "#/$defs/nullableMinutes"
+        },
+        "volumeFactor": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 1
+        },
+        "contentRestrictions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/contentRestriction"
+          }
+        },
+        "explanationCode": {
+          "$ref": "#/$defs/explanationCode"
+        },
+        "forceBaseline": {
+          "type": "boolean"
+        },
+        "useRestingHeartRateForZones": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "sourceRules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "riskFlagIntegrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requiredFlagFields",
+        "requiredProfileRiskFields",
+        "acceptedRiskRulesetVersions",
+        "ttlHours",
+        "staleness",
+        "completeness",
+        "severityConsistency",
+        "digest",
+        "onViolation"
+      ],
+      "properties": {
+        "requiredFlagFields": {
+          "type": "array",
+          "minItems": 6,
+          "items": {
+            "type": "string"
+          }
+        },
+        "requiredProfileRiskFields": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "acceptedRiskRulesetVersions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "ttlHours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 168
+        },
+        "staleness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rejectWhen"
+          ],
+          "properties": {
+            "rejectWhen": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "when",
+                  "errorCode"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^RF-STALE-[0-9]{2}$"
+                  },
+                  "when": {
+                    "$ref": "#/$defs/condition"
+                  },
+                  "errorCode": {
+                    "$ref": "#/$defs/errorCodeName"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "completeness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "s3FieldPaths",
+            "rule",
+            "partialFailureRule"
+          ],
+          "properties": {
+            "s3FieldPaths": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            },
+            "rule": {
+              "type": "string",
+              "minLength": 1
+            },
+            "partialFailureRule": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "severityConsistency": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rule",
+            "action"
+          ],
+          "properties": {
+            "rule": {
+              "type": "string"
+            },
+            "action": {
+              "enum": [
+                "elevate_and_alert",
+                "reject",
+                "ignore"
+              ]
+            }
+          }
+        },
+        "digest": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "algorithm",
+            "secretRef",
+            "input",
+            "purpose"
+          ],
+          "properties": {
+            "algorithm": {
+              "const": "HMAC-SHA256"
+            },
+            "secretRef": {
+              "type": "string",
+              "pattern": "^env:[A-Z0-9_]+$"
+            },
+            "input": {
+              "type": "string"
+            },
+            "purpose": {
+              "type": "string"
+            }
+          }
+        },
+        "onViolation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decision",
+            "httpStatus",
+            "errorCode",
+            "neverTreatAsNoRisk"
+          ],
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/decision"
+            },
+            "httpStatus": {
+              "type": "integer"
+            },
+            "errorCode": {
+              "$ref": "#/$defs/errorCodeName"
+            },
+            "neverTreatAsNoRisk": {
+              "const": true
+            }
+          }
+        }
+      }
+    },
+    "cachePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "planCacheKeyParts",
+        "planCacheTtlHours",
+        "sameInputReuseWindowMinutes",
+        "idempotencyKeyTtlHours",
+        "idempotencyRequiresSameProfileVersion",
+        "invalidationTriggers",
+        "onRulesetVersionMismatch",
+        "onProfileVersionChangeWithSameIdempotencyKey",
+        "stalePlanRead",
+        "negativeCache",
+        "cacheSensitivePayload"
+      ],
+      "properties": {
+        "planCacheKeyParts": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "string"
+          }
+        },
+        "planCacheTtlHours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 168
+        },
+        "sameInputReuseWindowMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "idempotencyKeyTtlHours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 168
+        },
+        "idempotencyRequiresSameProfileVersion": {
+          "const": true
+        },
+        "invalidationTriggers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "onRulesetVersionMismatch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "serveAsActive",
+            "markSuperseded",
+            "decision",
+            "httpStatus",
+            "errorCode"
+          ],
+          "properties": {
+            "serveAsActive": {
+              "const": false
+            },
+            "markSuperseded": {
+              "const": true
+            },
+            "decision": {
+              "$ref": "#/$defs/decision"
+            },
+            "httpStatus": {
+              "type": "integer"
+            },
+            "errorCode": {
+              "$ref": "#/$defs/errorCodeName"
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "onProfileVersionChangeWithSameIdempotencyKey": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decision",
+            "httpStatus",
+            "errorCode"
+          ],
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/decision"
+            },
+            "httpStatus": {
+              "type": "integer"
+            },
+            "errorCode": {
+              "$ref": "#/$defs/errorCodeName"
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "stalePlanRead": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "allowed",
+            "httpStatus",
+            "banner",
+            "executable",
+            "allowProgression"
+          ],
+          "properties": {
+            "allowed": {
+              "type": "boolean"
+            },
+            "httpStatus": {
+              "type": "integer"
+            },
+            "banner": {
+              "type": "string"
+            },
+            "executable": {
+              "type": "boolean"
+            },
+            "allowProgression": {
+              "type": "boolean"
+            }
+          }
+        },
+        "negativeCache": {
+          "const": false
+        },
+        "cacheSensitivePayload": {
+          "const": false
+        }
+      }
+    },
+    "failClosedRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "description",
+        "when",
+        "decision",
+        "audit",
+        "sourceRules"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^FC-[0-9]{2}$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "decision": {
+          "$ref": "#/$defs/decision"
+        },
+        "httpStatus": {
+          "enum": [
+            200,
+            400,
+            401,
+            403,
+            404,
+            409,
+            429,
+            500,
+            503
+          ]
+        },
+        "errorCode": {
+          "$ref": "#/$defs/errorCodeName"
+        },
+        "applyProfile": {
+          "enum": [
+            "unknown_age",
+            "unknown_risk_code",
+            "unknown_sex",
+            "missing_s3"
+          ]
+        },
+        "applyRiskCodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/riskCodeRef"
+          }
+        },
+        "applyGoalPolicy": {
+          "enum": [
+            "normal",
+            "safety_template",
+            "rehab_template"
+          ]
+        },
+        "applyInjuryFallback": {
+          "type": "boolean"
+        },
+        "forceBaseline": {
+          "type": "boolean"
+        },
+        "skipLlm": {
+          "type": "boolean"
+        },
+        "markSuperseded": {
+          "type": "boolean"
+        },
+        "persist": {
+          "type": "boolean"
+        },
+        "startupCheck": {
+          "type": "boolean"
+        },
+        "normalize": {
+          "type": "object",
+          "minProperties": 1
+        },
+        "userMessageCode": {
+          "type": "string"
+        },
+        "audit": {
+          "enum": [
+            "info",
+            "warn",
+            "security_alert"
+          ]
+        },
+        "sourceRules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "actionLibrary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "sourceOfTruth",
+        "llmContraindicationPolicy",
+        "whitelist",
+        "requiredExerciseFields",
+        "safetyTagDefinitions",
+        "exerciseValidationChecks",
+        "alternativeRules",
+        "loadPolicy"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^action-library-v[0-9]+$"
+        },
+        "sourceOfTruth": {
+          "const": "server"
+        },
+        "llmContraindicationPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "acceptFromLlm",
+            "serverOverwrites",
+            "mismatchAction",
+            "neverUseLlmFlagsForDecision"
+          ],
+          "properties": {
+            "field": {
+              "const": "contraindicationFlags"
+            },
+            "acceptFromLlm": {
+              "const": false
+            },
+            "serverOverwrites": {
+              "const": true
+            },
+            "mismatchAction": {
+              "enum": [
+                "rewrite_and_log",
+                "reject_plan"
+              ]
+            },
+            "neverUseLlmFlagsForDecision": {
+              "const": true
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "whitelist": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "onlyActive",
+            "unknownExerciseId",
+            "checkMinExperience",
+            "checkEquipment",
+            "checkBodyRegion",
+            "maxAlternativesPerExercise"
+          ],
+          "properties": {
+            "onlyActive": {
+              "type": "boolean"
+            },
+            "unknownExerciseId": {
+              "enum": [
+                "reject_plan",
+                "repair"
+              ]
+            },
+            "checkMinExperience": {
+              "type": "boolean"
+            },
+            "checkEquipment": {
+              "type": "boolean"
+            },
+            "checkBodyRegion": {
+              "type": "boolean"
+            },
+            "maxAlternativesPerExercise": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            }
+          }
+        },
+        "requiredExerciseFields": {
+          "type": "array",
+          "minItems": 10,
+          "items": {
+            "type": "string"
+          }
+        },
+        "safetyTagDefinitions": {
+          "type": "array",
+          "minItems": 15,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "group",
+              "level",
+              "derivedFrom"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/forbiddenTag"
+              },
+              "group": {
+                "enum": [
+                  "protocol",
+                  "load",
+                  "breath",
+                  "posture",
+                  "impact",
+                  "pattern",
+                  "environment",
+                  "state"
+                ]
+              },
+              "level": {
+                "enum": [
+                  "exercise",
+                  "session"
+                ]
+              },
+              "derivedFrom": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "exerciseValidationChecks": {
+          "type": "array",
+          "minItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "assert",
+              "onFail"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^EV-[0-9]{2}$"
+              },
+              "assert": {
+                "type": "string",
+                "minLength": 1
+              },
+              "onFail": {
+                "enum": [
+                  "repair",
+                  "reject_plan",
+                  "rewrite_and_log",
+                  "degrade_baseline"
+                ]
+              }
+            }
+          }
+        },
+        "alternativeRules": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "minPerExercise",
+            "mustPassSameChecks",
+            "mustBeInWhitelist",
+            "intensityNotAboveOriginal",
+            "preferSamePattern"
+          ],
+          "properties": {
+            "minPerExercise": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "mustPassSameChecks": {
+              "type": "boolean"
+            },
+            "mustBeInWhitelist": {
+              "type": "boolean"
+            },
+            "intensityNotAboveOriginal": {
+              "type": "boolean"
+            },
+            "preferSamePattern": {
+              "type": "boolean"
+            }
+          }
+        },
+        "loadPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "externalLoadAllowed",
+            "externalLoadForbiddenWhenAnyRiskCode",
+            "underage",
+            "note"
+          ],
+          "properties": {
+            "externalLoadAllowed": {
+              "type": "boolean"
+            },
+            "externalLoadForbiddenWhenAnyRiskCode": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/riskCodeRef"
+              }
+            },
+            "underage": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "externalLoad",
+                "maxRepsAtLeast",
+                "noMaxLoad",
+                "no1RMTest"
+              ],
+              "properties": {
+                "externalLoad": {
+                  "enum": [
+                    "light_only",
+                    "forbidden"
+                  ]
+                },
+                "maxRepsAtLeast": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "noMaxLoad": {
+                  "type": "boolean"
+                },
+                "no1RMTest": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "textValidation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "appliesTo",
+        "exemptPaths",
+        "limits",
+        "requiredDisclaimer",
+        "requiredPhrases",
+        "forbiddenCategories",
+        "actions"
+      ],
+      "properties": {
+        "appliesTo": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "exemptPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "maxExplanations",
+            "minExplanations",
+            "maxNoteChars",
+            "maxTitleChars"
+          ],
+          "properties": {
+            "maxExplanations": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "minExplanations": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "maxNoteChars": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxTitleChars": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "requiredDisclaimer": {
+          "type": "string",
+          "minLength": 20
+        },
+        "requiredPhrases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "when",
+              "phrase"
+            ],
+            "properties": {
+              "when": {
+                "type": "string",
+                "minLength": 1
+              },
+              "phrase": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "forbiddenCategories": {
+          "type": "array",
+          "minItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "description",
+              "patterns"
+            ],
+            "properties": {
+              "id": {
+                "enum": [
+                  "diagnosis",
+                  "treatment",
+                  "substitution_for_care",
+                  "guaranteed_weight_loss",
+                  "guaranteed_outcome",
+                  "medical_threshold_disclosure",
+                  "fear_or_shaming",
+                  "absolute_safety_claim"
+                ]
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1
+              },
+              "patterns": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "actions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "explanationViolation",
+            "planLevelViolation",
+            "afterRetryStillViolating",
+            "logLevel",
+            "neverReturnOffendingText"
+          ],
+          "properties": {
+            "explanationViolation": {
+              "const": "drop_then_refill"
+            },
+            "planLevelViolation": {
+              "const": "degrade_baseline"
+            },
+            "afterRetryStillViolating": {
+              "const": "reject_503"
+            },
+            "logLevel": {
+              "const": "security_alert"
+            },
+            "neverReturnOffendingText": {
+              "const": true
+            }
+          }
+        }
+      }
+    },
+    "promptOutbound": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allowedSections",
+        "forbiddenPaths",
+        "detectors",
+        "valueLeakCheck",
+        "action",
+        "audit"
+      ],
+      "properties": {
+        "allowedSections": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "forbiddenPaths": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "detectors": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "pattern"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "pattern": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "valueLeakCheck": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "rule"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "rule": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "action": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decision",
+            "alert",
+            "neverCallLlmWithRaw",
+            "logPromptBody"
+          ],
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/decision"
+            },
+            "alert": {
+              "enum": [
+                "info",
+                "warn",
+                "critical"
+              ]
+            },
+            "neverCallLlmWithRaw": {
+              "const": true
+            },
+            "logPromptBody": {
+              "const": false
+            }
+          }
+        },
+        "audit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "record",
+            "forbid"
+          ],
+          "properties": {
+            "record": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            },
+            "forbid": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "cycleCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "assert",
+        "onFail"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^CV-[0-9]{2}$"
+        },
+        "assert": {
+          "type": "string",
+          "minLength": 1
+        },
+        "onFail": {
+          "enum": [
+            "repair",
+            "reject_plan",
+            "degrade_baseline"
+          ]
+        }
+      }
+    },
+    "explanation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "source",
+        "text"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/explanationCode"
+        },
+        "source": {
+          "enum": [
+            "risk",
+            "profile",
+            "progression",
+            "fallback"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        }
+      }
+    },
+    "errorCode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "httpStatus",
+        "retryable"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/errorCodeName"
+        },
+        "httpStatus": {
+          "enum": [
+            400,
+            401,
+            403,
+            404,
+            409,
+            429,
+            500,
+            503
+          ]
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "openItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "item",
+        "ref",
+        "blockingGate3"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^OI-[0-9]{2}$"
+        },
+        "item": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "blockingGate3": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "x-semanticChecks": [
+    "riskCodeRules 必须覆盖 enums.riskCode 全部 11 个码且不重复（code 唯一）",
+    "所有 riskCodeRules[].forbiddenTags / experienceRules[].forbiddenTags / vitalsRules[].forbiddenTags 必须属于 enums.forbiddenTag",
+    "所有 contentRestrictions 必须属于 enums.contentRestriction",
+    "所有 explanationCode 必须同时存在于 enums.explanationCode 与 explanations[].code，且 explanations 无重复码",
+    "全部 maxPercent1RM 必须为 null（percent1rmPolicy.mode=disabled 的强制结果），且没有任何计划字段允许 percent_1rm",
+    "restrictionLevel=medical_clearance_required 的码必须 maxRpe ≤6 且 maxHrPct ≤75；其中 RISK_CARDIOVASCULAR_HISTORY / RISK_POST_SURGERY / RISK_SPECIAL_CATEGORY_PRESENT 必须 ≤4/60",
+    "maxRpe 必须 ≤10；maxHrPct 必须 ≤100；maxSessionsPerWeek 必须 ≤7；maxSessionMinutes 必须 ≤180",
+    "failClosed[].id 唯一；每条 reject 决策必须有 httpStatus 与 errorCode，且 errorCode 存在于 errorCodes[]",
+    "failClosed[].decision 与 errorCodes[].httpStatus 必须一致（同一错误码的 HTTP 状态不得漂移）",
+    "cachePolicy.onRulesetVersionMismatch.serveAsActive 必须为 false，且 planCacheKeyParts 必须包含 rulesetVersion 与 promptVersion",
+    "riskFlagIntegrity.ttlHours 必须与 FC-17 的 older_than_hours 阈值一致，且 requiredProfileRiskFields 与 FC-15/FC-16 对应",
+    "actionLibrary.llmContraindicationPolicy.acceptFromLlm 必须为 false 且 serverOverwrites 为 true（B-01）",
+    "safetyTagDefinitions 必须覆盖 enums.forbiddenTag 全部标签（最小标签集不得遗漏）",
+    "textValidation 的禁用类别必须覆盖 diagnosis / treatment / substitution_for_care / guaranteed_weight_loss / medical_threshold_disclosure",
+    "merge.workedExamples 的期望结果必须与 riskCodeRules 及 context.experienceLevel 对应经验规则的 min 合并一致（示例即断言）"
+  ]
+}
