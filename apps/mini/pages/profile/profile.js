@@ -27,6 +27,9 @@ function createForm() {
     cardiovascularSymptoms: [],
     surgery: false,
     surgeryYear: '',
+    surgeryRecencyWeeks: '',
+    doctorRestrictionRestricted: false,
+    doctorRestrictionNote: '',
     injuryAreas: [],
     injuryStatus: '',
     medications: '',
@@ -182,6 +185,9 @@ Page({
         cardiovascularSymptoms: [],
         surgery: false,
         surgeryYear: '',
+        surgeryRecencyWeeks: '',
+        doctorRestrictionRestricted: false,
+        doctorRestrictionNote: '',
         injuryAreas: [],
         injuryStatus: '',
         medications: '',
@@ -316,23 +322,47 @@ Page({
     });
   },
 
-  /** 布尔开关（手术史、进食行为自述） */
+  /** 布尔开关（手术史、医生限制、进食行为自述） */
   onSwitch(e) {
     const field = e.currentTarget.dataset.field;
+    const checked = e.detail.value;
     const patch = {};
-    patch['form.' + field] = e.detail.value;
+    patch['form.' + field] = checked;
     patch['errors.' + field] = '';
+    if (field === 'surgery' && !checked) {
+      patch['form.surgeryRecencyWeeks'] = '';
+      patch['errors.surgeryRecencyWeeks'] = '';
+    }
+    if (field === 'doctorRestrictionRestricted' && !checked) {
+      patch['form.doctorRestrictionNote'] = '';
+      patch['errors.doctorRestrictionNote'] = '';
+    }
     this.setData(patch);
   },
 
-  /** 健康史声明：以上皆无 / 有健康史 */
+  /** 健康史声明：以上皆无 / 有健康史；选「以上皆无」时清空已填健康明细，避免误提交 */
   onHealthDeclared(e) {
     const value = e.currentTarget.dataset.value;
     const patch = {
       'form.healthDeclared': value,
       'errors.healthDeclared': '',
     };
-    this.setData(patch);
+    if (value === 'none') {
+      patch['form.conditions'] = [];
+      patch['form.cardiovascularSymptoms'] = [];
+      patch['form.doctorRestrictionRestricted'] = false;
+      patch['form.doctorRestrictionNote'] = '';
+      patch['form.surgery'] = false;
+      patch['form.surgeryYear'] = '';
+      patch['form.surgeryRecencyWeeks'] = '';
+      patch['form.injuryAreas'] = [];
+      patch['form.injuryStatus'] = '';
+      patch['form.medications'] = '';
+    }
+    const page = this;
+    this.setData(patch, function () {
+      page.refreshChips();
+    });
   },
 
   onInput(e) {
@@ -374,6 +404,9 @@ Page({
       'form.cardiovascularSymptoms': [],
       'form.surgery': false,
       'form.surgeryYear': '',
+      'form.surgeryRecencyWeeks': '',
+      'form.doctorRestrictionRestricted': false,
+      'form.doctorRestrictionNote': '',
       'form.injuryAreas': [],
       'form.injuryStatus': '',
       'form.medications': '',
