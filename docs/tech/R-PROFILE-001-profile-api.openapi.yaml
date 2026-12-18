@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FitPulse API · 健康画像（R-PROFILE-001）
-  version: 1.0.0
+  version: 1.1.0
   description: |
     健康画像（Profile）服务端契约，覆盖创建、读取、更新三个接口。
 
@@ -470,7 +470,7 @@ components:
       type: string
       description: |
         风险标记码（确定性规则，见 ADR-001 D7 / A-10）。语义均为「已记录某类标记」，不是诊断。
-        - `RISK_CARDIOVASCULAR_HISTORY` 心血管相关病史标记（high，需医疗许可）
+        - `RISK_CARDIOVASCULAR_HISTORY` 心血管相关病史**或症状**标记（high，需医疗许可）；任一 F-HEALTH-03 症状即触发
         - `RISK_METABOLIC_CONDITION` 代谢相关病史标记（caution，需医疗许可）
         - `RISK_RESPIRATORY_CONDITION` 呼吸系统相关病史标记（caution，需医疗许可）
         - `RISK_MUSCULOSKELETAL_INJURY` 未愈伤病标记（caution，需医疗许可）
@@ -673,6 +673,18 @@ components:
         selfReportedDisorder:
           type: boolean
           description: 是否自述存在进食行为困扰
+    CardiovascularSymptom:
+      type: string
+      description: |
+        PRD F-HEALTH-03 心血管症状（S3 多选）。命中任一项即触发
+        `RISK_CARDIOVASCULAR_HISTORY`（high，`requiresMedicalClearance=true`），
+        用于阻断高强度训练计划，而不是仅保存字段。
+      enum:
+        - chest_pain
+        - chest_tightness
+        - palpitations
+        - syncope
+        - exertional_dyspnea
     HealthInput:
       type: object
       description: 'S3 敏感健康区块（加密存储）'
@@ -699,6 +711,15 @@ components:
           $ref: '#/components/schemas/Reproductive'
         eatingBehavior:
           $ref: '#/components/schemas/EatingBehavior'
+        cardiovascularSymptoms:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          description: |
+            PRD F-HEALTH-03：心血管症状多选。`[]` 表示「以上皆无」，`null` 表示清空；
+            替换语义与 `conditions` 一致（整体替换），命中任一项即触发高危风险标记。
+          items:
+            $ref: '#/components/schemas/CardiovascularSymptom'
     SpecialCategoriesInput:
       type: object
       description: 'S4 特殊类别（只写不读，加密存储）'
@@ -750,6 +771,12 @@ components:
       properties:
         goal:
           $ref: '#/components/schemas/Goal'
+        goalCycleWeeks:
+          type: integer
+          description: |
+            PRD F-GOAL-03 目标周期（周），S2。PRD 标为必填；为保持既有客户端与存量数据
+            向后兼容，契约暂按选填受理（未提供为 `null`），收敛为必填需产品与前端确认。
+          enum: [4, 8, 12]
         experienceLevel:
           $ref: '#/components/schemas/ExperienceLevel'
         schedule:
@@ -776,6 +803,12 @@ components:
           description: 客户端读到的画像版本（乐观锁）
         goal:
           $ref: '#/components/schemas/Goal'
+        goalCycleWeeks:
+          description: PRD F-GOAL-03 目标周期；`null` 表示清空，未出现则保持原值
+          oneOf:
+            - type: integer
+              enum: [4, 8, 12]
+            - type: 'null'
         experienceLevel:
           $ref: '#/components/schemas/ExperienceLevel'
         schedule:
@@ -837,6 +870,8 @@ components:
           $ref: '#/components/schemas/SensitivityPresence'
         eatingBehavior:
           $ref: '#/components/schemas/SensitivityPresence'
+        cardiovascularSymptoms:
+          $ref: '#/components/schemas/SensitiveCount'
     HealthRevealed:
       type: object
       description: S3 明文视图（`includeSensitive=true` 且已存敏感数据同意）
@@ -859,6 +894,10 @@ components:
           $ref: '#/components/schemas/Reproductive'
         eatingBehavior:
           $ref: '#/components/schemas/EatingBehavior'
+        cardiovascularSymptoms:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardiovascularSymptom'
     RiskFlag:
       type: object
       additionalProperties: false
@@ -906,6 +945,7 @@ components:
         - userId
         - status
         - goal
+        - goalCycleWeeks
         - experienceLevel
         - schedule
         - body
@@ -929,6 +969,12 @@ components:
           $ref: '#/components/schemas/ProfileStatus'
         goal:
           $ref: '#/components/schemas/Goal'
+        goalCycleWeeks:
+          description: PRD F-GOAL-03 目标周期（周）；未填写为 null
+          oneOf:
+            - type: integer
+              enum: [4, 8, 12]
+            - type: 'null'
         experienceLevel:
           $ref: '#/components/schemas/ExperienceLevel'
         schedule:
@@ -1017,9 +1063,13 @@ x-assumptions:
     text: 更新使用请求体 `version` 乐观锁，而非 `If-Match`。
   - id: A-10
     text: 风险规则阈值（未成年 18 岁、BMI 16/35、经验 none 且 ≥5 次/周）为保守初值。
+  - id: A-13
+    text: 按 PRD F-HEALTH-03 补齐 `health.cardiovascularSymptoms`（S3，5 个枚举），命中任一项即触发 `RISK_CARDIOVASCULAR_HISTORY` 并置 `requiresMedicalClearance=true`，用于阻断高强度计划；症状随 S3 整体加密，不新增明文列。
+  - id: A-14
+    text: 按 PRD F-GOAL-03 补齐 `goalCycleWeeks`（S2，4/8/12）。PRD 标为必填，但为不破坏既有客户端与存量画像，契约暂按选填受理（缺省 null），收敛为必填需产品与前端确认。
 x-data-classification:
   S1: [status, goal, experienceLevel, schedule, version, createdAt, updatedAt]
-  S2: [body, demographics]
+  S2: [goalCycleWeeks, body, demographics]
   S3:
     [
       health.conditions,
@@ -1028,5 +1078,6 @@ x-data-classification:
       health.vitals,
       health.reproductive,
       health.eatingBehavior,
+      health.cardiovascularSymptoms,
     ]
   S4: [specialCategories]

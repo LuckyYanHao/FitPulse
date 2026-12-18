@@ -68,13 +68,28 @@ export function evaluateRiskFlags(input: RiskEvaluationInput): RiskFlag[] {
   );
   const conditionCodes = new Set(input.health.conditions.map((condition) => condition.code));
 
-  if ([...conditionCodes].some((code) => CARDIOVASCULAR_CODES.has(code))) {
+  // PRD F-HEALTH-03：心血管症状（胸痛/胸闷/心悸/晕厥/运动中呼吸困难）任一命中即高危，
+  // 与"慢病含心脏病"合并为同一个风险码，避免重复标记；必须触发拦截而非仅存储字段。
+  const hasCardiovascularCondition = [...conditionCodes].some((code) =>
+    CARDIOVASCULAR_CODES.has(code),
+  );
+  const hasCardiovascularSymptom = input.health.cardiovascularSymptoms.length > 0;
+
+  if (hasCardiovascularCondition || hasCardiovascularSymptom) {
+    const sourceFields: string[] = [];
+    if (hasCardiovascularSymptom) {
+      sourceFields.push('health.cardiovascularSymptoms');
+    }
+    if (hasCardiovascularCondition) {
+      sourceFields.push('health.conditions');
+    }
+
     flags.push(
       flag(
         'RISK_CARDIOVASCULAR_HISTORY',
         'high',
-        '已记录心血管相关健康标记；在开始或加强训练前，请由专业人员评估许可。',
-        ['health.conditions'],
+        '已记录心血管相关病史或症状标记；高强度计划需先获得专业医疗许可，请先咨询医生。',
+        sourceFields,
         true,
       ),
     );

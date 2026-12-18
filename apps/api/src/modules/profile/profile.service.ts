@@ -197,6 +197,7 @@ function assertConsentPolicy(state: ProfileWritableState): void {
 function buildCreateState(dto: CreateProfileDto): ProfileWritableState {
   return {
     goal: dto.goal,
+    goalCycleWeeks: dto.goalCycleWeeks ?? null,
     experienceLevel: dto.experienceLevel,
     schedule: {
       sessionsPerWeek: dto.schedule.sessionsPerWeek,
@@ -230,6 +231,7 @@ function mergeProfile(current: Profile, dto: UpdateProfileDto): ProfileWritableS
 
   return {
     goal: dto.goal ?? current.goal,
+    goalCycleWeeks: dto.goalCycleWeeks === undefined ? current.goalCycleWeeks : dto.goalCycleWeeks,
     experienceLevel: dto.experienceLevel ?? current.experienceLevel,
     schedule: dto.schedule
       ? {
@@ -249,6 +251,7 @@ function mergeProfile(current: Profile, dto: UpdateProfileDto): ProfileWritableS
 function diffSections(before: Profile, after: ProfileWritableState): string[] {
   const changed: string[] = [];
   if (before.goal !== after.goal) changed.push('goal');
+  if (before.goalCycleWeeks !== after.goalCycleWeeks) changed.push('goalCycleWeeks');
   if (before.experienceLevel !== after.experienceLevel) changed.push('experienceLevel');
   if (JSON.stringify(before.schedule) !== JSON.stringify(after.schedule)) changed.push('schedule');
   if (JSON.stringify(before.body) !== JSON.stringify(after.body)) changed.push('body');
@@ -318,6 +321,7 @@ function mapHealth(input?: HealthDto | null): HealthProfile {
     },
     reproductive: { pregnancyStatus: input.reproductive?.pregnancyStatus ?? null },
     eatingBehavior: { selfReportedDisorder: input.eatingBehavior?.selfReportedDisorder ?? null },
+    cardiovascularSymptoms: [...(input.cardiovascularSymptoms ?? [])],
   };
 }
 
@@ -408,6 +412,10 @@ function mergeHealth(current: HealthProfile, patch: HealthDto | null | undefined
     vitals: mergeVitals(current, patch),
     reproductive: mergeReproductive(current, patch),
     eatingBehavior: mergeEatingBehavior(current, patch),
+    cardiovascularSymptoms:
+      patch.cardiovascularSymptoms !== undefined
+        ? [...(patch.cardiovascularSymptoms ?? [])]
+        : current.cardiovascularSymptoms,
   };
 }
 

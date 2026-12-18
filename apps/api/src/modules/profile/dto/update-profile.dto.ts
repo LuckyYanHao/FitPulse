@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
-import { IsEnum, IsInt, IsOptional, Min, ValidateNested } from 'class-validator';
-import { EXPERIENCE_LEVELS, GOALS } from '../domain/profile.types';
-import type { ExperienceLevel, Goal } from '../domain/profile.types';
+import { IsEnum, IsIn, IsInt, IsOptional, Min, ValidateNested } from 'class-validator';
+import { EXPERIENCE_LEVELS, GOAL_CYCLE_WEEKS, GOALS } from '../domain/profile.types';
+import type { ExperienceLevel, Goal, GoalCycleWeeks } from '../domain/profile.types';
 import {
   BodyMetricsDto,
   ConsentDto,
@@ -37,6 +37,11 @@ export class UpdateProfileDto {
     message: 'experienceLevel 必须是 none/beginner/intermediate/advanced 之一',
   })
   experienceLevel?: ExperienceLevel | null;
+
+  /** PRD F-GOAL-03 目标周期；传 `null` 表示清空 */
+  @IsOptional()
+  @IsIn([...GOAL_CYCLE_WEEKS], { message: 'goalCycleWeeks 必须是 4/8/12 之一' })
+  goalCycleWeeks?: GoalCycleWeeks | null;
 
   @IsOptional()
   @ValidateNested()

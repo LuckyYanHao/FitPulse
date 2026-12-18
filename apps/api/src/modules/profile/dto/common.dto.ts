@@ -16,12 +16,19 @@ import {
   ValidateNested,
 } from 'class-validator';
 import {
+  CARDIOVASCULAR_SYMPTOMS,
   CONDITION_STATUSES,
   INJURY_STATUSES,
   PREGNANCY_STATUSES,
   SEXES,
 } from '../domain/profile.types';
-import type { ConditionStatus, InjuryStatus, PregnancyStatus, Sex } from '../domain/profile.types';
+import type {
+  CardiovascularSymptom,
+  ConditionStatus,
+  InjuryStatus,
+  PregnancyStatus,
+  Sex,
+} from '../domain/profile.types';
 
 /** 受控词表代码：小写字母开头，允许数字与下划线，2–64 位 */
 const CODE_PATTERN = /^[a-z][a-z0-9_]{1,63}$/;
@@ -206,6 +213,20 @@ export class HealthDto {
   @ValidateNested()
   @Type(() => EatingBehaviorDto)
   eatingBehavior?: EatingBehaviorDto | null;
+
+  /**
+   * PRD F-HEALTH-03：心血管症状多选（S3）。
+   * 传 `null` 或 `[]` 表示「以上皆无」/清空；命中任一项即触发高危风险标记。
+   */
+  @IsOptional()
+  @IsArray({ message: 'health.cardiovascularSymptoms 必须是数组' })
+  @ArrayMaxSize(5, { message: 'health.cardiovascularSymptoms 最多 5 项' })
+  @IsEnum(CARDIOVASCULAR_SYMPTOMS, {
+    each: true,
+    message:
+      'health.cardiovascularSymptoms 仅支持 chest_pain/chest_tightness/palpitations/syncope/exertional_dyspnea',
+  })
+  cardiovascularSymptoms?: CardiovascularSymptom[] | null;
 }
 
 export class SpecialCategoriesDto {

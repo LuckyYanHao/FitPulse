@@ -24,7 +24,8 @@ export function hasSensitiveHealthData(health: HealthProfile): boolean {
     health.vitals.diastolicBp !== null ||
     health.vitals.fastingGlucoseMmol !== null ||
     health.reproductive.pregnancyStatus !== null ||
-    health.eatingBehavior.selfReportedDisorder !== null
+    health.eatingBehavior.selfReportedDisorder !== null ||
+    health.cardiovascularSymptoms.length > 0
   );
 }
 

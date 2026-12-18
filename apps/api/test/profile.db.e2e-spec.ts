@@ -60,12 +60,13 @@ describeDb('健康画像真库 e2e（需要 PostgreSQL + 迁移）', () => {
       .set('X-User-Id', USER_ID)
       .send({
         goal: 'rehabilitation',
+        goalCycleWeeks: 8,
         experienceLevel: 'none',
         schedule: { sessionsPerWeek: 2, sessionMinutes: 30 },
         body: { heightCm: 175, weightKg: 82, restingHeartRate: 78 },
         demographics: { birthYear: 1979, sex: 'male' },
         health: {
-          conditions: [{ code: 'hypertension', status: 'active', sinceYear: 2021 }],
+          cardiovascularSymptoms: ['chest_pain', 'palpitations'],
           injuries: [{ area: 'knee', code: 'meniscus_tear', status: 'recovering' }],
         },
         specialCategories: { mentalHealthCodes: ['anxiety'] },
@@ -74,15 +75,21 @@ describeDb('健康画像真库 e2e（需要 PostgreSQL + 迁移）', () => {
 
     expect(created.status).toBe(201);
     profileId = created.body.id as string;
+    expect(created.body.goalCycleWeeks).toBe(8);
 
-    const row = await pool.query<{ sensitive_payload: string; sensitive_key_version: number }>(
-      'SELECT sensitive_payload, sensitive_key_version FROM profiles WHERE id = $1',
+    const row = await pool.query<{
+      sensitive_payload: string;
+      sensitive_key_version: number;
+      goal_cycle_weeks: number | null;
+    }>(
+      'SELECT sensitive_payload, sensitive_key_version, goal_cycle_weeks FROM profiles WHERE id = $1',
       [profileId],
     );
     expect(row.rows[0]?.sensitive_key_version).toBe(1);
     expect(row.rows[0]?.sensitive_payload).toMatch(/^v1\.1\./);
-    expect(row.rows[0]?.sensitive_payload).not.toContain('hypertension');
+    expect(row.rows[0]?.sensitive_payload).not.toContain('chest_pain');
     expect(row.rows[0]?.sensitive_payload).not.toContain('anxiety');
+    expect(row.rows[0]?.goal_cycle_weeks).toBe(8);
 
     const flags = await pool.query<{ code: string }>(
       'SELECT code FROM profile_risk_flags WHERE profile_id = $1 ORDER BY code',
@@ -121,7 +128,7 @@ describeDb('健康画像真库 e2e（需要 PostgreSQL + 迁移）', () => {
       .get('/api/v1/profiles/me?includeSensitive=true')
       .set('X-User-Id', USER_ID);
     expect(revealed.status).toBe(200);
-    expect(revealed.body.health.conditions[0].code).toBe('hypertension');
+    expect(revealed.body.health.cardiovascularSymptoms).toEqual(['chest_pain', 'palpitations']);
 
     const sensitiveReads = await pool.query(
       `SELECT 1 FROM profile_access_log
@@ -151,5 +158,40 @@ describeDb('健康画像真库 e2e（需要 PostgreSQL + 迁移）', () => {
       [profileId],
     );
     expect(row.rows[0]?.sensitive_payload).toBeNull();
+  });
+
+  it('PRD F-HEALTH-03：仅有症状也会在真实约束下触发高危标记', async () => {
+    const updated = await request(app.getHttpServer())
+      .patch(`/api/v1/profiles/${profileId}`)
+      .set('X-User-Id', USER_ID)
+      .send({
+        version: 3,
+        goalCycleWeeks: 12,
+        health: { cardiovascularSymptoms: ['syncope'] },
+      });
+    expect(updated.status).toBe(200);
+    expect(updated.body.goalCycleWeeks).toBe(12);
+    expect(updated.body.riskFlags).toEqual([
+      expect.objectContaining({
+        code: 'RISK_CARDIOVASCULAR_HISTORY',
+        requiresMedicalClearance: true,
+      }),
+    ]);
+
+    const flags = await pool.query<{ code: string; source_fields: string[] }>(
+      'SELECT code, source_fields FROM profile_risk_flags WHERE profile_id = $1',
+      [profileId],
+    );
+    expect(flags.rows).toEqual([
+      expect.objectContaining({
+        code: 'RISK_CARDIOVASCULAR_HISTORY',
+        source_fields: ['health.cardiovascularSymptoms'],
+      }),
+    ]);
+
+    // 目标周期越界由数据库 CHECK 约束兜底
+    await expect(
+      pool.query('UPDATE profiles SET goal_cycle_weeks = 5 WHERE id = $1', [profileId]),
+    ).rejects.toThrow(/profiles_goal_cycle_chk/);
   });
 });
