@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FitPulse API · 健康画像（R-PROFILE-001）
-  version: 1.2.0
+  version: 1.3.0
   description: |
     健康画像（Profile）服务端契约，覆盖创建、读取、更新三个接口。
 
@@ -22,6 +22,10 @@ info:
     **风险标记**
     - 服务端按确定性规则输出 `riskFlags`，仅用于安全提示与后续计划生成的约束，
       **不构成医疗诊断、不输出疾病结论**；响应固定附 `disclaimer`。
+    - v1.3 起同时返回风险元数据 `riskRulesetVersion` / `riskEvaluatedAt` / `riskDigest`：
+      计划服务据此判断风险标记是否可消费（版本受控、≤24h、不早于画像更新时间），
+      缺失或过期时计划生成 fail-closed，不把「未评估」当作「无风险」。
+    - `riskDigest` 为画像输入 + 风险码的 HMAC-SHA256，仅用于同输入判定，不可逆、不含明文、可为 null（存量画像）。
 
     **未决项**
     - PRD 未入库（见 `docs/tech/R-PROFILE-001-实现假设与阻塞.md`），标记 `x-assumption` 的字段为按团队规范推导，
@@ -998,6 +1002,9 @@ components:
         - health
         - specialCategories
         - riskFlags
+        - riskRulesetVersion
+        - riskEvaluatedAt
+        - riskDigest
         - consent
         - version
         - createdAt
@@ -1045,6 +1052,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RiskFlag'
+        riskRulesetVersion:
+          description: |
+            计算 `riskFlags` 所用的画像风险规则集版本（rules-v1 riskFlagIntegrity）。
+            计划服务仅接受 `acceptedRiskRulesetVersions` 内的版本；缺失时拒绝生成计划。
+          oneOf:
+            - type: string
+            - type: 'null'
+        riskEvaluatedAt:
+          description: |
+            风险标记最近一次评估时间。计划服务要求 ≤24h 且不早于画像 `updatedAt`；
+            缺失或过期返回 `409 RISK_EVALUATION_MISSING`。
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        riskDigest:
+          description: |
+            画像输入 + 风险码的 HMAC-SHA256（不可逆，不含明文），用于同输入判定。
+            存量画像迁移时无法重算，允许为 null。
+          oneOf:
+            - type: string
+              pattern: '^[0-9a-f]{64}$'
+            - type: 'null'
         consent:
           $ref: '#/components/schemas/ConsentRecord'
         version:
@@ -1116,8 +1146,22 @@ x-assumptions:
     text: 按 PRD F-HEALTH-08 补齐 `health.doctorRestriction`（S3，restricted + note，note 在 restricted=true 时必填），触发 `RISK_MEDICAL_RESTRICTION`（high，需医疗许可），随 S3 整体加密、默认掩码。
   - id: A-16
     text: 按 PRD F-HEALTH-04/TBD-11 补齐 `health.surgeryRecencyWeeks`（S3，0–520 周）；`< 6` 周使 `RISK_POST_SURGERY` 升为 high，`>= 6` 维持 caution。6 周阈值为 PRD 现值，安全工程师未最终定稿前按此实现并标注（RK-08）。
+  - id: A-17
+    text: 存量画像迁移回填 `risk_ruleset_version='risk-rules-v1'`、`risk_evaluated_at=updated_at`；`risk_digest` 保留 null，超 24h 的存量画像需重新保存后才能生成计划（fail-closed）。
 x-data-classification:
-  S1: [status, goal, experienceLevel, schedule, version, createdAt, updatedAt]
+  S1:
+    [
+      status,
+      goal,
+      experienceLevel,
+      schedule,
+      version,
+      createdAt,
+      updatedAt,
+      riskRulesetVersion,
+      riskEvaluatedAt,
+      riskDigest,
+    ]
   S2: [goalCycleWeeks, body, demographics]
   S3:
     [

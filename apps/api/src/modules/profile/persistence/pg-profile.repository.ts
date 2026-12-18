@@ -9,6 +9,7 @@ import type {
   Profile,
   ProfileAccessEvent,
   ProfileWritableState,
+  RiskEvaluationMetadata,
   RiskFlag,
 } from '../domain/profile.types';
 import type { ProfileAuditContext, ProfileUpdateResult } from '../profile.repository';
@@ -21,7 +22,7 @@ const SELECT_COLUMNS = `
   birth_year, sex, height_cm, weight_kg, body_fat_pct, waist_cm, resting_heart_rate,
   sensitive_payload, sensitive_key_version, sensitive_schema_version,
   data_processing_consent_version, sensitive_processing_consent_version, guardian_consent_version,
-  consent_updated_at, version, created_at, updated_at
+  consent_updated_at, risk_ruleset_version, risk_evaluated_at, risk_digest, version, created_at, updated_at
 `;
 
 const INSERT_PROFILE = `
@@ -30,13 +31,13 @@ const INSERT_PROFILE = `
     birth_year, sex, height_cm, weight_kg, body_fat_pct, waist_cm, resting_heart_rate,
     sensitive_payload, sensitive_key_version, sensitive_schema_version,
     data_processing_consent_version, sensitive_processing_consent_version, guardian_consent_version,
-    consent_updated_at
+    consent_updated_at, risk_ruleset_version, risk_evaluated_at, risk_digest
   ) VALUES (
     $1, $2, 'active', $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, $13, $14,
     $15, $16, $17,
     $18, $19, $20,
-    $21
+    $21, $22, $23, $24
   )
   RETURNING ${SELECT_COLUMNS}
 `;
@@ -62,9 +63,12 @@ const UPDATE_PROFILE = `
     sensitive_processing_consent_version = $19,
     guardian_consent_version = $20,
     consent_updated_at = $21,
+    risk_ruleset_version = $22,
+    risk_evaluated_at = $23,
+    risk_digest = $24,
     version = version + 1,
     updated_at = now()
-  WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND version = $22
+  WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND version = $25
   RETURNING ${SELECT_COLUMNS}
 `;
 
@@ -101,6 +105,7 @@ export class PgProfileRepository extends ProfileRepository {
   async create(
     state: ProfileWritableState,
     flags: RiskFlag[],
+    risk: RiskEvaluationMetadata,
     userId: string,
     audit: ProfileAuditContext,
   ): Promise<Profile> {
@@ -132,6 +137,9 @@ export class PgProfileRepository extends ProfileRepository {
         state.consent.sensitiveProcessingVersion,
         state.consent.guardianConsentVersion,
         state.consent.updatedAt,
+        risk.riskRulesetVersion,
+        risk.riskEvaluatedAt,
+        risk.riskDigest,
       ]);
 
       await this.replaceRiskFlags(client, profileId, flags);
@@ -167,6 +175,7 @@ export class PgProfileRepository extends ProfileRepository {
     expectedVersion: number,
     state: ProfileWritableState,
     flags: RiskFlag[],
+    risk: RiskEvaluationMetadata,
     audit: ProfileAuditContext,
   ): Promise<ProfileUpdateResult> {
     const encoded = encodeSensitivePayload(state, this.cipher, profileId);
@@ -213,6 +222,9 @@ export class PgProfileRepository extends ProfileRepository {
         state.consent.sensitiveProcessingVersion,
         state.consent.guardianConsentVersion,
         state.consent.updatedAt,
+        risk.riskRulesetVersion,
+        risk.riskEvaluatedAt,
+        risk.riskDigest,
         expectedVersion,
       ]);
 

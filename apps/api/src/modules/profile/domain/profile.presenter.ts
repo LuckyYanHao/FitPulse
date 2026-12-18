@@ -54,6 +54,10 @@ export interface ProfileView {
   health: HealthMaskedView | HealthRevealedView;
   specialCategories: SensitivityPresenceView;
   riskFlags: RiskFlag[];
+  /** 风险规则集版本与评估时间：计划侧据此判断风险标记是否可消费 */
+  riskRulesetVersion: string | null;
+  riskEvaluatedAt: string | null;
+  riskDigest: string | null;
   consent: Profile['consent'];
   version: number;
   createdAt: string;
@@ -75,6 +79,9 @@ export function presentProfile(profile: Profile, includeSensitive: boolean): Pro
     health: includeSensitive ? revealHealth(profile) : maskHealth(profile),
     specialCategories: { present: hasSpecialCategoryData(profile.specialCategories) },
     riskFlags: profile.riskFlags,
+    riskRulesetVersion: profile.riskRulesetVersion,
+    riskEvaluatedAt: profile.riskEvaluatedAt,
+    riskDigest: profile.riskDigest,
     consent: profile.consent,
     version: profile.version,
     createdAt: profile.createdAt,

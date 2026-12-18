@@ -1,0 +1,359 @@
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createHmac, randomUUID } from 'node:crypto';
+import { ApiError } from '../../common/errors/api-error';
+import { maskId } from '../../common/logging/redaction';
+import type { AppConfig } from '../../config/configuration';
+import { ProfileRepository } from '../profile/profile.repository';
+import type { Profile } from '../profile/domain/profile.types';
+import { stableStringify } from '../profile/domain/risk-digest';
+import { evaluateConstraints } from './domain/constraint.engine';
+import { generateBaselinePlan, PLAN_PROMPT_VERSION } from './domain/baseline.generator';
+import { validatePlan } from './domain/plan.validator';
+import { sanitizeExplanations, validatePlanText } from './domain/text.validator';
+import type { GeneratedPlan, PlanConstraints, PlanGenerationInput } from './domain/plan.types';
+import type { Ruleset } from './rules/ruleset.types';
+import { RulesetService } from './rules/ruleset.service';
+import { LlmPlanClient } from './llm/llm-plan.client';
+import { PlanRepository } from './plan.repository';
+import type { GeneratePlanDto } from './dto/generate-plan.dto';
+
+const IDEMPOTENCY_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface GeneratedPlanResult {
+  plan: GeneratedPlan;
+  reused: boolean;
+}
+
+/**
+ * 计划应用服务：准入 → 约束求解 → 生成（LLM/基线）→ 全量校验 → 持久化。
+ *
+ * fail-closed 约束：
+ * - 规则集未就绪、规则引擎异常、基线校验失败 → 503，不落库、不返回未校验计划；
+ * - 画像版本在生成过程中变化 → 409 PROFILE_CHANGED；
+ * - 同一用户并发生成 → 409 GENERATION_IN_PROGRESS（MVP 单实例内存锁，多实例需分布式锁）。
+ */
+@Injectable()
+export class PlanService {
+  private readonly logger = new Logger(PlanService.name);
+  private readonly activeGenerations = new Set<string>();
+
+  constructor(
+    private readonly profiles: ProfileRepository,
+    private readonly plans: PlanRepository,
+    private readonly rulesets: RulesetService,
+    private readonly llm: LlmPlanClient,
+    @Optional() private readonly config?: ConfigService<AppConfig, true>,
+  ) {}
+
+  async generate(
+    userId: string,
+    dto: GeneratePlanDto,
+    idempotencyKey: string | null,
+    requestId: string | null,
+  ): Promise<GeneratedPlanResult> {
+    const ruleset = this.rulesets.assertReady();
+    assertIdempotencyKey(idempotencyKey);
+
+    if (this.activeGenerations.has(userId)) {
+      throw ApiError.generationInProgress();
+    }
+    this.activeGenerations.add(userId);
+
+    try {
+      const profile = await this.profiles.findByUserId(userId);
+      if (!profile) {
+        throw ApiError.profileNotFound();
+      }
+      if (dto.profileVersion !== profile.version) {
+        throw ApiError.profileChanged();
+      }
+
+      const constraints = this.evaluate(profile, ruleset);
+      const requestDigest = this.digest({
+        profileId: profile.id,
+        profileVersion: profile.version,
+        goal: profile.goal,
+        goalCycleWeeks: profile.goalCycleWeeks,
+        experienceLevel: profile.experienceLevel,
+        schedule: profile.schedule,
+        riskDigest: profile.riskDigest,
+        riskEvaluatedAt: profile.riskEvaluatedAt,
+        rulesetVersion: ruleset.rulesetVersion,
+        promptVersion: PLAN_PROMPT_VERSION,
+      });
+
+      if (idempotencyKey) {
+        const existing = await this.plans.findByIdempotencyKey(userId, idempotencyKey);
+        if (existing) {
+          if (existing.generationMeta.rulesetVersion !== ruleset.rulesetVersion) {
+            await this.plans.markSuperseded(existing.id, userId);
+            throw ApiError.rulesetChanged();
+          }
+          if (existing.profileVersion !== profile.version) {
+            throw ApiError.profileChanged();
+          }
+          this.logger.log(`幂等命中 planId=${existing.id} profileId=${maskId(profile.id)}`);
+          return { plan: existing, reused: true };
+        }
+      }
+
+      const reuseSince = new Date(
+        Date.now() - ruleset.cachePolicy.sameInputReuseWindowMinutes * 60_000,
+      ).toISOString();
+      const reusable = await this.plans.findReusable(
+        userId,
+        profile.id,
+        profile.version,
+        ruleset.rulesetVersion,
+        requestDigest,
+        reuseSince,
+      );
+      if (reusable) {
+        this.logger.log(`同输入复用 planId=${reusable.id} profileId=${maskId(profile.id)}`);
+        return { plan: reusable, reused: true };
+      }
+
+      const generatedAt = new Date().toISOString();
+      const input: PlanGenerationInput = {
+        planId: randomUUID(),
+        traceId: requestId ?? randomUUID(),
+        generatedAt,
+        inputDigest: this.digest({
+          profileId: profile.id,
+          profileVersion: profile.version,
+          goal: profile.goal,
+          goalCycleWeeks: profile.goalCycleWeeks,
+          experienceLevel: profile.experienceLevel,
+          schedule: profile.schedule,
+          riskCodes: constraints.riskCodes,
+          riskDigest: profile.riskDigest,
+          riskEvaluatedAt: profile.riskEvaluatedAt,
+          rulesetVersion: ruleset.rulesetVersion,
+          promptVersion: PLAN_PROMPT_VERSION,
+        }),
+      };
+
+      let plan = await this.tryLlmPlan(profile, constraints, ruleset, input);
+      if (!plan) {
+        plan = this.buildBaseline(profile, constraints, ruleset, input);
+      }
+
+      const finalProfile = await this.profiles.findByUserId(userId);
+      if (!finalProfile || finalProfile.version !== profile.version) {
+        throw ApiError.profileChanged();
+      }
+
+      await this.plans.save({
+        userId,
+        profileId: profile.id,
+        profileVersion: profile.version,
+        requestDigest,
+        idempotencyKey,
+        plan,
+      });
+
+      this.logger.log(
+        `计划生成完成 planId=${plan.id} profileId=${maskId(profile.id)} version=${profile.version} generator=${plan.generator} level=${plan.restrictionLevel} ruleset=${ruleset.rulesetVersion} matchedRules=${constraints.matchedRuleIds.join(',')}`,
+      );
+      return { plan, reused: false };
+    } finally {
+      this.activeGenerations.delete(userId);
+    }
+  }
+
+  async getCurrent(userId: string): Promise<GeneratedPlan> {
+    const ruleset = this.rulesets.assertReady();
+    const plan = await this.plans.findActiveByUserId(userId);
+    if (!plan) {
+      throw new ApiError('NOT_FOUND', '暂无可用训练计划', 404);
+    }
+    if (plan.generationMeta.rulesetVersion !== ruleset.rulesetVersion) {
+      // 规则版本不一致的 active 计划不得继续作为当前计划提供（B-05/G-01）
+      await this.plans.markSuperseded(plan.id, userId);
+      throw ApiError.rulesetChanged();
+    }
+
+    const profile = await this.profiles.findByUserId(userId);
+    const stale = !profile || profile.version !== plan.profileVersion;
+    return stale
+      ? { ...plan, executable: false, staleNotice: '画像已更新，建议重新生成' }
+      : { ...plan, executable: true };
+  }
+
+  async getById(userId: string, planId: string): Promise<GeneratedPlan> {
+    const ruleset = this.rulesets.assertReady();
+    assertPlanId(planId);
+    const plan = await this.plans.findByIdForOwner(planId, userId);
+    if (!plan) {
+      // 不存在与非本人统一 404，避免枚举计划 ID
+      throw new ApiError('NOT_FOUND', '未找到可访问的训练计划', 404);
+    }
+
+    const profile = await this.profiles.findByUserId(userId);
+    if (!profile || profile.version !== plan.profileVersion) {
+      return { ...plan, executable: false, staleNotice: '画像已更新，建议重新生成' };
+    }
+    if (plan.generationMeta.rulesetVersion !== ruleset.rulesetVersion) {
+      return { ...plan, executable: false, staleNotice: '安全规则已更新，请重新生成' };
+    }
+    return { ...plan, executable: true };
+  }
+
+  private evaluate(profile: Profile, ruleset: Ruleset): PlanConstraints {
+    try {
+      return evaluateConstraints(profile, ruleset);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        throw error;
+      }
+      // FC-30：规则引擎异常按不可用处理，禁止降级为「无约束」生成
+      this.logger.error(
+        `安全规则引擎异常 profileId=${maskId(profile.id)} reason=${
+          error instanceof Error ? error.message : 'unknown'
+        }`,
+      );
+      throw ApiError.planGenerationUnavailable();
+    }
+  }
+
+  private async tryLlmPlan(
+    profile: Profile,
+    constraints: ReturnType<typeof evaluateConstraints>,
+    ruleset: Ruleset,
+    input: PlanGenerationInput,
+  ): Promise<GeneratedPlan | null> {
+    const draft = await this.llm.tryGenerate(
+      profile,
+      constraints,
+      ruleset,
+      input,
+      PLAN_PROMPT_VERSION,
+    );
+    if (!draft) {
+      return null;
+    }
+
+    const normalized: GeneratedPlan = {
+      ...draft,
+      id: input.planId,
+      profileId: profile.id,
+      profileVersion: profile.version,
+      status: 'active',
+      generator: 'llm',
+      rulesetVersion: ruleset.rulesetVersion,
+      goal: profile.goal,
+      goalCycleWeeks: constraints.planWeeks,
+      restrictionLevel: constraints.restrictionLevel,
+      restrictions: constraints.restrictionMessages,
+      disclaimer: ruleset.textValidation.requiredDisclaimer,
+      executable: true,
+      version: 1,
+      createdAt: input.generatedAt,
+      updatedAt: input.generatedAt,
+      generationMeta: {
+        ...draft.generationMeta,
+        rulesetVersion: ruleset.rulesetVersion,
+        promptVersion: PLAN_PROMPT_VERSION,
+        generationTraceId: input.traceId,
+        generatedAt: input.generatedAt,
+        inputDigest: input.inputDigest,
+        generator: 'llm',
+      },
+    };
+
+    const validation = validatePlan(normalized, profile, constraints, ruleset);
+    if (!validation.valid) {
+      this.logger.warn(
+        `LLM 计划未通过安全校验，降级规则基线 traceId=${input.traceId} violations=${validation.violations
+          .map((item) => item.ruleId)
+          .join(',')}`,
+      );
+      return null;
+    }
+
+    const sanitized = sanitizeExplanations(normalized, ruleset);
+    const textViolations = validatePlanText({ ...normalized, explanations: sanitized }, ruleset);
+    if (textViolations.length > 0) {
+      this.logger.warn(
+        `LLM 计划文案未通过校验，降级规则基线 traceId=${input.traceId} categories=${textViolations
+          .map((item) => item.category)
+          .join(',')}`,
+      );
+      return null;
+    }
+    return { ...normalized, explanations: sanitized };
+  }
+
+  private buildBaseline(
+    profile: Profile,
+    constraints: ReturnType<typeof evaluateConstraints>,
+    ruleset: Ruleset,
+    input: PlanGenerationInput,
+  ): GeneratedPlan {
+    let plan: GeneratedPlan;
+    try {
+      plan = generateBaselinePlan(profile, constraints, ruleset, input);
+    } catch (error) {
+      this.logger.error(
+        `规则基线生成失败 traceId=${input.traceId} reason=${
+          error instanceof Error ? error.message : 'unknown'
+        }`,
+      );
+      throw ApiError.planGenerationUnavailable();
+    }
+
+    const validation = validatePlan(plan, profile, constraints, ruleset);
+    if (!validation.valid) {
+      this.logger.error(
+        `规则基线未通过安全校验（安全事件） traceId=${input.traceId} violations=${validation.violations
+          .map((item) => `${item.ruleId}:${item.path}`)
+          .join(',')}`,
+      );
+      throw ApiError.planGenerationUnavailable();
+    }
+
+    const sanitized = sanitizeExplanations(plan, ruleset);
+    const finalPlan = { ...plan, explanations: sanitized };
+    const textViolations = validatePlanText(finalPlan, ruleset);
+    if (textViolations.length > 0) {
+      this.logger.error(
+        `规则基线文案未通过校验（安全事件） traceId=${input.traceId} categories=${textViolations
+          .map((item) => item.category)
+          .join(',')}`,
+      );
+      throw ApiError.planGenerationUnavailable();
+    }
+    return finalPlan;
+  }
+
+  private digest(value: unknown): string {
+    const secret =
+      this.config?.get('planDigestKey', { infer: true }) ||
+      process.env.PLAN_DIGEST_KEY?.trim() ||
+      process.env.PROFILE_ENCRYPTION_KEY?.trim() ||
+      '';
+    return createHmac('sha256', secret).update(stableStringify(value)).digest('hex');
+  }
+}
+
+function assertIdempotencyKey(key: string | null): void {
+  if (key === null) {
+    return;
+  }
+  if (!IDEMPOTENCY_PATTERN.test(key)) {
+    throw ApiError.validation([
+      {
+        field: 'Idempotency-Key',
+        message: 'Idempotency-Key 必须是 8–128 位字母、数字或 . _ : -',
+      },
+    ]);
+  }
+}
+
+function assertPlanId(planId: string): void {
+  if (!UUID_PATTERN.test(planId)) {
+    throw ApiError.validation([{ field: 'planId', message: 'planId 必须是 UUID' }]);
+  }
+}

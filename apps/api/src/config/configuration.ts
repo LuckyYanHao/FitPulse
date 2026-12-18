@@ -18,6 +18,18 @@ export interface AppConfig {
   profileEncryptionKey: string;
   profileEncryptionKeyPrevious: string | null;
   profileEncryptionKeyVersion: number;
+  /** 安全规则集文件路径；缺失时按仓库默认位置查找 */
+  rulesetPath: string | null;
+  /** 规则集文件期望的 SHA-256；缺失时使用代码内 pin（OI-06） */
+  rulesetExpectedSha256: string | null;
+  /** LLM 计划生成端口开关；MVP 默认关闭，仅走规则基线 */
+  planLlmEnabled: boolean;
+  /** LLM 调用预算（毫秒），PRD 要求 ≤4s，超时即降级规则基线 */
+  planLlmTimeoutMs: number;
+  /** 计划输入摘要 HMAC 密钥；未配置时回退到画像加密密钥 */
+  planDigestKey: string;
+  /** 风险标记摘要 HMAC 密钥；未配置时回退到画像加密密钥 */
+  riskDigestKey: string;
 }
 
 const DEFAULTS = {
@@ -26,10 +38,12 @@ const DEFAULTS = {
   webOrigin: 'http://localhost:5173',
   dependencyTimeoutMs: 1500,
   profileEncryptionKeyVersion: 1,
+  planLlmTimeoutMs: 4000,
 } as const;
 
 export default (): AppConfig => {
   const nodeEnv = process.env.NODE_ENV?.trim() || 'development';
+  const profileEncryptionKey = readEncryptionKey('PROFILE_ENCRYPTION_KEY');
 
   return {
     nodeEnv,
@@ -44,13 +58,23 @@ export default (): AppConfig => {
     }),
     // 生产环境默认 jwt（尚未实现，即默认拒绝请求），避免把开发态身份头带上生产
     authMode: readAuthMode(nodeEnv),
-    profileEncryptionKey: readEncryptionKey('PROFILE_ENCRYPTION_KEY'),
+    profileEncryptionKey,
     profileEncryptionKeyPrevious: readOptionalEncryptionKey('PROFILE_ENCRYPTION_KEY_PREVIOUS'),
     profileEncryptionKeyVersion: readInt(
       'PROFILE_ENCRYPTION_KEY_VERSION',
       DEFAULTS.profileEncryptionKeyVersion,
       { min: 1, max: 999 },
     ),
+    rulesetPath: process.env.RULESET_PATH?.trim() || null,
+    rulesetExpectedSha256: readOptionalSha256('RULESET_EXPECTED_SHA256'),
+    planLlmEnabled: readBoolean('PLAN_LLM_ENABLED', false),
+    planLlmTimeoutMs: readInt('PLAN_LLM_TIMEOUT_MS', DEFAULTS.planLlmTimeoutMs, {
+      min: 100,
+      max: 4000,
+    }),
+    // 摘要密钥用于 HMAC，不用于加解密；未配置时复用加密密钥，避免额外阻塞启动
+    planDigestKey: process.env.PLAN_DIGEST_KEY?.trim() || profileEncryptionKey,
+    riskDigestKey: process.env.RISK_DIGEST_KEY?.trim() || profileEncryptionKey,
   };
 };
 
@@ -72,6 +96,28 @@ function readInt(key: string, fallback: number, range: { min: number; max: numbe
     throw new Error(`[config] ${key} 必须是 ${range.min}-${range.max} 之间的整数，当前值: ${raw}`);
   }
   return value;
+}
+
+function readBoolean(key: string, fallback: boolean): boolean {
+  const raw = process.env[key]?.trim().toLowerCase();
+  if (!raw) {
+    return fallback;
+  }
+  if (raw !== 'true' && raw !== 'false') {
+    throw new Error(`[config] ${key} 仅支持 true 或 false`);
+  }
+  return raw === 'true';
+}
+
+function readOptionalSha256(key: string): string | null {
+  const raw = process.env[key]?.trim().toLowerCase();
+  if (!raw) {
+    return null;
+  }
+  if (!/^[0-9a-f]{64}$/.test(raw)) {
+    throw new Error(`[config] ${key} 必须是 64 位十六进制 SHA-256`);
+  }
+  return raw;
 }
 
 function readAuthMode(nodeEnv: string): AuthMode {

@@ -2,6 +2,7 @@ import type {
   Profile,
   ProfileAccessEvent,
   ProfileWritableState,
+  RiskEvaluationMetadata,
   RiskFlag,
 } from './domain/profile.types';
 
@@ -28,6 +29,7 @@ export abstract class ProfileRepository {
   abstract create(
     state: ProfileWritableState,
     flags: RiskFlag[],
+    risk: RiskEvaluationMetadata,
     userId: string,
     audit: ProfileAuditContext,
   ): Promise<Profile>;
@@ -38,6 +40,7 @@ export abstract class ProfileRepository {
     expectedVersion: number,
     state: ProfileWritableState,
     flags: RiskFlag[],
+    risk: RiskEvaluationMetadata,
     audit: ProfileAuditContext,
   ): Promise<ProfileUpdateResult>;
 

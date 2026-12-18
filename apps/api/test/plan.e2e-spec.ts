@@ -1,0 +1,401 @@
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { ApiError } from '../src/common/errors/api-error';
+import { PlanRepository } from '../src/modules/plan/plan.repository';
+import { RulesetService } from '../src/modules/plan/rules/ruleset.service';
+import { ProfileRepository } from '../src/modules/profile/profile.repository';
+import { InMemoryPlanRepository } from './support/in-memory-plan.repository';
+import { InMemoryProfileRepository } from './support/in-memory-profile.repository';
+
+const USER_ID = '22222222-2222-4222-8222-222222222222';
+const OTHER_USER_ID = '33333333-3333-4333-8333-333333333333';
+
+interface TestContext {
+  app: INestApplication;
+  profiles: InMemoryProfileRepository;
+  plans: InMemoryPlanRepository;
+}
+
+async function createApp(overrideRuleset = false): Promise<TestContext> {
+  const profiles = new InMemoryProfileRepository();
+  const plans = new InMemoryPlanRepository();
+  let builder = Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(ProfileRepository)
+    .useValue(profiles)
+    .overrideProvider(PlanRepository)
+    .useValue(plans);
+
+  if (overrideRuleset) {
+    builder = builder.overrideProvider(RulesetService).useValue({
+      assertReady: () => {
+        throw ApiError.planGenerationUnavailable();
+      },
+      isReady: () => false,
+    });
+  }
+
+  const moduleRef = await builder.compile();
+  const app = moduleRef.createNestApplication();
+  configureApp(app);
+  await app.init();
+  return { app, profiles, plans };
+}
+
+function profilePayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    goal: 'fat_loss',
+    goalCycleWeeks: 8,
+    experienceLevel: 'beginner',
+    schedule: { sessionsPerWeek: 3, sessionMinutes: 45 },
+    body: { heightCm: 168, weightKg: 62.5 },
+    demographics: { birthYear: 1994, sex: 'female' },
+    consent: { dataProcessingVersion: 'v1' },
+    ...overrides,
+  };
+}
+
+async function createProfile(
+  context: TestContext,
+  overrides: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
+  const response = await request(context.app.getHttpServer())
+    .post('/api/v1/profiles')
+    .set('X-User-Id', USER_ID)
+    .send(profilePayload(overrides));
+  expect(response.status).toBe(201);
+  return response.body as Record<string, unknown>;
+}
+
+async function generatePlan(
+  context: TestContext,
+  profileVersion: number,
+  headers: Record<string, string> = {},
+): Promise<request.Response> {
+  return request(context.app.getHttpServer())
+    .post('/api/v1/plans')
+    .set('X-User-Id', USER_ID)
+    .set(headers)
+    .send({ profileVersion });
+}
+
+describe('训练计划 HTTP 契约 (e2e)', () => {
+  let context: TestContext;
+
+  beforeEach(async () => {
+    context = await createApp();
+  });
+
+  afterEach(async () => {
+    await context.app.close();
+  });
+
+  it('生成周期化计划：rulesetVersion、周/天/动作完整，免责声明与 1–3 条依据', async () => {
+    const profile = await createProfile(context);
+    const response = await generatePlan(context, profile.version as number);
+
+    expect(response.status).toBe(201);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body).toMatchObject({
+      profileId: profile.id,
+      profileVersion: 1,
+      status: 'active',
+      generator: 'rule_baseline',
+      goal: 'fat_loss',
+      goalCycleWeeks: 8,
+      rulesetVersion: 'rules-v1',
+      version: 1,
+    });
+    expect(response.body.generationMeta).toMatchObject({
+      rulesetVersion: 'rules-v1',
+      promptVersion: 'prompt-v1',
+      generator: 'rule_baseline',
+    });
+    expect(response.body.weeks).toHaveLength(8);
+    expect(response.body.weeks[0]).toMatchObject({
+      weekIndex: 1,
+      phase: 'adaptation',
+    });
+    expect(response.body.weeks[3]).toMatchObject({ weekIndex: 4, phase: 'deload' });
+    expect(response.body.explanations.length).toBeGreaterThanOrEqual(1);
+    expect(response.body.explanations.length).toBeLessThanOrEqual(3);
+    expect(response.body.explanations).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'STANDARD_SAFETY_TEMPLATE' })]),
+    );
+    expect(response.body.disclaimer).toContain('不构成医疗诊断');
+
+    const session = response.body.weeks[0].sessions[0];
+    expect(session.sessionType).toBe('training');
+    expect(session.durationMinutes).toBe(45);
+    expect(session.blocks.map((block: { type: string }) => block.type)).toEqual([
+      'warmup',
+      'main',
+      'cooldown',
+    ]);
+    expect(session.blocks[1].exercises.length).toBeGreaterThanOrEqual(5);
+    for (const exercise of session.blocks[1].exercises) {
+      expect(exercise.sets).toBeGreaterThanOrEqual(1);
+      expect(exercise.alternatives.length).toBeGreaterThanOrEqual(1);
+      expect(exercise.intensity.max).toBeLessThanOrEqual(7);
+      expect(exercise.contraindicationFlags).toEqual(expect.any(Array));
+    }
+  });
+
+  it('心血管症状：强制医疗许可等级、RPE≤4，禁止 HIIT/冲刺，依据含就医提示', async () => {
+    const profile = await createProfile(context, {
+      experienceLevel: 'intermediate',
+      schedule: { sessionsPerWeek: 5, sessionMinutes: 60 },
+      demographics: { birthYear: 1966, sex: 'male' },
+      health: { cardiovascularSymptoms: ['chest_pain', 'exertional_dyspnea'] },
+      consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+    });
+
+    const response = await generatePlan(context, profile.version as number);
+    expect(response.status).toBe(201);
+    expect(response.body.restrictionLevel).toBe('medical_clearance_required');
+    expect(response.body.restrictions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'RISK_CARDIOVASCULAR_HISTORY', maxRpe: 4 }),
+      ]),
+    );
+    expect(
+      response.body.explanations.map((item: { text: string }) => item.text).join(''),
+    ).toContain('建议咨询医生');
+
+    for (const week of response.body.weeks) {
+      expect(
+        week.sessions.filter((item: { sessionType: string }) => item.sessionType === 'training')
+          .length,
+      ).toBeLessThanOrEqual(4);
+      for (const session of week.sessions) {
+        expect(session.durationMinutes).toBeLessThanOrEqual(45);
+        for (const block of session.blocks) {
+          for (const exercise of block.exercises ?? []) {
+            expect(exercise.intensity.max).toBeLessThanOrEqual(4);
+            expect(exercise.pattern).not.toBe('hiit');
+            expect(exercise.contraindicationFlags).not.toEqual(expect.arrayContaining(['hiit']));
+            expect(exercise.contraindicationFlags).not.toEqual(expect.arrayContaining(['sprint']));
+          }
+        }
+      }
+    }
+  });
+
+  it('孕期：禁止仰卧/跳跃/腹部受压，RPE≤4，仍可生成低强度计划', async () => {
+    const profile = await createProfile(context, {
+      demographics: { birthYear: 1992, sex: 'female' },
+      health: { reproductive: { pregnancyStatus: 'pregnant' } },
+      consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+    });
+
+    const response = await generatePlan(context, profile.version as number);
+    expect(response.status).toBe(201);
+    expect(response.body.restrictionLevel).toBe('medical_clearance_required');
+
+    const flags = response.body.weeks.flatMap(
+      (week: {
+        sessions: Array<{
+          blocks: Array<{ exercises?: Array<{ contraindicationFlags: string[] }> }>;
+        }>;
+      }) =>
+        week.sessions.flatMap((session) =>
+          session.blocks.flatMap((block) =>
+            (block.exercises ?? []).flatMap((exercise) => exercise.contraindicationFlags),
+          ),
+        ),
+    );
+    expect(flags).not.toEqual(expect.arrayContaining(['supine']));
+    expect(flags).not.toEqual(expect.arrayContaining(['jump']));
+    expect(flags).not.toEqual(expect.arrayContaining(['abdominal_pressure']));
+  });
+
+  it('膝伤：避开深蹲/冲击模式，动作含替代与疼痛即停提示', async () => {
+    const profile = await createProfile(context, {
+      health: {
+        injuries: [{ area: 'knee', code: 'meniscus_tear', status: 'recovering' }],
+      },
+      consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+    });
+
+    const response = await generatePlan(context, profile.version as number);
+    expect(response.status).toBe(201);
+    expect(response.body.restrictions).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'RISK_MUSCULOSKELETAL_INJURY' })]),
+    );
+    for (const week of response.body.weeks) {
+      for (const session of week.sessions) {
+        for (const block of session.blocks) {
+          for (const exercise of block.exercises ?? []) {
+            expect(exercise.pattern).not.toBe('squat');
+            expect(exercise.contraindicationFlags).not.toEqual(expect.arrayContaining(['jump']));
+            expect(exercise.contraindicationFlags).not.toEqual(
+              expect.arrayContaining(['impact_run']),
+            );
+            expect(exercise.alternatives.length).toBeGreaterThanOrEqual(1);
+            expect(exercise.notes).toContain('疼痛');
+          }
+        }
+      }
+    }
+  });
+
+  it('S4 特殊类别：强制规则基线、仅低强度，且不泄露 S4 明文', async () => {
+    const profile = await createProfile(context, {
+      specialCategories: { mentalHealthCodes: ['anxiety'] },
+      consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+    });
+
+    const response = await generatePlan(context, profile.version as number);
+    expect(response.status).toBe(201);
+    expect(response.body.generator).toBe('rule_baseline');
+    expect(response.body.restrictionLevel).toBe('medical_clearance_required');
+    expect(JSON.stringify(response.body)).not.toContain('anxiety');
+    for (const week of response.body.weeks) {
+      expect(week.sessions.length).toBeLessThanOrEqual(3);
+      for (const session of week.sessions) {
+        expect(session.durationMinutes).toBeLessThanOrEqual(30);
+        for (const block of session.blocks) {
+          for (const exercise of block.exercises ?? []) {
+            if (exercise.intensity.type === 'rpe') {
+              expect(exercise.intensity.max).toBeLessThanOrEqual(4);
+            } else {
+              expect(exercise.intensity.max).toBeLessThanOrEqual(60);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('风险标记过期（>24h）返回 409 RISK_EVALUATION_MISSING，不生成计划', async () => {
+    const profile = await createProfile(context);
+    const stored = context.profiles.profiles.get(profile.id as string);
+    if (!stored) throw new Error('profile not stored');
+    stored.riskEvaluatedAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    stored.updatedAt = new Date(Date.now() - 26 * 3_600_000).toISOString();
+
+    const response = await generatePlan(context, profile.version as number);
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('RISK_EVALUATION_MISSING');
+    expect(context.plans.plans.size).toBe(0);
+  });
+
+  it('客户端传入健康字段返回 400（FC-25），不信任端侧健康数据', async () => {
+    const profile = await createProfile(context);
+    const response = await request(context.app.getHttpServer())
+      .post('/api/v1/plans')
+      .set('X-User-Id', USER_ID)
+      .send({ profileVersion: profile.version, riskFlags: [], health: {} });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('profileVersion 与当前画像不一致返回 409 PROFILE_CHANGED', async () => {
+    await createProfile(context);
+    const response = await generatePlan(context, 99);
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('PROFILE_CHANGED');
+  });
+
+  it('幂等键：同键同画像版本返回同一计划（200）；画像版本变化后同键 409', async () => {
+    const profile = await createProfile(context);
+    const first = await generatePlan(context, profile.version as number, {
+      'Idempotency-Key': 'idem-key-0001',
+    });
+    expect(first.status).toBe(201);
+
+    const second = await generatePlan(context, profile.version as number, {
+      'Idempotency-Key': 'idem-key-0001',
+    });
+    expect(second.status).toBe(200);
+    expect(second.body.id).toBe(first.body.id);
+
+    const updated = await request(context.app.getHttpServer())
+      .patch(`/api/v1/profiles/${profile.id}`)
+      .set('X-User-Id', USER_ID)
+      .send({ version: 1, schedule: { sessionsPerWeek: 4, sessionMinutes: 50 } });
+    expect(updated.status).toBe(200);
+
+    const conflict = await generatePlan(context, 2, { 'Idempotency-Key': 'idem-key-0001' });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error.code).toBe('PROFILE_CHANGED');
+
+    const stale = await request(context.app.getHttpServer())
+      .get('/api/v1/plans/current')
+      .set('X-User-Id', USER_ID);
+    expect(stale.status).toBe(200);
+    expect(stale.body.executable).toBe(false);
+    expect(stale.body.staleNotice).toContain('重新生成');
+  });
+
+  it('同输入 30 分钟内复用已有计划，避免重复生成', async () => {
+    const profile = await createProfile(context);
+    const first = await generatePlan(context, profile.version as number);
+    const second = await generatePlan(context, profile.version as number);
+
+    expect(second.status).toBe(200);
+    expect(second.body.id).toBe(first.body.id);
+    expect(context.plans.plans.size).toBe(1);
+  });
+
+  it('GET current 与 GET {id} 按 owner 返回；他人访问统一 404', async () => {
+    const profile = await createProfile(context);
+    const generated = await generatePlan(context, profile.version as number);
+
+    const current = await request(context.app.getHttpServer())
+      .get('/api/v1/plans/current')
+      .set('X-User-Id', USER_ID);
+    expect(current.status).toBe(200);
+    expect(current.body.id).toBe(generated.body.id);
+    expect(current.body.executable).toBe(true);
+
+    const byId = await request(context.app.getHttpServer())
+      .get(`/api/v1/plans/${generated.body.id}`)
+      .set('X-User-Id', USER_ID);
+    expect(byId.status).toBe(200);
+
+    const other = await request(context.app.getHttpServer())
+      .get(`/api/v1/plans/${generated.body.id}`)
+      .set('X-User-Id', OTHER_USER_ID);
+    expect(other.status).toBe(404);
+
+    const missing = await request(context.app.getHttpServer())
+      .get('/api/v1/plans/current')
+      .set('X-User-Id', OTHER_USER_ID);
+    expect(missing.status).toBe(404);
+  });
+
+  it('重新生成将旧计划置为 superseded，版本递增', async () => {
+    const profile = await createProfile(context);
+    const first = await generatePlan(context, profile.version as number);
+    const updated = await request(context.app.getHttpServer())
+      .patch(`/api/v1/profiles/${profile.id}`)
+      .set('X-User-Id', USER_ID)
+      .send({ version: 1, goal: 'muscle_gain' });
+    expect(updated.status).toBe(200);
+
+    const second = await generatePlan(context, 2);
+    expect(second.status).toBe(201);
+    expect(second.body.id).not.toBe(first.body.id);
+    expect(context.plans.plans.get(first.body.id)?.status).toBe('superseded');
+    expect(context.plans.plans.get(second.body.id)?.status).toBe('active');
+  });
+
+  it('规则集未就绪时 POST 返回 503，且不落库', async () => {
+    const isolated = await createApp(true);
+    try {
+      const response = await request(isolated.app.getHttpServer())
+        .post('/api/v1/plans')
+        .set('X-User-Id', USER_ID)
+        .send({ profileVersion: 1 });
+      expect(response.status).toBe(503);
+      expect(response.body.error.code).toBe('PLAN_GENERATION_UNAVAILABLE');
+      expect(isolated.plans.plans.size).toBe(0);
+    } finally {
+      await isolated.app.close();
+    }
+  });
+});

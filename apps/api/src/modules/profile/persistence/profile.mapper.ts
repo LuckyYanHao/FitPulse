@@ -52,6 +52,9 @@ export interface ProfileRow {
   sensitive_processing_consent_version: string | null;
   guardian_consent_version: string | null;
   consent_updated_at: Date | string;
+  risk_ruleset_version: string | null;
+  risk_evaluated_at: Date | string | null;
+  risk_digest: string | null;
   version: number;
   created_at: Date | string;
   updated_at: Date | string;
@@ -95,6 +98,9 @@ export function mapRowToProfile(
     specialCategories: mapSpecialCategories(payload?.specialCategories),
     consent: mapConsent(row),
     riskFlags: flagRows.map(mapRiskFlag),
+    riskRulesetVersion: row.risk_ruleset_version,
+    riskEvaluatedAt: row.risk_evaluated_at ? toIsoString(row.risk_evaluated_at) : null,
+    riskDigest: row.risk_digest,
     version: row.version,
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),

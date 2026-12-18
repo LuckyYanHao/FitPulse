@@ -1,0 +1,190 @@
+import type {
+  ContentRestriction,
+  Equipment,
+  ExercisePattern,
+  ExplanationCode,
+  ExplanationSource,
+  Goal,
+  GoalPolicy,
+  RestrictionLevel,
+  SafetyTag,
+} from '../rules/ruleset.types';
+
+export type PlanStatus = 'active' | 'superseded';
+export type PlanGenerator = 'llm' | 'rule_baseline';
+export type PlanPhase = 'adaptation' | 'accumulation' | 'deload';
+export type SessionType = 'training' | 'active_recovery';
+
+export interface PlanGenerationMeta {
+  rulesetVersion: string;
+  promptVersion: string;
+  generationTraceId: string;
+  generatedAt: string;
+  inputDigest: string;
+  generator: PlanGenerator;
+  llmModel?: string;
+}
+
+export interface PlanRestriction {
+  code: string;
+  action: string;
+  maxRpe?: number;
+  maxHrPct?: number;
+  message: string;
+}
+
+export interface PlanIntensity {
+  type: 'rpe' | 'percent_1rm' | 'hr_zone';
+  min: number;
+  max: number;
+}
+
+export interface PlanExerciseAlternative {
+  exerciseId: string;
+  name: string;
+}
+
+export interface PlanExercise {
+  exerciseId: string;
+  name: string;
+  pattern: ExercisePattern;
+  primaryMuscles: string[];
+  equipment: Equipment;
+  sets: number;
+  reps?: { min: number; max: number };
+  durationSec?: number;
+  intensity: PlanIntensity;
+  restSec: number;
+  tempo?: string;
+  alternatives: PlanExerciseAlternative[];
+  contraindicationFlags: string[];
+  notes?: string;
+}
+
+export interface WarmupItem {
+  name: string;
+  durationSec: number;
+}
+
+export interface PlanBlock {
+  type: 'warmup' | 'main' | 'cooldown';
+  durationMinutes: number;
+  items?: WarmupItem[];
+  exercises?: PlanExercise[];
+}
+
+export interface PlanSession {
+  dayOfWeek: number;
+  sessionType: SessionType;
+  title: string;
+  durationMinutes: number;
+  blocks: PlanBlock[];
+}
+
+export interface PlanWeek {
+  weekIndex: number;
+  phase: PlanPhase;
+  targetRpe: number;
+  volumeFactor: number;
+  sessions: PlanSession[];
+}
+
+export interface PlanExplanation {
+  code: ExplanationCode;
+  text: string;
+  source: ExplanationSource;
+}
+
+export interface GeneratedPlan {
+  id: string;
+  profileId: string;
+  profileVersion: number;
+  status: PlanStatus;
+  generator: PlanGenerator;
+  generationMeta: PlanGenerationMeta;
+  /** 规则集版本同时进入顶层响应，便于端侧直接判定计划是否过期 */
+  rulesetVersion: string;
+  goal: Goal;
+  goalCycleWeeks: number;
+  restrictionLevel: RestrictionLevel;
+  restrictions: PlanRestriction[];
+  weeks: PlanWeek[];
+  explanations: PlanExplanation[];
+  disclaimer: string;
+  /** 读取时计算：画像/规则版本是否仍匹配；false 时前端不得直接执行 */
+  executable?: boolean;
+  /** 读取时计算：画像已更新等提示，存库 payload 不含该动态字段 */
+  staleNotice?: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 动作库条目：安全标签全部由服务端维护，LLM 不得自填 */
+export interface ActionLibraryExercise {
+  exerciseId: string;
+  name: string;
+  pattern: ExercisePattern;
+  primaryMuscles: string[];
+  equipment: Equipment;
+  bodyRegion: string;
+  safetyTags: SafetyTag[];
+  loaded: boolean;
+  impact: 'low' | 'moderate' | 'high';
+  supine: boolean;
+  abdominalPressure: boolean;
+  valsalva: boolean;
+  overheadPress: boolean;
+  deepKneeFlexion: boolean;
+  unstableSupport: boolean;
+  wristExtensionLoad: boolean;
+  minExperience: 'none' | 'beginner' | 'intermediate' | 'advanced';
+  alternatives: string[];
+  active: boolean;
+  notes?: string;
+  /** 种子数据标记：待产品与安全复核（OI-01） */
+  reviewStatus: 'pending_product_and_safety_review' | 'reviewed';
+}
+
+export interface PlanConstraints {
+  restrictionLevel: RestrictionLevel;
+  maxRpe: number;
+  maxHrPct: number;
+  maxSessionsPerWeek: number;
+  maxSessionMinutes: number;
+  volumeFactor: number;
+  forbiddenTags: SafetyTag[];
+  contentRestrictions: ContentRestriction[];
+  goalPolicy: GoalPolicy;
+  percent1RMEnabled: boolean;
+  requiresMedicalClearance: boolean;
+  forceBaseline: boolean;
+  skipLlm: boolean;
+  equipment: Equipment[];
+  injuryAreas: Array<{
+    area: string;
+    status: string;
+    forbiddenTags: SafetyTag[];
+    forbiddenPatterns: ExercisePattern[];
+    maxRpe: number;
+  }>;
+  targetTrainingDays: number;
+  targetSessionMinutes: number;
+  plannedSessionCount: number;
+  planWeeks: number;
+  planWeeksDefaulted: boolean;
+  riskCodes: string[];
+  matchedRuleIds: string[];
+  explanations: PlanExplanation[];
+  /** 受限/降级原因的机器可读摘要，用于 restrictions 与审计 */
+  restrictionMessages: PlanRestriction[];
+  unknownSex: boolean;
+  limitedInfo: boolean;
+}
+
+export interface PlanGenerationInput {
+  planId: string;
+  traceId: string;
+  generatedAt: string;
+  inputDigest: string;
+}

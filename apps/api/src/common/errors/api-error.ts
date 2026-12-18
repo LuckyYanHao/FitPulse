@@ -15,6 +15,17 @@ export type ApiErrorCode =
   | 'NOT_FOUND'
   | 'FORBIDDEN'
   | 'CONFLICT'
+  | 'PROFILE_INACTIVE'
+  | 'PROFILE_INCOMPLETE'
+  | 'GUARDIAN_CONSENT_REQUIRED'
+  | 'PROFILE_CHANGED'
+  | 'RISK_EVALUATION_MISSING'
+  | 'GENERATION_IN_PROGRESS'
+  | 'RISK_BLOCKED'
+  | 'AGE_NOT_SUPPORTED'
+  | 'RULESET_CHANGED'
+  | 'PLAN_GENERATION_UNAVAILABLE'
+  | 'RATE_LIMITED'
   | 'INTERNAL_ERROR';
 
 export interface ApiErrorDetail {
@@ -71,5 +82,54 @@ export class ApiError extends HttpException {
     return new ApiError('VERSION_CONFLICT', '画像已被其他端更新，请重新读取后再提交', 409, [
       { field: 'version', message: '版本不一致', currentVersion },
     ]);
+  }
+
+  static profileInactive(): ApiError {
+    return new ApiError('PROFILE_INACTIVE', '当前画像不可用，请重新建档', 409);
+  }
+
+  static profileIncomplete(fields: string[]): ApiError {
+    return new ApiError(
+      'PROFILE_INCOMPLETE',
+      '画像信息不完整，请补全后再生成',
+      409,
+      fields.map((field) => ({ field, message: '缺少生成计划所需字段' })),
+    );
+  }
+
+  static guardianConsentRequired(): ApiError {
+    return new ApiError('GUARDIAN_CONSENT_REQUIRED', '未满 18 周岁需监护人同意', 409, [
+      { field: 'consent.guardianConsentVersion', message: '缺少监护人同意版本' },
+    ]);
+  }
+
+  static profileChanged(): ApiError {
+    return new ApiError('PROFILE_CHANGED', '画像已更新，请刷新后重新生成', 409);
+  }
+
+  static riskEvaluationMissing(reason: string): ApiError {
+    return new ApiError('RISK_EVALUATION_MISSING', '安全校验未完成，请稍后重试', 409, [
+      { field: 'riskFlags', message: reason },
+    ]);
+  }
+
+  static generationInProgress(): ApiError {
+    return new ApiError('GENERATION_IN_PROGRESS', '计划正在生成中，请稍候', 409);
+  }
+
+  static riskBlocked(message = '当前情况暂不支持生成计划，请咨询医生'): ApiError {
+    return new ApiError('RISK_BLOCKED', message, 409);
+  }
+
+  static ageNotSupported(): ApiError {
+    return new ApiError('AGE_NOT_SUPPORTED', '当前年龄暂不支持生成训练计划', 409);
+  }
+
+  static rulesetChanged(): ApiError {
+    return new ApiError('RULESET_CHANGED', '安全规则已更新，请重新生成计划', 409);
+  }
+
+  static planGenerationUnavailable(): ApiError {
+    return new ApiError('PLAN_GENERATION_UNAVAILABLE', '计划生成暂时不可用，请稍后重试', 503);
   }
 }

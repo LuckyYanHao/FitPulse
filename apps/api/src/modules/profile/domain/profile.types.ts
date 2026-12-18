@@ -190,10 +190,26 @@ export interface Profile {
   specialCategories: SpecialCategories;
   consent: ConsentRecord;
   riskFlags: RiskFlag[];
+  /** 风险规则集版本（rules-v1 riskFlagIntegrity.requiredProfileRiskFields） */
+  riskRulesetVersion: string | null;
+  /** 风险评估时间（ISO 8601），计划侧据此判断 24h 时效性 */
+  riskEvaluatedAt: string | null;
+  /** 风险输入 HMAC 摘要，用于同输入判定；不可逆，不含明文 */
+  riskDigest: string | null;
   version: number;
   createdAt: string;
   updatedAt: string;
 }
+
+/** 风险标记重算产物：版本、时间与摘要随画像一并持久化 */
+export interface RiskEvaluationMetadata {
+  riskRulesetVersion: string;
+  riskEvaluatedAt: string;
+  riskDigest: string;
+}
+
+/** 画像侧风险规则集版本；与 docs/security/rules-v1.json acceptedRiskRulesetVersions 对齐 */
+export const RISK_RULESET_VERSION = 'risk-rules-v1';
 
 /** 仓储可写入的完整状态（S1/S2 列 + S3/S4 payload + 同意版本） */
 export type ProfileWritableState = Pick<

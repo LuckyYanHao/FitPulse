@@ -1,10 +1,14 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiError } from '../../common/errors/api-error';
 import { maskId } from '../../common/logging/redaction';
+import type { AppConfig } from '../../config/configuration';
 import { ProfileRepository } from './profile.repository';
 import type { ProfileAuditContext } from './profile.repository';
 import { evaluateRiskFlags } from './domain/risk-rules';
+import { computeRiskDigest } from './domain/risk-digest';
 import {
+  RISK_RULESET_VERSION,
   createEmptyBodyMetrics,
   createEmptyDemographics,
   createEmptyHealth,
@@ -21,6 +25,7 @@ import type {
   Medication,
   Profile,
   ProfileWritableState,
+  RiskEvaluationMetadata,
   RiskFlag,
   SpecialCategories,
 } from './domain/profile.types';
@@ -51,15 +56,18 @@ const MINOR_AGE = 18;
 export class ProfileService {
   private readonly logger = new Logger(ProfileService.name);
 
-  constructor(private readonly repository: ProfileRepository) {}
+  constructor(
+    private readonly repository: ProfileRepository,
+    @Optional() private readonly config?: ConfigService<AppConfig, true>,
+  ) {}
 
   async create(userId: string, dto: CreateProfileDto, requestId: string | null): Promise<Profile> {
     const state = buildCreateState(dto);
     assertHealthRules(state);
     assertConsentPolicy(state);
 
-    const flags = evaluate(state);
-    const profile = await this.repository.create(state, flags, userId, {
+    const { flags, risk } = evaluate(state, this.riskDigestSecret());
+    const profile = await this.repository.create(state, flags, risk, userId, {
       requestId,
       changedFields: [],
     });
@@ -111,13 +119,21 @@ export class ProfileService {
     assertHealthRules(next);
     assertConsentPolicy(next);
 
-    const flags = evaluate(next);
+    const { flags, risk } = evaluate(next, this.riskDigestSecret());
     const audit: ProfileAuditContext = {
       requestId,
       changedFields: diffSections(current, next),
     };
 
-    const result = await this.repository.update(profileId, userId, dto.version, next, flags, audit);
+    const result = await this.repository.update(
+      profileId,
+      userId,
+      dto.version,
+      next,
+      flags,
+      risk,
+      audit,
+    );
 
     if (result.status === 'not_found') {
       throw ApiError.profileNotFound();
@@ -130,6 +146,16 @@ export class ProfileService {
       `画像已更新 profileId=${maskId(profileId)} actor=${maskId(userId)} version=${result.profile.version}`,
     );
     return result.profile;
+  }
+
+  /** 风险摘要密钥：优先配置注入，其次环境变量（单测直接 new 时不依赖 Nest 配置） */
+  private riskDigestSecret(): string {
+    return (
+      this.config?.get('riskDigestKey', { infer: true }) ||
+      process.env.RISK_DIGEST_KEY?.trim() ||
+      process.env.PROFILE_ENCRYPTION_KEY?.trim() ||
+      ''
+    );
   }
 
   /** S3 明文读取策略：必须已记录敏感数据同意，且读取行为落审计 */
@@ -159,8 +185,14 @@ export class ProfileService {
   }
 }
 
-function evaluate(state: ProfileWritableState): RiskFlag[] {
-  return evaluateRiskFlags({
+function evaluate(
+  state: ProfileWritableState,
+  secret: string,
+): {
+  flags: RiskFlag[];
+  risk: RiskEvaluationMetadata;
+} {
+  const flags = evaluateRiskFlags({
     birthYear: state.demographics.birthYear,
     heightCm: state.body.heightCm,
     weightKg: state.body.weightKg,
@@ -169,6 +201,15 @@ function evaluate(state: ProfileWritableState): RiskFlag[] {
     health: state.health,
     specialCategories: state.specialCategories,
   });
+
+  return {
+    flags,
+    risk: {
+      riskRulesetVersion: RISK_RULESET_VERSION,
+      riskEvaluatedAt: new Date().toISOString(),
+      riskDigest: computeRiskDigest(state, flags, secret),
+    },
+  };
 }
 
 /**

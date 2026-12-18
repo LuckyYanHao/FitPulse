@@ -3,6 +3,7 @@ import type {
   Profile,
   ProfileAccessEvent,
   ProfileWritableState,
+  RiskEvaluationMetadata,
   RiskFlag,
 } from '../../src/modules/profile/domain/profile.types';
 import type {
@@ -40,6 +41,7 @@ export class InMemoryProfileRepository extends ProfileRepository {
   async create(
     state: ProfileWritableState,
     flags: RiskFlag[],
+    risk: RiskEvaluationMetadata,
     userId: string,
     audit: ProfileAuditContext,
   ): Promise<Profile> {
@@ -50,6 +52,9 @@ export class InMemoryProfileRepository extends ProfileRepository {
       status: 'active',
       ...clone(state),
       riskFlags: clone(flags),
+      riskRulesetVersion: risk.riskRulesetVersion,
+      riskEvaluatedAt: risk.riskEvaluatedAt,
+      riskDigest: risk.riskDigest,
       version: 1,
       createdAt: now,
       updatedAt: now,
@@ -71,6 +76,7 @@ export class InMemoryProfileRepository extends ProfileRepository {
     expectedVersion: number,
     state: ProfileWritableState,
     flags: RiskFlag[],
+    risk: RiskEvaluationMetadata,
     audit: ProfileAuditContext,
   ): Promise<ProfileUpdateResult> {
     const current = this.profiles.get(profileId);
@@ -85,6 +91,9 @@ export class InMemoryProfileRepository extends ProfileRepository {
       ...current,
       ...clone(state),
       riskFlags: clone(flags),
+      riskRulesetVersion: risk.riskRulesetVersion,
+      riskEvaluatedAt: risk.riskEvaluatedAt,
+      riskDigest: risk.riskDigest,
       version: current.version + 1,
       updatedAt: new Date().toISOString(),
     };
