@@ -51,6 +51,22 @@ const CONDITION_OPTIONS = [
   { value: 'osteoporosis', label: '骨质疏松' },
 ];
 
+/** PRD F-HEALTH-03 心血管症状（契约 v1.1，S3 多选） */
+const CARDIOVASCULAR_SYMPTOM_OPTIONS = [
+  { value: 'chest_pain', label: '胸痛' },
+  { value: 'chest_tightness', label: '胸闷' },
+  { value: 'palpitations', label: '心悸' },
+  { value: 'syncope', label: '晕厥' },
+  { value: 'exertional_dyspnea', label: '运动中呼吸困难' },
+];
+
+/** PRD F-GOAL-03 目标周期（契约 v1.1，S2，枚举 4/8/12 周） */
+const GOAL_CYCLE_OPTIONS = [
+  { value: 4, label: '4 周' },
+  { value: 8, label: '8 周' },
+  { value: 12, label: '12 周' },
+];
+
 const INJURY_AREA_OPTIONS = [
   { value: 'knee', label: '膝' },
   { value: 'lower_back', label: '腰' },
@@ -193,6 +209,7 @@ function validateStep2(form) {
   if (form.healthDeclared === 'has') {
     const hasContent =
       form.conditions.length > 0 ||
+      form.cardiovascularSymptoms.length > 0 ||
       form.surgery ||
       form.injuryAreas.length > 0 ||
       !isBlank(form.medications);
@@ -226,9 +243,15 @@ function validateStep2(form) {
 function validateStep3(form) {
   const errors = {};
   requireField(errors, 'goal', form.goal, '请选择主目标');
+  requireField(errors, 'goalCycleWeeks', form.goalCycleWeeks, '请选择目标周期');
   requireField(errors, 'experienceLevel', form.experienceLevel, '请选择运动基础');
   requireField(errors, 'sessionsPerWeek', form.sessionsPerWeek, '请选择每周训练天数');
   requireField(errors, 'sessionMinutes', form.sessionMinutes, '请选择单次训练时长');
+
+  const goalCycleWeeks = toNumber(form.goalCycleWeeks);
+  if (goalCycleWeeks !== null && [4, 8, 12].indexOf(goalCycleWeeks) < 0) {
+    errors.goalCycleWeeks = '目标周期仅支持 4/8/12 周';
+  }
 
   checkRange(
     errors,
@@ -321,6 +344,11 @@ function buildHealth(form, forUpdate) {
     health.conditions = conditions;
   }
 
+  const symptoms = form.cardiovascularSymptoms.slice();
+  if (symptoms.length > 0 || forUpdate) {
+    health.cardiovascularSymptoms = symptoms;
+  }
+
   if (form.injuryAreas.length > 0 || forUpdate) {
     health.injuries = form.injuryAreas.map(function (area) {
       return {
@@ -383,7 +411,7 @@ function buildConsent(form) {
 }
 
 function buildBasePayload(form) {
-  return {
+  const payload = {
     goal: form.goal,
     experienceLevel: form.experienceLevel,
     schedule: {
@@ -397,6 +425,11 @@ function buildBasePayload(form) {
     },
     consent: buildConsent(form),
   };
+  const goalCycleWeeks = toNumber(form.goalCycleWeeks);
+  if (goalCycleWeeks !== null) {
+    payload.goalCycleWeeks = goalCycleWeeks;
+  }
+  return payload;
 }
 
 function buildCreatePayload(form) {
@@ -437,6 +470,7 @@ const FIELD_TARGETS = [
   { prefix: 'consent.sensitiveProcessingVersion', step: 1, key: 'agreeSensitive' },
   { prefix: 'consent.guardianConsentVersion', step: 1, key: 'agreeGuardian' },
   { prefix: 'health.conditions', step: 2, key: 'conditions' },
+  { prefix: 'health.cardiovascularSymptoms', step: 2, key: 'cardiovascularSymptoms' },
   { prefix: 'health.injuries', step: 2, key: 'injuryAreas' },
   { prefix: 'health.medications', step: 2, key: 'medications' },
   { prefix: 'health.reproductive', step: 2, key: 'pregnancyStatus' },
@@ -448,6 +482,7 @@ const FIELD_TARGETS = [
   { prefix: 'schedule.sessionsPerWeek', step: 3, key: 'sessionsPerWeek' },
   { prefix: 'schedule.sessionMinutes', step: 3, key: 'sessionMinutes' },
   { prefix: 'schedule', step: 3, key: 'sessionsPerWeek' },
+  { prefix: 'goalCycleWeeks', step: 3, key: 'goalCycleWeeks' },
   { prefix: 'goal', step: 3, key: 'goal' },
   { prefix: 'experienceLevel', step: 3, key: 'experienceLevel' },
   { prefix: 'version', step: 3, key: '' },
@@ -521,6 +556,7 @@ function summarizeHealth(health) {
   }
 
   pushCount('慢病 / 手术', masked.conditions);
+  pushCount('心血管症状', masked.cardiovascularSymptoms);
   pushCount('伤病', masked.injuries);
   pushCount('长期用药', masked.medications);
   pushCount('体征记录', masked.vitals);
@@ -548,6 +584,8 @@ module.exports = {
   GOAL_OPTIONS: GOAL_OPTIONS,
   EXPERIENCE_OPTIONS: EXPERIENCE_OPTIONS,
   CONDITION_OPTIONS: CONDITION_OPTIONS,
+  CARDIOVASCULAR_SYMPTOM_OPTIONS: CARDIOVASCULAR_SYMPTOM_OPTIONS,
+  GOAL_CYCLE_OPTIONS: GOAL_CYCLE_OPTIONS,
   INJURY_AREA_OPTIONS: INJURY_AREA_OPTIONS,
   INJURY_STATUS_OPTIONS: INJURY_STATUS_OPTIONS,
   PREGNANCY_OPTIONS: PREGNANCY_OPTIONS,

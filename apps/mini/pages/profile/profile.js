@@ -24,6 +24,7 @@ function createForm() {
     agreeGuardian: false,
     healthDeclared: '',
     conditions: [],
+    cardiovascularSymptoms: [],
     surgery: false,
     surgeryYear: '',
     injuryAreas: [],
@@ -31,6 +32,7 @@ function createForm() {
     medications: '',
     pregnancyStatus: '',
     goal: '',
+    goalCycleWeeks: '',
     experienceLevel: '',
     sessionsPerWeek: '',
     sessionMinutes: '',
@@ -55,6 +57,8 @@ Page({
     goalOptions: profileForm.GOAL_OPTIONS,
     experienceOptions: profileForm.EXPERIENCE_OPTIONS,
     conditionChips: buildChips(profileForm.CONDITION_OPTIONS, []),
+    symptomChips: buildChips(profileForm.CARDIOVASCULAR_SYMPTOM_OPTIONS, []),
+    goalCycleOptions: profileForm.GOAL_CYCLE_OPTIONS,
     injuryAreaChips: buildChips(profileForm.INJURY_AREA_OPTIONS, []),
     injuryStatusOptions: profileForm.INJURY_STATUS_OPTIONS,
     pregnancyOptions: profileForm.PREGNANCY_OPTIONS,
@@ -92,6 +96,10 @@ Page({
     const form = this.data.form;
     this.setData({
       conditionChips: buildChips(profileForm.CONDITION_OPTIONS, form.conditions),
+      symptomChips: buildChips(
+        profileForm.CARDIOVASCULAR_SYMPTOM_OPTIONS,
+        form.cardiovascularSymptoms,
+      ),
       injuryAreaChips: buildChips(profileForm.INJURY_AREA_OPTIONS, form.injuryAreas),
     });
   },
@@ -171,6 +179,7 @@ Page({
         agreeGuardian: Boolean(consent.guardianConsentVersion),
         healthDeclared: '',
         conditions: [],
+        cardiovascularSymptoms: [],
         surgery: false,
         surgeryYear: '',
         injuryAreas: [],
@@ -178,6 +187,10 @@ Page({
         medications: '',
         pregnancyStatus: '',
         goal: profile.goal || '',
+        goalCycleWeeks:
+          profile.goalCycleWeeks === null || profile.goalCycleWeeks === undefined
+            ? ''
+            : profile.goalCycleWeeks,
         experienceLevel: profile.experienceLevel || '',
         sessionsPerWeek:
           schedule.sessionsPerWeek === null || schedule.sessionsPerWeek === undefined
@@ -245,6 +258,10 @@ Page({
     const form = this.data.form;
     this.setData({
       conditionChips: buildChips(profileForm.CONDITION_OPTIONS, form.conditions),
+      symptomChips: buildChips(
+        profileForm.CARDIOVASCULAR_SYMPTOM_OPTIONS,
+        form.cardiovascularSymptoms,
+      ),
       injuryAreaChips: buildChips(profileForm.INJURY_AREA_OPTIONS, form.injuryAreas),
     });
   },
@@ -265,7 +282,7 @@ Page({
     if (value === undefined) {
       value = '';
     }
-    if (field === 'sessionsPerWeek' || field === 'sessionMinutes') {
+    if (field === 'sessionsPerWeek' || field === 'sessionMinutes' || field === 'goalCycleWeeks') {
       value = Number(value);
     }
     const patch = {};
@@ -354,6 +371,7 @@ Page({
       healthTouched: true,
       'form.healthDeclared': '',
       'form.conditions': [],
+      'form.cardiovascularSymptoms': [],
       'form.surgery': false,
       'form.surgeryYear': '',
       'form.injuryAreas': [],

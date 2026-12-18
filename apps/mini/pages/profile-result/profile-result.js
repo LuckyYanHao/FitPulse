@@ -10,6 +10,7 @@ Page({
     profileId: '',
     version: 0,
     goalLabel: '—',
+    goalCycleLabel: '—',
     experienceLabel: '—',
     scheduleText: '—',
     bodyText: '—',
@@ -148,6 +149,10 @@ Page({
       profileId: profile.id,
       version: profile.version,
       goalLabel: profileForm.labelOf(profileForm.GOAL_OPTIONS, profile.goal),
+      goalCycleLabel:
+        profile.goalCycleWeeks === null || profile.goalCycleWeeks === undefined
+          ? '未填写'
+          : profile.goalCycleWeeks + ' 周',
       experienceLabel: profileForm.labelOf(profileForm.EXPERIENCE_OPTIONS, profile.experienceLevel),
       scheduleText:
         '每周 ' +

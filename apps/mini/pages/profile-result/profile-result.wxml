@@ -60,6 +60,10 @@
         <text>{{goalLabel}}</text>
       </view>
       <view class="row">
+        <text class="muted">目标周期</text>
+        <text>{{goalCycleLabel}}</text>
+      </view>
+      <view class="row">
         <text class="muted">运动基础</text>
         <text>{{experienceLabel}}</text>
       </view>

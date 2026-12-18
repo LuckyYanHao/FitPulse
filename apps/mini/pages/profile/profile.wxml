@@ -208,6 +208,23 @@
             </view>
 
             <view class="field">
+              <text class="field__label">心血管症状（可多选）</text>
+              <view class="chips">
+                <view
+                  wx:for="{{symptomChips}}"
+                  wx:key="value"
+                  class="chip {{item.active ? 'chip--active' : ''}}"
+                  data-field="cardiovascularSymptoms"
+                  data-value="{{item.value}}"
+                  bindtap="onToggleArray"
+                >{{item.label}}</view>
+              </view>
+              <text class="field__hint">
+                任一症状将标记为高风险，需专业人员评估后再进行中高强度训练。
+              </text>
+            </view>
+
+            <view class="field">
               <view class="switch-row">
                 <view class="switch-row__text">
                   <text class="field__label">手术史</text>
@@ -309,6 +326,22 @@
             >{{item.label}}</view>
           </view>
           <text class="field-error" wx:if="{{errors.goal}}">{{errors.goal}}</text>
+        </view>
+
+        <view class="field">
+          <text class="field__label">目标周期 <text class="required">*</text></text>
+          <view class="chips">
+            <view
+              wx:for="{{goalCycleOptions}}"
+              wx:key="value"
+              class="chip {{form.goalCycleWeeks === item.value ? 'chip--active' : ''}}"
+              data-field="goalCycleWeeks"
+              data-value="{{item.value}}"
+              bindtap="onSelect"
+            >{{item.label}}</view>
+          </view>
+          <text class="field__hint">周期越短，计划递进越快；建议结合自身目标合理选择。</text>
+          <text class="field-error" wx:if="{{errors.goalCycleWeeks}}">{{errors.goalCycleWeeks}}</text>
         </view>
 
         <view class="field">
