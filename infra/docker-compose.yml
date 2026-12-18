@@ -1,0 +1,86 @@
+name: fitpulse-dev
+
+# 开发环境编排（本地）
+# 只起数据服务：docker compose up -d
+# 连应用一起起（容器内跑 pnpm install + dev 进程）：docker compose --profile app up
+# 注意：compose 会读取仓库根目录 .env 做变量插值；不要提交真实密钥。
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: fitpulse-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fitpulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fitpulse_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-fitpulse}
+      TZ: Asia/Shanghai
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: fitpulse-redis
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    profiles: ['app']
+    image: node:22-alpine
+    container_name: fitpulse-api
+    working_dir: /workspace
+    command: sh -c "corepack enable && pnpm install --frozen-lockfile && pnpm --filter @fitpulse/api start:dev"
+    environment:
+      NODE_ENV: development
+      API_PORT: '3000'
+      APP_VERSION: '0.1.0'
+      WEB_ORIGIN: http://localhost:5173
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fitpulse}:${POSTGRES_PASSWORD:-fitpulse_dev_password}@postgres:5432/${POSTGRES_DB:-fitpulse}
+      REDIS_URL: redis://redis:6379
+    ports:
+      - '3000:3000'
+    volumes:
+      - ..:/workspace
+      - pnpm-store:/root/.local/share/pnpm/store
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    profiles: ['app']
+    image: node:22-alpine
+    container_name: fitpulse-web
+    working_dir: /workspace
+    command: sh -c "corepack enable && pnpm install --frozen-lockfile && pnpm --filter @fitpulse/web dev -- --host 0.0.0.0"
+    environment:
+      API_PROXY_TARGET: http://api:3000
+    ports:
+      - '5173:5173'
+    volumes:
+      - ..:/workspace
+      - pnpm-store:/root/.local/share/pnpm/store
+    depends_on:
+      - api
+
+volumes:
+  postgres-data:
+  redis-data:
+  pnpm-store:

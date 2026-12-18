@@ -1,0 +1,20 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import configuration from './config/configuration';
+import { DatabaseModule } from './database/database.module';
+import { HealthModule } from './modules/health/health.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      cache: true,
+      load: [configuration],
+      // 就近优先：apps/api/.env.local > apps/api/.env > 仓库根 .env
+      envFilePath: ['.env.local', '.env', '../../.env'],
+    }),
+    DatabaseModule,
+    HealthModule,
+  ],
+})
+export class AppModule {}

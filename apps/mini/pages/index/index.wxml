@@ -1,0 +1,38 @@
+<view class="container">
+  <view class="card">
+    <view class="title">服务状态</view>
+    <view class="status status--{{statusClass}}">
+      <view class="status__dot"></view>
+      <text>{{statusText}}</text>
+    </view>
+    <text class="muted" wx:if="{{error}}">{{error}}</text>
+    <text class="muted" wx:else>下拉刷新可重新检测；本页仅用于阶段 1 联调自检。</text>
+  </view>
+
+  <view class="card">
+    <view class="title">探针明细</view>
+    <view class="row">
+      <text class="muted">服务标识</text>
+      <text>{{service}}</text>
+    </view>
+    <view class="row">
+      <text class="muted">版本</text>
+      <text>{{version}}</text>
+    </view>
+    <view class="row">
+      <text class="muted">运行时长</text>
+      <text>{{uptime}}</text>
+    </view>
+    <view class="row">
+      <text class="muted">最近检测</text>
+      <text>{{checkedAt}}</text>
+    </view>
+    <button class="primary-button" bindtap="checkHealth" loading="{{loading}}">重新检测</button>
+  </view>
+
+  <view class="card">
+    <view class="title">训练计划</view>
+    <text class="muted">计划生成与训练执行将在阶段 1 后续迭代接入（R-PLAN 系列需求）。</text>
+    <button class="primary-button" bindtap="goPlan">查看计划占位页</button>
+  </view>
+</view>

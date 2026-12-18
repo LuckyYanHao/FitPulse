@@ -1,0 +1,16 @@
+{
+  "description": "FitPulse 微信小程序（原生骨架）",
+  "projectname": "fitpulse-mini",
+  "appid": "touristappid",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "./",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "ignoreUploadUnusedFiles": true
+  },
+  "condition": {}
+}

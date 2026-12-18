@@ -1,0 +1,17 @@
+<view class="container">
+  <view class="card">
+    <view class="title">我的训练计划</view>
+    <text class="muted">{{placeholderNote}}</text>
+  </view>
+
+  <view class="card">
+    <view class="title">阶段 1 规划</view>
+    <view class="row" wx:for="{{roadmap}}" wx:key="*this">
+      <text class="muted">{{item}}</text>
+    </view>
+  </view>
+
+  <view class="card">
+    <text class="muted">提示：AI 生成的训练计划必须经过安全规则引擎校验，并附带「非医疗诊断建议」声明。</text>
+  </view>
+</view>

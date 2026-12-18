@@ -1,0 +1,112 @@
+name: ci
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: 静态检查 / 单测 / 构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.4
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖（锁定版本）
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint（api + web）
+        run: pnpm lint
+
+      - name: 单元测试（api + web）
+        run: pnpm test
+
+      - name: 构建（api + web）
+        run: pnpm build
+
+      - name: 小程序骨架静态校验
+        run: pnpm check:mini
+
+  integration:
+    name: 依赖就绪探针联调
+    needs: quality
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fitpulse
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: fitpulse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fitpulse -d fitpulse"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      API_PORT: '3000'
+      DATABASE_URL: postgresql://fitpulse:ci_only_password@127.0.0.1:5432/fitpulse
+      REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.4
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖（锁定版本）
+        run: pnpm install --frozen-lockfile
+
+      - name: 构建 API
+        run: pnpm --filter @fitpulse/api build
+
+      - name: 启动 API 并验证存活/就绪探针
+        run: |
+          node apps/api/dist/main.js &
+          API_PID=$!
+          trap 'kill $API_PID || true' EXIT
+
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/health > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          echo '--- liveness ---'
+          curl -fsS http://127.0.0.1:3000/api/health
+          echo
+          echo '--- readiness ---'
+          curl -fsS http://127.0.0.1:3000/api/health/ready
