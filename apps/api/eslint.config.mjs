@@ -26,4 +26,14 @@ export default tseslint.config(
     files: ['eslint.config.mjs'],
     languageOptions: { globals: { ...globals.node } },
   },
+  {
+    // 迁移/种子 CLI（Node ESM 脚本）：允许 process/console
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: { ...globals.node },
+    },
+    rules: { 'no-console': 'off' },
+  },
 );

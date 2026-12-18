@@ -15,7 +15,7 @@ async function bootstrap(): Promise<void> {
   const port = config.get('port', { infer: true });
   await app.listen(port, '0.0.0.0');
 
-  Logger.log(`API 已启动: http://localhost:${port}/api/health`, 'Bootstrap');
+  Logger.log(`API 已启动: http://localhost:${port}/api/v1/health`, 'Bootstrap');
 }
 
 bootstrap().catch((error: unknown) => {

@@ -27,11 +27,11 @@ function request(path, options) {
 }
 
 function getHealth() {
-  return request('/api/health');
+  return request('/api/v1/health');
 }
 
 function getReadiness() {
-  return request('/api/health/ready');
+  return request('/api/v1/health/ready');
 }
 
 module.exports = {

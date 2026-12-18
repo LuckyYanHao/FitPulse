@@ -11,9 +11,9 @@ const DEPENDENCY_LABELS: Record<string, string> = {
 };
 
 const ENDPOINTS = [
-  { path: '/api/health', description: '存活探针，进程可用即 200' },
-  { path: '/api/health/live', description: '存活探针别名，供容器 liveness 使用' },
-  { path: '/api/health/ready', description: '就绪探针，依赖异常返回 503' },
+  { path: '/api/v1/health', description: '存活探针，进程可用即 200' },
+  { path: '/api/v1/health/live', description: '存活探针别名，供容器 liveness 使用' },
+  { path: '/api/v1/health/ready', description: '就绪探针，依赖异常返回 503' },
 ];
 
 type OverallState = 'loading' | 'ok' | 'degraded' | 'unreachable';

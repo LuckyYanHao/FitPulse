@@ -4,8 +4,8 @@
 
 基于个性化健康画像与多端适配的智能训练计划生成系统 · **阶段 1 工程底座（单仓库）**
 
-> 当前状态：仅有工程骨架与健康检查链路，**尚未实现任何业务功能**（健康画像、计划生成、训练记录均为后续迭代）。
-> 合规底线：健康数据属敏感个人信息。本仓库不含任何真实用户数据与真实密钥；探针与日志输出已做脱敏。
+> 当前状态：工程骨架 + 健康检查链路 + **健康画像（R-PROFILE-001）服务端垂直切片**；计划生成、训练记录为后续迭代。
+> 合规底线：健康数据属敏感个人信息。本仓库不含任何真实用户数据与真实密钥；S3/S4 字段加密存储，日志与错误响应已脱敏。
 
 ## 1. 仓库结构
 
@@ -15,12 +15,16 @@
 │   ├── api                      # NestJS + PostgreSQL + Redis（后端 API）
 │   │   ├── src
 │   │   │   ├── config           # 环境变量集中读取与启动期校验（fail fast）
+│   │   │   ├── common           # 统一错误体、请求 ID、身份守卫、日志脱敏
 │   │   │   ├── database         # PG 连接池 / Redis 客户端（惰性连接 + 优雅关闭）
 │   │   │   ├── modules/health   # 存活/就绪探针
+│   │   │   ├── modules/profile  # 健康画像：DTO 校验、S1–S4 分级、加密仓储、风险标记
 │   │   │   ├── app.module.ts
 │   │   │   ├── app.setup.ts     # main 与 e2e 共用的全局装配
 │   │   │   └── main.ts
-│   │   └── test                 # e2e（supertest）
+│   │   ├── db                   # SQL 迁移（migrations）与开发种子（seeds）
+│   │   ├── scripts              # 迁移 / 种子 CLI（无额外依赖）
+│   │   └── test                 # e2e（supertest）与真库 e2e
 │   ├── web                      # React 18 + TypeScript + Vite
 │   │   └── src
 │   │       ├── api/health.ts    # 健康接口客户端（超时/降级处理）
@@ -40,13 +44,16 @@
 
 ## 2. 技术栈与端口
 
-| 组件   | 技术                                  | 端口                 |
-| ------ | ------------------------------------- | -------------------- |
-| API    | NestJS 11 + TypeScript 5.9（Express） | 3000                 |
-| Web    | React 18 + TypeScript + Vite 6        | 5173（preview 4173） |
-| 小程序 | 微信原生（WXML/WXSS/JS）              | —                    |
-| 数据库 | PostgreSQL 16                         | 5432                 |
-| 缓存   | Redis 7                               | 6379                 |
+| 组件   | 技术                                         | 端口                 |
+| ------ | -------------------------------------------- | -------------------- |
+| API    | NestJS 11 + TypeScript 5.9（Express）        | 3000                 |
+| Web    | React 18 + TypeScript + Vite 6               | 5173（preview 4173） |
+| 小程序 | 微信原生（WXML/WXSS/JS）                     | —                    |
+| 数据库 | PostgreSQL 16（真库验证用 17.5，兼容）       | 5432                 |
+| 缓存   | Redis 7                                      | 6379                 |
+| 迁移   | 仓库内置 SQL runner（`apps/api/scripts`）    | —                    |
+| 校验   | class-validator + 全局 ValidationPipe        | —                    |
+| 加密   | Node `crypto` AES-256-GCM（字段级 envelope） | —                    |
 
 ## 3. 环境要求
 
@@ -67,11 +74,16 @@ pnpm install
 # 3) 启动数据服务（PostgreSQL + Redis）
 docker compose -f infra/docker-compose.yml up -d postgres redis
 
-# 4) 启动 API（watch 模式）
-pnpm dev:api
-# → http://localhost:3000/api/health
+# 4) 应用数据库迁移（健康画像表 / 风险标记 / 访问审计）
+pnpm --filter @fitpulse/api db:migrate
+# 可选：写入仅含 S1/S2 的虚构样例画像（禁止用于生产）
+pnpm --filter @fitpulse/api db:seed
 
-# 5) 另开终端启动 Web
+# 5) 启动 API（watch 模式）
+pnpm dev:api
+# → http://localhost:3000/api/v1/health
+
+# 6) 另开终端启动 Web
 pnpm dev:web
 # → http://localhost:5173 （/api 由 Vite 代理到 127.0.0.1:3000）
 ```
@@ -90,45 +102,72 @@ docker compose -f infra/docker-compose.yml --profile app up
 
 ## 5. 验证命令与本次实测结果
 
-| 命令                | 作用                                                | 本次结果（2026-12-17）                                  |
-| ------------------- | --------------------------------------------------- | ------------------------------------------------------- |
-| `pnpm install`      | 安装工作区依赖                                      | ✅ 通过，706 个包，19.1s（pnpm 10.12.4 / Node 22.23.4） |
-| `pnpm lint`         | API + Web ESLint（flat config）                     | ✅ 通过，0 error 0 warning                              |
-| `pnpm test`         | API Jest（单测 + e2e）+ Web Vitest                  | ✅ API 3 套件 / 13 用例；Web 2 文件 / 6 用例            |
-| `pnpm build`        | API `nest build` + Web `tsc --noEmit && vite build` | ✅ 通过，Web 产物 148.88 kB（gzip 48.62 kB）            |
-| `pnpm check:mini`   | 小程序 JSON/JS/页面完整性静态校验                   | ✅ 通过：2 页面 / 5 JSON / 4 JS                         |
-| `pnpm verify`       | 上述 lint + test + build + check:mini 串行门禁      | ✅ 通过                                                 |
-| `pnpm format:check` | Prettier 格式检查                                   | ✅ 通过                                                 |
+| 命令                                     | 作用                                                | 本次结果（2026-12-18）                                                         |
+| ---------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `pnpm install`                           | 安装工作区依赖                                      | ✅ 通过，706 个包（pnpm 10.12.4 / Node 22.23.4）                               |
+| `pnpm lint`                              | API + Web ESLint（flat config）                     | ✅ 通过，0 error 0 warning                                                     |
+| `pnpm test`                              | API Jest（单测 + e2e）+ Web Vitest                  | ✅ API 10 套件 / 69 用例（65 通过、4 个真库用例默认跳过）；Web 2 文件 / 6 用例 |
+| `pnpm --filter @fitpulse/api test:db`    | 真库 e2e（需 PostgreSQL + 迁移）                    | ✅ 4 用例通过（PostgreSQL 17.5，`RUN_DB_TESTS=1`）                             |
+| `pnpm build`                             | API `nest build` + Web `tsc --noEmit && vite build` | ✅ 通过，Web 产物 148.90 kB（gzip 48.62 kB）                                   |
+| `pnpm check:mini`                        | 小程序 JSON/JS/页面完整性静态校验                   | ✅ 通过：2 页面 / 5 JSON / 4 JS                                                |
+| `pnpm verify`                            | 上述 lint + test + build + check:mini 串行门禁      | ✅ 通过                                                                        |
+| `pnpm format:check`                      | Prettier 格式检查                                   | ✅ 通过                                                                        |
+| `pnpm --filter @fitpulse/api db:migrate` | 应用 SQL 迁移                                       | ✅ 3 个迁移全部应用（`0001`–`0003`）                                           |
+| `pnpm --filter @fitpulse/api db:seed`    | 写入开发种子（仅 S1/S2，可重复执行）                | ✅ 通过，重复执行不产生重复数据                                                |
 
-运行时 HTTP 实测（API 以 `node apps/api/dist/main.js` 启动，`NODE_ENV=development`）：
+运行时 HTTP 实测（API 以 `node apps/api/dist/main.js` 启动，连接真实 PostgreSQL 17.5）：
 
 ```bash
-curl -i http://127.0.0.1:3000/api/health
+curl -i http://127.0.0.1:3100/api/v1/health
 # HTTP/1.1 200 OK
-# {"service":"fitpulse-api","version":"0.1.0","environment":"development",
-#  "timestamp":"...","uptimeSeconds":5,"status":"ok"}
+# X-Request-Id: b8f47b04-...
+# Cache-Control: no-store
 
-curl -i http://127.0.0.1:3000/api/health/ready
-# HTTP/1.1 503 Service Unavailable
-# {"status":"degraded","checks":{
-#   "postgres":{"status":"down","latencyMs":7,
-#               "detail":"connect ECONNREFUSED ::1:5432; connect ECONNREFUSED 127.0.0.1:5432"},
-#   "redis":{"status":"down","latencyMs":2,"detail":"..."}}}
+curl -i -X POST http://127.0.0.1:3100/api/v1/profiles \
+  -H 'X-User-Id: 55555555-5555-4555-8555-555555555555' \
+  -H 'Content-Type: application/json' \
+  -d '{"goal":"fat_loss","experienceLevel":"none","schedule":{"sessionsPerWeek":5,"sessionMinutes":40},
+       "body":{"heightCm":172,"weightKg":68},
+       "health":{"conditions":[{"code":"hypertension","status":"active","sinceYear":2020}]},
+       "consent":{"dataProcessingVersion":"v1","sensitiveProcessingVersion":"v1"}}'
+# HTTP/1.1 201 Created
+# Location: /api/v1/profiles/4636b1c5-...
+# health.conditions = {"present":true,"count":1}   ← S3 默认掩码
+# riskFlags = [RISK_CARDIOVASCULAR_HISTORY(high), RISK_HIGH_FREQUENCY_LOW_EXPERIENCE(caution)]
+
+curl "http://127.0.0.1:3100/api/v1/profiles/me?includeSensitive=true" -H 'X-User-Id: ...'
+# 200，返回 S3 明文，并在 profile_access_log 写入 profile.read_sensitive
+
+curl -X PATCH .../api/v1/profiles/{id} -d '{"version":1,"goal":"endurance"}'
+# 409 {"error":{"code":"VERSION_CONFLICT","details":[{"field":"version","currentVersion":2}],...}}
+
+curl -i http://127.0.0.1:3100/api/v1/profiles/me
+# 401 {"error":{"code":"UNAUTHENTICATED",...}}
+
+curl -i http://127.0.0.1:3100/api/v1/profiles/{id} -H 'X-User-Id: 其他用户'
+# 404 {"error":{"code":"PROFILE_NOT_FOUND",...}}  ← 越权不泄露存在性
 ```
 
-> 说明：本次验证环境**没有 Docker**，未启动 PostgreSQL / Redis，因此就绪探针返回 503 属于预期结果；
+数据库侧实测：`sensitive_payload` 落库形如 `v1.1.c9j3vsussNRwIng4...`（AES-256-GCM envelope，不含明文）；
+`profile_risk_flags` 与 `profile_access_log` 随请求同步写入；`PATCH` 后 `version` 递增、审计 `changed_fields` 只记录区块名。
+
+> 说明：本次验证环境的 **PostgreSQL 为临时内嵌实例**（无 Docker），Redis 未启动，因此就绪探针返回 503 属于预期结果；
 > 依赖全部可用时返回 200 的分支由 `apps/api/test/health.e2e-spec.ts` 用桩覆盖验证。
 
-Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:5173/api/health` 经代理返回 200；
-无头 Chrome 渲染确认「服务已降级 / 依赖探针 / 接口清单」正常显示（因本机无 PG/Redis，展示降级态）。
+Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:5173/api/v1/health` 经代理返回 200。
 
-## 6. API 契约：健康检查
+## 6. API 契约
 
-| 路径                    | 用途                                 | 成功            | 失败                  |
-| ----------------------- | ------------------------------------ | --------------- | --------------------- |
-| `GET /api/health`       | 存活探针（liveness），进程可用即 200 | 200 `status=ok` | —                     |
-| `GET /api/health/live`  | 存活探针别名（供容器 liveness）      | 200 `status=ok` | —                     |
-| `GET /api/health/ready` | 就绪探针（readiness），校验 PG/Redis | 200 `status=ok` | 503 `status=degraded` |
+统一前缀 `/api/v1`（ADR-001 D3），不再提供 `/api/*` 旧路径。健康画像完整契约见
+[docs/tech/R-PROFILE-001-profile-api.openapi.yaml](docs/tech/R-PROFILE-001-profile-api.openapi.yaml)（OpenAPI 3.1）。
+
+### 6.1 健康检查
+
+| 路径                       | 用途                                 | 成功            | 失败                  |
+| -------------------------- | ------------------------------------ | --------------- | --------------------- |
+| `GET /api/v1/health`       | 存活探针（liveness），进程可用即 200 | 200 `status=ok` | —                     |
+| `GET /api/v1/health/live`  | 存活探针别名（供容器 liveness）      | 200 `status=ok` | —                     |
+| `GET /api/v1/health/ready` | 就绪探针（readiness），校验 PG/Redis | 200 `status=ok` | 503 `status=degraded` |
 
 响应字段：
 
@@ -142,40 +181,53 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 | `uptimeSeconds`                    | number             | 进程运行时长                                           |
 | `checks.postgres` / `checks.redis` | object             | `status`(`up`/`down`)、`latencyMs`、`detail`（已脱敏） |
 
-错误码约定（骨架阶段）：
+### 6.2 健康画像（R-PROFILE-001）
 
-- `503`：服务存活但依赖不可用（编排系统应暂停向其转发流量）。
-- `404`：路径不存在（当前未启用 `/api/v1` 版本前缀，见待确认项）。
+身份：请求头 `X-User-Id`（UUID，过渡方案，见 ADR-001 D4）。追踪：`X-Request-Id` 可选，响应恒回显。
 
-设计与安全要点：
+| 路径                                 | 用途                      | 成功             | 主要失败                                   |
+| ------------------------------------ | ------------------------- | ---------------- | ------------------------------------------ |
+| `POST /api/v1/profiles`              | 创建当前用户画像          | 201 + `Location` | 400 校验/同意、401、409 已存在             |
+| `GET /api/v1/profiles/me`            | 读取本人画像              | 200              | 401、403 无敏感同意却请求明文、404 未建档  |
+| `GET /api/v1/profiles/{profileId}`   | 按 ID 读取（owner 校验）  | 200              | 400 非法 UUID、401、403、404（含越权）     |
+| `PATCH /api/v1/profiles/{profileId}` | 局部更新（乐观锁 + 合并） | 200              | 400、401、403、404、409 `VERSION_CONFLICT` |
 
-- 探针限时（默认 1500ms，`DEPENDENCY_TIMEOUT_MS` 可调），避免拖垮负载均衡健康检查。
-- `detail` 仅保留错误摘要，并正则脱敏 `postgresql://`、`redis://` 连接串；不回显账号密码。
-- 响应统一 `Cache-Control: no-store`，避免探针结果被缓存。
-- 数据连接惰性建立：数据库短暂不可用时进程仍可存活，由 readiness 决定是否接流量。
+要点：
+
+- **分级**：S1 枚举/时间戳明文；S2 体格与人口学明文但仅 owner 可读；S3 健康史等加密且默认掩码；S4 特殊类别只写不读。
+- **同意**：写入 S3/S4 需 `consent.sensitiveProcessingVersion`；未成年需 `consent.guardianConsentVersion`。
+- **风险标记**：服务端确定性规则输出 `riskFlags`（`RISK_*`），只做标记与提示，响应固定附 `disclaimer`，不做医疗诊断。
+- **错误体**：`{"error":{"code","message","details"?,"requestId"}}`，`code` 为稳定契约。
+- **缓存**：所有画像响应 `Cache-Control: no-store`。
 
 ## 7. 环境变量
 
-| 变量                                                  | 必需   | 默认值                           | 说明                  |
-| ----------------------------------------------------- | ------ | -------------------------------- | --------------------- |
-| `NODE_ENV`                                            | 否     | `development`                    | 运行环境标识          |
-| `API_PORT`                                            | 否     | `3000`                           | API 监听端口          |
-| `APP_VERSION`                                         | 否     | `0.1.0`                          | 探针输出的版本号      |
-| `WEB_ORIGIN`                                          | 否     | `http://localhost:5173`          | CORS 白名单，逗号分隔 |
-| `DEPENDENCY_TIMEOUT_MS`                               | 否     | `1500`                           | 探针超时（100–30000） |
-| `DATABASE_URL`                                        | **是** | —                                | 缺失直接启动失败      |
-| `REDIS_URL`                                           | **是** | —                                | 缺失直接启动失败      |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | 否     | `fitpulse` / 占位值 / `fitpulse` | 仅供 compose 使用     |
+| 变量                                                  | 必需   | 默认值                           | 说明                                                       |
+| ----------------------------------------------------- | ------ | -------------------------------- | ---------------------------------------------------------- |
+| `NODE_ENV`                                            | 否     | `development`                    | 运行环境标识                                               |
+| `API_PORT`                                            | 否     | `3000`                           | API 监听端口                                               |
+| `APP_VERSION`                                         | 否     | `0.1.0`                          | 探针输出的版本号                                           |
+| `WEB_ORIGIN`                                          | 否     | `http://localhost:5173`          | CORS 白名单，逗号分隔                                      |
+| `DEPENDENCY_TIMEOUT_MS`                               | 否     | `1500`                           | 探针超时（100–30000）                                      |
+| `DATABASE_URL`                                        | **是** | —                                | 缺失直接启动失败                                           |
+| `REDIS_URL`                                           | **是** | —                                | 缺失直接启动失败                                           |
+| `AUTH_MODE`                                           | 否     | 开发/测试 `header`；生产 `jwt`   | `header`=读 `X-User-Id`；`jwt` 未实现（fail-closed）       |
+| `PROFILE_ENCRYPTION_KEY`                              | **是** | —                                | base64 的 32 字节密钥；缺失/长度非法启动失败（S3/S4 加密） |
+| `PROFILE_ENCRYPTION_KEY_VERSION`                      | 否     | `1`                              | 当前密钥版本，随密文落库                                   |
+| `PROFILE_ENCRYPTION_KEY_PREVIOUS`                     | 否     | —                                | 上一版密钥，仅用于轮换期解密（版本为 `VERSION-1`）         |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | 否     | `fitpulse` / 占位值 / `fitpulse` | 仅供 compose 使用                                          |
 
 配置加载优先级：`apps/api/.env.local` > `apps/api/.env` > 仓库根 `.env` > 进程环境变量（已存在的进程变量优先）。
 
 ## 8. 工程约定与设计取舍
 
 - **单仓库 + pnpm workspace**：当前仅 2 个 Node 包，未引入 Turborepo/Nx，避免过度设计；包数量增长后再评估任务编排。
+- **持久层不引入 ORM（ADR-001 D1）**：画像调用面小、健康数据需可审计的参数化 SQL 与 owner 条件，故沿用 `pg` + 显式仓储；后续复杂查询可在仓储内替换为 Kysely。
+- **迁移用仓库内置 runner（ADR-001 D2）**：`apps/api/db/migrations/NNNN_*.sql`，带 checksum 校验、advisory lock 与回滚文件；命令 `db:migrate` / `db:rollback` / `db:status` / `db:seed`。
 - **测试工具按生态分流**：API 用 Jest + ts-jest（Nest 官方模板一致），Web 用 Vitest（与 Vite 同源、零配置）。
-- **共享 `configureApp`**：`main.ts` 与 e2e 复用全局前缀与 CORS 配置，防止测试与运行环境漂移。
+- **共享 `configureApp`**：`main.ts` 与 e2e 复用全局前缀、CORS、ValidationPipe、异常过滤器与请求 ID 中间件，防止测试与运行环境漂移。
 - **ESLint 关闭 `consistent-type-imports`（仅 API）**：NestJS 依赖 `emitDecoratorMetadata`，构造函数注入的类必须以值导入，否则 DI 元数据退化为 `Object`。
-- **CI 两个 job**：`quality`（lint/test/build/小程序校验）+ `integration`（起 PG/Redis，启动 API 并请求 live/ready），保证探针契约不只在桩环境成立。
+- **CI 两个 job**：`quality`（lint/test/build/小程序校验）+ `integration`（起 PG/Redis → 迁移 → 真库 e2e → 启动 API 校验探针），保证 SQL 与探针契约不只在桩环境成立。
 - **格式化**：Prettier 统一风格，`pnpm format:check` 可作为 CI 追加门禁（当前未加入 workflow，避免与既有团队规范冲突）。
 
 ## 9. 迁入 FitPulse 仓库
@@ -230,19 +282,26 @@ rsync -a --exclude node_modules --exclude dist --exclude coverage \
 
 ## 10. 安全、日志与可观测性
 
-- **不落敏感数据**：健康检查不读取任何用户数据；日志只输出依赖探针失败摘要，且已脱敏。
-- **密钥管理**：`.env` 被忽略，仅示例文件入库；真实环境由部署平台注入，禁止写入代码、镜像或 CI 日志。
+- **数据分级（S1–S4）**：分级决定存储与返回策略（ADR-001 §7）；S3 健康史/用药/伤病/体征/孕产/进食行为整体加密，S4 特殊类别只写不读。
+- **字段级加密**：AES-256-GCM，随机 IV，AAD 绑定 `profileId:sensitive_payload` 防跨记录搬运；密钥缺失或长度非法**启动即失败**；支持上一版密钥解密实现轮换。
+- **owner 校验下沉**：所有画像读写 SQL 都带 `user_id` 条件，越权与不存在统一返回 404，避免枚举。
+- **访问审计**：`profile_access_log` 只记录动作、区块名与 `request_id`，不记录字段值；S3 明文读取必留痕。
+- **日志脱敏**：`sanitizeForLog` / `redactForLog` / `maskId` 覆盖连接串凭据、长数字与健康字段；日志只输出掩码后的 ID，绝不输出画像内容。
+- **错误响应**：统一错误体只含 `code`/`message`/`details`/`requestId`，不含堆栈、SQL、健康数据。
+- **缓存**：健康画像响应统一 `Cache-Control: no-store`。
+- **密钥管理**：`.env` 被忽略，仅示例文件入库；真实环境由部署平台（建议 KMS/Vault）注入，禁止写入代码、镜像或 CI 日志。
 - **CORS**：按 `WEB_ORIGIN` 白名单放行，生产环境必须显式配置，禁止 `*`。
-- **后续待加固**（阶段 1 内排期）：请求 ID 与结构化日志、日志脱敏中间件、Prometheus 指标端点、全局异常过滤与统一响应体、DTO 校验（`class-validator`）、鉴权与权限最小化。
-- **计划安全**：任何 AI 生成的训练计划必须先经安全规则引擎校验，并附「非医疗诊断建议」提示；当前骨架未包含该链路。
+- **计划安全**：任何 AI 生成的训练计划必须先经安全规则引擎校验，并附「非医疗诊断建议」提示；当前仅输出风险标记，计划链路未实现。
 
 ## 11. 待确认项
 
 1. **【阻塞迁移】** FitPulse 仓库平台（GitHub/GitLab）、现有目录结构与 CI 规范：需开通读权限后确认。
-2. ORM 与迁移工具选型（Prisma / TypeORM / 纯 SQL + node-pg-migrate）：影响后续表结构与迁移目录，需架构师决策（ADR）。
-3. API 版本化策略：当前健康检查位于 `/api/*`，是否统一改为 `/api/v1/*`。
-4. 鉴权方案（JWT / 微信登录 / 手机号验证码）与健康数据分级、加密、脱敏规范，需安全工程师评审。
+2. ~~ORM 与迁移工具选型~~ → 已决策：`pg` + 显式仓储 + 内置 SQL runner（ADR-001 D1/D2），**待架构师追认**。
+3. ~~API 版本化策略~~ → 已统一 `/api/v1`（健康检查一并迁移，前端/CI 已同步，无旧路径兼容层）。
+4. 鉴权方案：当前为 `X-User-Id` 过渡（生产默认 `AUTH_MODE=jwt` 即 fail-closed），JWT/微信登录未实现；S1–S4 分级与风险规则阈值待安全工程师评审。
 5. 小程序技术路线：当前为原生骨架，团队规范同时提到 Taro/uni-app，若统一跨端框架需重搭 `apps/mini`。
-6. Docker 与 Compose 在本次验证环境不可用，`infra/docker-compose.yml` 的 `app` profile 未实测，需在具备 Docker 的机器上跑通。
+6. Docker 与 Compose 在本次验证环境不可用；本地真库验证使用临时内嵌 PostgreSQL 17.5，`infra/docker-compose.yml` 的 `app` profile 仍未实测。
 7. Node 基线（>=20.19）与团队 CI 镜像、生产运行时版本是否一致。
-8. 是否需要在本仓库引入 Swagger/OpenAPI 文档与契约测试（与前端对齐接口）。
+8. ~~Swagger/OpenAPI~~ → 已产出静态 OpenAPI 3.1 契约（`docs/tech/R-PROFILE-001-profile-api.openapi.yaml`）；运行时 Swagger UI 与契约自动化测试未接入。
+9. **【阻塞】** `docs/product/R-PROFILE-001-健康画像建档PRD.md` 不存在，字段/分级/阈值按团队规范假设推进（见 `docs/tech/R-PROFILE-001-实现假设与阻塞.md`），待产品经理确认后可能调整。
+10. 真库 e2e（`test:db`）与 CI 集成 job 的首次线上运行结果待观察（本次仅本地内嵌 PG 验证）。

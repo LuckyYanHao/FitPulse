@@ -40,7 +40,7 @@ describe('fetchHealthSnapshot', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
-      '/api/health',
+      '/api/v1/health',
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(snapshot.error).toBeNull();

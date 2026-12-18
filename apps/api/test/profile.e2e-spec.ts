@@ -1,0 +1,246 @@
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { ProfileRepository } from '../src/modules/profile/profile.repository';
+import { InMemoryProfileRepository } from './support/in-memory-profile.repository';
+
+const USER_ID = '22222222-2222-4222-8222-222222222222';
+const OTHER_USER_ID = '33333333-3333-4333-8333-333333333333';
+
+interface TestContext {
+  app: INestApplication;
+  repository: InMemoryProfileRepository;
+}
+
+async function createApp(): Promise<TestContext> {
+  const repository = new InMemoryProfileRepository();
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(ProfileRepository)
+    .useValue(repository)
+    .compile();
+
+  const app = moduleRef.createNestApplication();
+  configureApp(app);
+  await app.init();
+  return { app, repository };
+}
+
+function validCreatePayload(): Record<string, unknown> {
+  return {
+    goal: 'fat_loss',
+    experienceLevel: 'beginner',
+    schedule: { sessionsPerWeek: 3, sessionMinutes: 45 },
+    body: { heightCm: 168, weightKg: 62.5 },
+    demographics: { birthYear: 1996, sex: 'female' },
+    consent: { dataProcessingVersion: 'v1' },
+  };
+}
+
+describe('健康画像 HTTP 契约 (e2e)', () => {
+  let context: TestContext;
+
+  beforeEach(async () => {
+    context = await createApp();
+  });
+
+  afterEach(async () => {
+    await context.app.close();
+  });
+
+  it('缺少身份头返回 401 统一错误体', async () => {
+    const response = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .send(validCreatePayload());
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toMatchObject({ code: 'UNAUTHENTICATED' });
+    expect(response.body.error.requestId).toBe(response.headers['x-request-id']);
+  });
+
+  it('创建画像返回 201、Location 与掩码后的画像', async () => {
+    const response = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send(validCreatePayload());
+
+    expect(response.status).toBe(201);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers.location).toMatch(/^\/api\/v1\/profiles\/[0-9a-f-]{36}$/);
+    expect(response.body).toMatchObject({
+      userId: USER_ID,
+      goal: 'fat_loss',
+      version: 1,
+      specialCategories: { present: false },
+    });
+    expect(response.body.disclaimer).toContain('不构成医疗诊断');
+  });
+
+  it('无经验且周频次偏高时返回风险标记', async () => {
+    const response = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send({
+        ...validCreatePayload(),
+        experienceLevel: 'none',
+        schedule: { sessionsPerWeek: 6, sessionMinutes: 45 },
+      });
+
+    expect(response.status).toBe(201);
+    expect(response.body.riskFlags).toEqual([
+      expect.objectContaining({
+        code: 'RISK_HIGH_FREQUENCY_LOW_EXPERIENCE',
+        requiresMedicalClearance: false,
+      }),
+    ]);
+  });
+
+  it('请求体校验失败返回 400 与字段级明细（含未知字段）', async () => {
+    const response = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send({
+        ...validCreatePayload(),
+        body: { heightCm: 999, weightKg: 62.5 },
+        unexpected: true,
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    const fields = (response.body.error.details as Array<{ field: string }>).map(
+      (detail) => detail.field,
+    );
+    expect(fields).toEqual(expect.arrayContaining(['body.heightCm', 'unexpected']));
+  });
+
+  it('提交 S3 数据但无敏感数据同意时返回 400 CONSENT_REQUIRED', async () => {
+    const response = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send({
+        ...validCreatePayload(),
+        health: { conditions: [{ code: 'hypertension', status: 'active' }] },
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('CONSENT_REQUIRED');
+    expect(response.body.error.details[0].field).toBe('consent.sensitiveProcessingVersion');
+  });
+
+  it('读取本人画像：默认掩码，未同意时拒绝明文，同意后可读明文并留审计', async () => {
+    const created = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send({
+        ...validCreatePayload(),
+        health: {
+          conditions: [{ code: 'hypertension', status: 'active', sinceYear: 2020 }],
+        },
+        consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+      });
+    expect(created.status).toBe(201);
+
+    const masked = await request(context.app.getHttpServer())
+      .get('/api/v1/profiles/me')
+      .set('X-User-Id', USER_ID);
+    expect(masked.status).toBe(200);
+    expect(masked.body.health.conditions).toEqual({ present: true, count: 1 });
+    expect(JSON.stringify(masked.body)).not.toContain('hypertension');
+
+    const revealed = await request(context.app.getHttpServer())
+      .get('/api/v1/profiles/me?includeSensitive=true')
+      .set('X-User-Id', USER_ID);
+    expect(revealed.status).toBe(200);
+    expect(revealed.body.health.conditions).toEqual([
+      { code: 'hypertension', status: 'active', sinceYear: 2020, note: null },
+    ]);
+    const reads = context.repository.accessLog.filter(
+      (entry) => entry.action === 'profile.read_sensitive',
+    );
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.changedFields).toEqual([]);
+  });
+
+  it('未同意敏感数据处理时 includeSensitive 返回 403', async () => {
+    await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send(validCreatePayload());
+
+    const response = await request(context.app.getHttpServer())
+      .get('/api/v1/profiles/me?includeSensitive=true')
+      .set('X-User-Id', USER_ID);
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe('SENSITIVE_CONSENT_REQUIRED');
+  });
+
+  it('更新采用乐观锁，冲突返回 409 与最新版本', async () => {
+    const created = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send(validCreatePayload());
+    const profileId = created.body.id as string;
+
+    const first = await request(context.app.getHttpServer())
+      .patch(`/api/v1/profiles/${profileId}`)
+      .set('X-User-Id', USER_ID)
+      .send({ version: 1, schedule: { sessionsPerWeek: 4, sessionMinutes: 50 } });
+    expect(first.status).toBe(200);
+    expect(first.body.version).toBe(2);
+    expect(first.body.schedule).toEqual({ sessionsPerWeek: 4, sessionMinutes: 50 });
+
+    const conflict = await request(context.app.getHttpServer())
+      .patch(`/api/v1/profiles/${profileId}`)
+      .set('X-User-Id', USER_ID)
+      .send({ version: 1, goal: 'endurance' });
+
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error).toMatchObject({
+      code: 'VERSION_CONFLICT',
+      details: [{ field: 'version', currentVersion: 2 }],
+    });
+  });
+
+  it('读取他人画像返回 404，不泄露是否存在', async () => {
+    const created = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send(validCreatePayload());
+
+    const response = await request(context.app.getHttpServer())
+      .get(`/api/v1/profiles/${created.body.id}`)
+      .set('X-User-Id', OTHER_USER_ID);
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('PROFILE_NOT_FOUND');
+  });
+
+  it('未建档用户读取 me 返回 404；非法 UUID 返回 400', async () => {
+    const me = await request(context.app.getHttpServer())
+      .get('/api/v1/profiles/me')
+      .set('X-User-Id', OTHER_USER_ID);
+    expect(me.status).toBe(404);
+
+    const invalid = await request(context.app.getHttpServer())
+      .get('/api/v1/profiles/not-a-uuid')
+      .set('X-User-Id', USER_ID);
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.details[0].field).toBe('profileId');
+  });
+
+  it('透传调用方 X-Request-Id，未注册路由返回统一 404 错误体', async () => {
+    const response = await request(context.app.getHttpServer())
+      .get('/api/v1/unknown')
+      .set('X-User-Id', USER_ID)
+      .set('X-Request-Id', 'trace-abc_123');
+
+    expect(response.status).toBe(404);
+    expect(response.headers['x-request-id']).toBe('trace-abc_123');
+    expect(response.body.error).toMatchObject({
+      code: 'NOT_FOUND',
+      requestId: 'trace-abc_123',
+    });
+  });
+});

@@ -1,0 +1,191 @@
+import type { FieldCipherService } from '../crypto/field-cipher.service';
+import { sensitivePayloadAad } from '../crypto/field-cipher.service';
+import { createEmptyHealth, createEmptySpecialCategories } from '../domain/profile.types';
+import type {
+  BodyMetrics,
+  ConsentRecord,
+  Demographics,
+  ExperienceLevel,
+  Goal,
+  HealthProfile,
+  Profile,
+  ProfileStatus,
+  ProfileWritableState,
+  RiskCode,
+  RiskFlag,
+  RiskSeverity,
+  Sex,
+  SpecialCategories,
+} from '../domain/profile.types';
+import { hasAnySensitiveData } from '../domain/sensitivity';
+
+/** profiles 表行结构（pg 对 numeric 返回字符串，smallint/integer 返回 number） */
+export interface ProfileRow {
+  id: string;
+  user_id: string;
+  status: ProfileStatus;
+  goal: Goal;
+  experience_level: ExperienceLevel;
+  sessions_per_week: number;
+  session_minutes: number;
+  birth_year: number | null;
+  sex: Sex | null;
+  height_cm: string | null;
+  weight_kg: string | null;
+  body_fat_pct: string | null;
+  waist_cm: string | null;
+  resting_heart_rate: number | null;
+  sensitive_payload: string | null;
+  sensitive_key_version: number | null;
+  data_processing_consent_version: string;
+  sensitive_processing_consent_version: string | null;
+  guardian_consent_version: string | null;
+  consent_updated_at: Date | string;
+  version: number;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+export interface RiskFlagRow {
+  code: RiskCode;
+  severity: RiskSeverity;
+  message: string;
+  requires_medical_clearance: boolean;
+  requires_guardian_consent: boolean;
+  source_fields: string[];
+}
+
+interface SensitivePayload {
+  health?: Partial<HealthProfile>;
+  specialCategories?: Partial<SpecialCategories>;
+}
+
+export function mapRowToProfile(
+  row: ProfileRow,
+  flagRows: RiskFlagRow[],
+  cipher: FieldCipherService,
+): Profile {
+  const payload = decodePayload(row, cipher);
+
+  return {
+    id: row.id,
+    userId: row.user_id,
+    status: row.status,
+    goal: row.goal,
+    experienceLevel: row.experience_level,
+    schedule: {
+      sessionsPerWeek: row.sessions_per_week,
+      sessionMinutes: row.session_minutes,
+    },
+    body: mapBody(row),
+    demographics: mapDemographics(row),
+    health: mapHealth(payload?.health),
+    specialCategories: mapSpecialCategories(payload?.specialCategories),
+    consent: mapConsent(row),
+    riskFlags: flagRows.map(mapRiskFlag),
+    version: row.version,
+    createdAt: toIsoString(row.created_at),
+    updatedAt: toIsoString(row.updated_at),
+  };
+}
+
+/**
+ * 加密 S3+S4 payload。
+ * 无敏感数据时返回 null，避免「空密文」误判为已采集。
+ */
+export function encodeSensitivePayload(
+  state: Pick<ProfileWritableState, 'health' | 'specialCategories'>,
+  cipher: FieldCipherService,
+  profileId: string,
+): { payload: string | null; keyVersion: number | null } {
+  if (!hasAnySensitiveData(state)) {
+    return { payload: null, keyVersion: null };
+  }
+
+  const payload: SensitivePayload = {
+    health: state.health,
+    specialCategories: state.specialCategories,
+  };
+
+  return {
+    payload: cipher.encrypt(JSON.stringify(payload), sensitivePayloadAad(profileId)),
+    keyVersion: cipher.keyVersion,
+  };
+}
+
+function decodePayload(row: ProfileRow, cipher: FieldCipherService): SensitivePayload | null {
+  if (!row.sensitive_payload) {
+    return null;
+  }
+  const plaintext = cipher.decrypt(row.sensitive_payload, sensitivePayloadAad(row.id));
+  return JSON.parse(plaintext) as SensitivePayload;
+}
+
+function mapBody(row: ProfileRow): BodyMetrics {
+  return {
+    heightCm: toNumber(row.height_cm),
+    weightKg: toNumber(row.weight_kg),
+    bodyFatPct: toNumber(row.body_fat_pct),
+    waistCm: toNumber(row.waist_cm),
+    restingHeartRate: row.resting_heart_rate,
+  };
+}
+
+function mapDemographics(row: ProfileRow): Demographics {
+  return { birthYear: row.birth_year, sex: row.sex };
+}
+
+function mapHealth(raw: Partial<HealthProfile> | undefined): HealthProfile {
+  const empty = createEmptyHealth();
+  return {
+    conditions: raw?.conditions ?? empty.conditions,
+    medications: raw?.medications ?? empty.medications,
+    injuries: raw?.injuries ?? empty.injuries,
+    vitals: { ...empty.vitals, ...(raw?.vitals ?? {}) },
+    reproductive: { ...empty.reproductive, ...(raw?.reproductive ?? {}) },
+    eatingBehavior: { ...empty.eatingBehavior, ...(raw?.eatingBehavior ?? {}) },
+  };
+}
+
+function mapSpecialCategories(raw: Partial<SpecialCategories> | undefined): SpecialCategories {
+  const empty = createEmptySpecialCategories();
+  return {
+    hasDisability: raw?.hasDisability ?? empty.hasDisability,
+    disabilityNote: raw?.disabilityNote ?? empty.disabilityNote,
+    infectiousDiseaseCodes: raw?.infectiousDiseaseCodes ?? empty.infectiousDiseaseCodes,
+    mentalHealthCodes: raw?.mentalHealthCodes ?? empty.mentalHealthCodes,
+    geneticTestingDone: raw?.geneticTestingDone ?? empty.geneticTestingDone,
+  };
+}
+
+function mapConsent(row: ProfileRow): ConsentRecord {
+  return {
+    dataProcessingVersion: row.data_processing_consent_version,
+    sensitiveProcessingVersion: row.sensitive_processing_consent_version,
+    guardianConsentVersion: row.guardian_consent_version,
+    updatedAt: toIsoString(row.consent_updated_at),
+  };
+}
+
+function mapRiskFlag(row: RiskFlagRow): RiskFlag {
+  return {
+    code: row.code,
+    severity: row.severity,
+    message: row.message,
+    requiresMedicalClearance: row.requires_medical_clearance,
+    requiresGuardianConsent: row.requires_guardian_consent,
+    sourceFields: row.source_fields,
+  };
+}
+
+function toNumber(value: string | number | null): number | null {
+  if (value === null) {
+    return null;
+  }
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function toIsoString(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}

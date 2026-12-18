@@ -1,0 +1,75 @@
+import { HttpException } from '@nestjs/common';
+
+/**
+ * 稳定错误码（与 OpenAPI `ErrorCode` 一一对应）。
+ * 前端按 code 分支，禁止解析 message 文案；新增码必须同步契约。
+ */
+export type ApiErrorCode =
+  | 'VALIDATION_ERROR'
+  | 'CONSENT_REQUIRED'
+  | 'UNAUTHENTICATED'
+  | 'SENSITIVE_CONSENT_REQUIRED'
+  | 'PROFILE_NOT_FOUND'
+  | 'PROFILE_ALREADY_EXISTS'
+  | 'VERSION_CONFLICT'
+  | 'NOT_FOUND'
+  | 'FORBIDDEN'
+  | 'CONFLICT'
+  | 'INTERNAL_ERROR';
+
+export interface ApiErrorDetail {
+  /** 出错字段路径，与请求体结构一致，如 `body.heightCm`、`health.conditions.0.code` */
+  field: string;
+  message: string;
+  /** 仅 VERSION_CONFLICT 返回最新版本，便于前端重放 */
+  currentVersion?: number;
+}
+
+/**
+ * 业务异常：携带稳定错误码与字段级明细。
+ * 注意：message 面向终端用户，不得包含健康数据、SQL、堆栈或密钥。
+ */
+export class ApiError extends HttpException {
+  readonly code: ApiErrorCode;
+  readonly details?: ApiErrorDetail[];
+
+  constructor(code: ApiErrorCode, message: string, status: number, details?: ApiErrorDetail[]) {
+    super({ code, message, ...(details ? { details } : {}) }, status);
+    this.code = code;
+    this.details = details;
+  }
+
+  static validation(details: ApiErrorDetail[]): ApiError {
+    return new ApiError('VALIDATION_ERROR', '请求参数校验失败', 400, details);
+  }
+
+  static consent(field: string, message: string): ApiError {
+    return new ApiError('CONSENT_REQUIRED', '缺少必要的同意记录', 400, [{ field, message }]);
+  }
+
+  static unauthenticated(message = '缺少有效的身份信息'): ApiError {
+    return new ApiError('UNAUTHENTICATED', message, 401);
+  }
+
+  static sensitiveConsentRequired(): ApiError {
+    return new ApiError(
+      'SENSITIVE_CONSENT_REQUIRED',
+      '该画像未记录敏感数据同意版本，不能返回明文',
+      403,
+    );
+  }
+
+  static profileNotFound(): ApiError {
+    return new ApiError('PROFILE_NOT_FOUND', '未找到可访问的健康画像', 404);
+  }
+
+  static profileAlreadyExists(): ApiError {
+    return new ApiError('PROFILE_ALREADY_EXISTS', '当前用户已存在健康画像，请使用更新接口', 409);
+  }
+
+  static versionConflict(currentVersion: number): ApiError {
+    return new ApiError('VERSION_CONFLICT', '画像已被其他端更新，请重新读取后再提交', 409, [
+      { field: 'version', message: '版本不一致', currentVersion },
+    ]);
+  }
+}

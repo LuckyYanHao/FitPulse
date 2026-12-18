@@ -1,0 +1,164 @@
+import { evaluateRiskFlags } from './risk-rules';
+import { createEmptyHealth, createEmptySpecialCategories } from './profile.types';
+import type { HealthProfile, SpecialCategories } from './profile.types';
+
+function baseInput() {
+  return {
+    birthYear: 1990,
+    heightCm: 172,
+    weightKg: 70,
+    experienceLevel: 'beginner' as const,
+    sessionsPerWeek: 3,
+    health: createEmptyHealth(),
+    specialCategories: createEmptySpecialCategories(),
+    currentYear: 2026,
+  };
+}
+
+function withHealth(patch: Partial<HealthProfile>) {
+  return { ...baseInput(), health: { ...createEmptyHealth(), ...patch } };
+}
+
+function withSpecial(patch: Partial<SpecialCategories>) {
+  return { ...baseInput(), specialCategories: { ...createEmptySpecialCategories(), ...patch } };
+}
+
+function codes(flags: ReturnType<typeof evaluateRiskFlags>): string[] {
+  return flags.map((flag) => flag.code);
+}
+
+describe('evaluateRiskFlags', () => {
+  it('无健康风险数据时不产生任何标记', () => {
+    expect(evaluateRiskFlags(baseInput())).toEqual([]);
+  });
+
+  it('心血管相关病史标记为 high 且需要医疗许可', () => {
+    const flags = evaluateRiskFlags(
+      withHealth({
+        conditions: [{ code: 'hypertension', status: 'active', sinceYear: 2020, note: null }],
+      }),
+    );
+
+    expect(flags).toHaveLength(1);
+    expect(flags[0]).toMatchObject({
+      code: 'RISK_CARDIOVASCULAR_HISTORY',
+      severity: 'high',
+      requiresMedicalClearance: true,
+      requiresGuardianConsent: false,
+      sourceFields: ['health.conditions'],
+    });
+  });
+
+  it('代谢与呼吸系统病史分别标记', () => {
+    const flags = evaluateRiskFlags(
+      withHealth({
+        conditions: [
+          { code: 'diabetes_type2', status: 'active', sinceYear: null, note: null },
+          { code: 'asthma', status: 'history', sinceYear: null, note: null },
+        ],
+      }),
+    );
+
+    expect(codes(flags)).toEqual(['RISK_METABOLIC_CONDITION', 'RISK_RESPIRATORY_CONDITION']);
+  });
+
+  it('未愈伤病与术后恢复期分别标记，已愈伤病不标记', () => {
+    const healed = evaluateRiskFlags(
+      withHealth({
+        injuries: [{ area: 'knee', code: 'meniscus_tear', status: 'resolved', sinceYear: null }],
+      }),
+    );
+    expect(healed).toEqual([]);
+
+    const active = evaluateRiskFlags(
+      withHealth({
+        conditions: [{ code: 'post_surgery', status: 'active', sinceYear: null, note: null }],
+        injuries: [
+          { area: 'shoulder', code: 'rotator_cuff_tear', status: 'recovering', sinceYear: null },
+        ],
+      }),
+    );
+    expect(codes(active)).toEqual(['RISK_MUSCULOSKELETAL_INJURY', 'RISK_POST_SURGERY']);
+  });
+
+  it('孕期标记为 high，需要医疗许可', () => {
+    const flags = evaluateRiskFlags(withHealth({ reproductive: { pregnancyStatus: 'pregnant' } }));
+
+    expect(flags[0]).toMatchObject({
+      code: 'RISK_PREGNANCY_OR_POSTPARTUM',
+      severity: 'high',
+      requiresMedicalClearance: true,
+    });
+  });
+
+  it('自述进食行为困扰与特殊类别数据均标记为 high', () => {
+    const eating = evaluateRiskFlags(
+      withHealth({ eatingBehavior: { selfReportedDisorder: true } }),
+    );
+    expect(codes(eating)).toEqual(['RISK_EATING_BEHAVIOR_SELF_REPORTED']);
+
+    const special = evaluateRiskFlags(withSpecial({ mentalHealthCodes: ['depression'] }));
+    expect(codes(special)).toEqual(['RISK_SPECIAL_CATEGORY_PRESENT']);
+  });
+
+  it('未成年标记需要监护人同意，不要求医疗许可', () => {
+    const flags = evaluateRiskFlags({ ...baseInput(), birthYear: 2012 });
+
+    expect(flags[0]).toMatchObject({
+      code: 'RISK_UNDERAGE',
+      severity: 'high',
+      requiresMedicalClearance: false,
+      requiresGuardianConsent: true,
+    });
+  });
+
+  it('BMI 极端区间与高频低经验各产生一条 caution 标记', () => {
+    const bmi = evaluateRiskFlags({ ...baseInput(), heightCm: 180, weightKg: 40 });
+    expect(codes(bmi)).toEqual(['RISK_EXTREME_BMI']);
+
+    const frequency = evaluateRiskFlags({
+      ...baseInput(),
+      experienceLevel: 'none',
+      sessionsPerWeek: 6,
+    });
+    expect(codes(frequency)).toEqual(['RISK_HIGH_FREQUENCY_LOW_EXPERIENCE']);
+    expect(frequency[0]?.severity).toBe('caution');
+  });
+
+  it('输出按严重度降序、同级按 code 升序，结果稳定可复现', () => {
+    const flags = evaluateRiskFlags({
+      ...baseInput(),
+      birthYear: 2010,
+      heightCm: 180,
+      weightKg: 40,
+      health: {
+        ...createEmptyHealth(),
+        conditions: [
+          { code: 'asthma', status: 'active', sinceYear: null, note: null },
+          { code: 'hypertension', status: 'active', sinceYear: null, note: null },
+        ],
+      },
+    });
+
+    expect(flags.map((flag) => flag.severity)).toEqual(['high', 'high', 'caution', 'caution']);
+    expect(flags.map((flag) => flag.code)).toEqual([
+      'RISK_CARDIOVASCULAR_HISTORY',
+      'RISK_UNDERAGE',
+      'RISK_EXTREME_BMI',
+      'RISK_RESPIRATORY_CONDITION',
+    ]);
+  });
+
+  it('提示文案不含诊断结论，只表达「已记录标记 / 建议专业评估」', () => {
+    const flags = evaluateRiskFlags(
+      withHealth({
+        conditions: [{ code: 'diabetes_type2', status: 'active', sinceYear: null, note: null }],
+      }),
+    );
+
+    for (const flag of flags) {
+      expect(flag.message).not.toMatch(/确诊|患有|诊断为|治疗方案/);
+      expect(flag.message.length).toBeGreaterThan(0);
+    }
+  });
+});

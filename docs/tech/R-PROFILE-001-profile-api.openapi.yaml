@@ -1,0 +1,1032 @@
+openapi: 3.1.0
+info:
+  title: FitPulse API · 健康画像（R-PROFILE-001）
+  version: 1.0.0
+  description: |
+    健康画像（Profile）服务端契约，覆盖创建、读取、更新三个接口。
+
+    **通用约定**
+    - 全局前缀 `/api/v1`；请求与响应均为 `application/json; charset=utf-8`。
+    - 身份：请求头 `X-User-Id`（UUID）。当前为过渡方案（见 ADR-001 D4），生产环境默认 fail-closed。
+    - 追踪：请求头 `X-Request-Id` 可选，非法时由服务端重新生成；响应恒回显至 `X-Request-Id`。
+    - 时间：ISO 8601 UTC（`2026-12-18T08:00:00.000Z`）。
+    - 错误：统一错误体 `ErrorResponse`，`error.code` 为稳定契约，前端按 code 分支，不解析 message。
+
+    **数据分级（S1–S4，见 ADR-001 §7）**
+    - S1 内部/低敏：枚举、计数、时间戳 → 明文存储、明文返回。
+    - S2 一般个人信息：体格与人口学 → 明文存储，仅 owner 可读。
+    - S3 敏感健康信息：健康史、用药、伤病、体征、孕产、进食行为 → AES-256-GCM 加密存储；
+      默认掩码为 `{present,count}`，仅当 `includeSensitive=true` 且记录已存敏感数据同意版本时返回明文。
+    - S4 特殊类别：残疾、传染病、精神心理、基因检测 → 加密存储，**只写不读**，响应只暴露 `{present}`。
+
+    **风险标记**
+    - 服务端按确定性规则输出 `riskFlags`，仅用于安全提示与后续计划生成的约束，
+      **不构成医疗诊断、不输出疾病结论**；响应固定附 `disclaimer`。
+
+    **未决项**
+    - PRD 未入库（见 `docs/tech/R-PROFILE-001-实现假设与阻塞.md`），标记 `x-assumption` 的字段为按团队规范推导，
+      产品经理确认后可能调整。
+  contact:
+    name: FitPulse 后端
+servers:
+  - url: /api/v1
+    description: 同源部署（开发环境由 Vite/网关代理）
+tags:
+  - name: Profile
+    description: 健康画像建档与维护
+security:
+  - UserHeader: []
+
+paths:
+  /profiles:
+    post:
+      tags: [Profile]
+      operationId: createProfile
+      summary: 创建当前用户的健康画像
+      description: |
+        - 一个用户仅一份有效画像；已存在时返回 `409 PROFILE_ALREADY_EXISTS`（不返回他人数据）。
+        - 存在 S3/S4 数据时必须提供 `consent.sensitiveProcessingVersion`，否则 `400 CONSENT_REQUIRED`。
+        - `demographics.birthYear` 表明未满 18 岁时必须提供 `consent.guardianConsentVersion`，否则 `400 CONSENT_REQUIRED`。
+        - 成功后返回完整画像（S3 默认掩码、S4 仅 `{present}`），并写入 `profile_access_log`。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileCreateRequest'
+            examples:
+              minimal:
+                summary: 最小建档（仅 S1 + S2）
+                value:
+                  goal: fat_loss
+                  experienceLevel: beginner
+                  schedule:
+                    sessionsPerWeek: 3
+                    sessionMinutes: 45
+                  body:
+                    heightCm: 168
+                    weightKg: 62.5
+                  demographics:
+                    birthYear: 1996
+                    sex: female
+                  consent:
+                    dataProcessingVersion: v1
+              withSensitive:
+                summary: 含 S3 健康史（需敏感数据同意）
+                value:
+                  goal: rehabilitation
+                  experienceLevel: none
+                  schedule:
+                    sessionsPerWeek: 2
+                    sessionMinutes: 30
+                  body:
+                    heightCm: 175
+                    weightKg: 82
+                    restingHeartRate: 78
+                  demographics:
+                    birthYear: 1979
+                    sex: male
+                  health:
+                    conditions:
+                      - code: hypertension
+                        status: active
+                        sinceYear: 2021
+                    medications:
+                      - name: 示例药物A
+                        note: 每日一次（示例数据，非真实用户信息）
+                    injuries:
+                      - area: knee
+                        code: meniscus_tear
+                        status: recovering
+                        sinceYear: 2025
+                    vitals:
+                      systolicBp: 132
+                      diastolicBp: 84
+                  consent:
+                    dataProcessingVersion: v1
+                    sensitiveProcessingVersion: v1
+      responses:
+        '201':
+          description: 创建成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Location:
+              description: 新画像资源地址
+              schema:
+                type: string
+                example: /api/v1/profiles/6f1f0f4e-2d6a-4c0f-9a5e-1a2b3c4d5e6f
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '409':
+          $ref: '#/components/responses/ProfileAlreadyExists'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /profiles/me:
+    get:
+      tags: [Profile]
+      operationId: getMyProfile
+      summary: 读取当前用户的健康画像
+      description: 按身份头解析当前用户；未建档返回 `404 PROFILE_NOT_FOUND`。
+      parameters:
+        - $ref: '#/components/parameters/IncludeSensitive'
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: 读取成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              description: 健康数据禁止缓存
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SensitiveConsentRequired'
+        '404':
+          $ref: '#/components/responses/ProfileNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /profiles/{profileId}:
+    get:
+      tags: [Profile]
+      operationId: getProfileById
+      summary: 按 ID 读取健康画像（owner 校验）
+      description: |
+        仅允许读取自己的画像。非本人或不存在统一返回 `404 PROFILE_NOT_FOUND`，避免枚举他人画像 ID。
+      parameters:
+        - $ref: '#/components/parameters/ProfileId'
+        - $ref: '#/components/parameters/IncludeSensitive'
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: 读取成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              description: 健康数据禁止缓存
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SensitiveConsentRequired'
+        '404':
+          $ref: '#/components/responses/ProfileNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Profile]
+      operationId: updateProfile
+      summary: 更新健康画像（乐观锁 + 局部更新）
+      description: |
+        **必填 `version`**：与库中当前版本不一致返回 `409 VERSION_CONFLICT`（`details.currentVersion` 为最新值）。
+
+        **合并语义**（详见 `x-merge-semantics`）：
+        - 顶层字段：出现即覆盖；显式 `null` 表示清空该字段。
+        - 区块对象（`schedule` / `body` / `demographics` / `health` / `specialCategories`）：按键合并，未出现的键保持不变。
+        - 区块内的数组（`conditions` / `medications` / `injuries`）与 `specialCategories` 的数组字段：**整体替换**，`null` 或 `[]` 表示清空。
+        - 修改后风险标记整体重算（不做增量）。
+        - 若请求中新增 S3/S4 数据但记录中没有敏感数据同意版本，且请求未提供 `consent.sensitiveProcessingVersion`，返回 `400 CONSENT_REQUIRED`。
+      parameters:
+        - $ref: '#/components/parameters/ProfileId'
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileUpdateRequest'
+            examples:
+              adjustSchedule:
+                summary: 调整训练频次（乐观锁）
+                value:
+                  version: 2
+                  schedule:
+                    sessionsPerWeek: 4
+              clearBodyFat:
+                summary: 清空体脂率并追加一条伤病
+                value:
+                  version: 3
+                  body:
+                    bodyFatPct: null
+                  health:
+                    injuries:
+                      - area: shoulder
+                        code: rotator_cuff_tear
+                        status: recovering
+      responses:
+        '200':
+          description: 更新成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SensitiveConsentRequired'
+        '404':
+          $ref: '#/components/responses/ProfileNotFound'
+        '409':
+          $ref: '#/components/responses/VersionConflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    UserHeader:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: |
+        过渡身份（ADR-001 D4）：值为 UUID，表示当前登录用户。
+        生产环境默认禁用（`AUTH_MODE=jwt` 未实现时一律 401 `UNAUTHENTICATED`）。
+
+  parameters:
+    ProfileId:
+      name: profileId
+      in: path
+      required: true
+      description: 画像 ID（UUID）
+      schema:
+        type: string
+        format: uuid
+    IncludeSensitive:
+      name: includeSensitive
+      in: query
+      required: false
+      description: |
+        是否返回 S3 明文。默认 `false`（掩码）。为 `true` 时要求该画像已存敏感数据同意版本，
+        否则 `403 SENSITIVE_CONSENT_REQUIRED`；且本次读取会记入 `profile_access_log`（`profile.read_sensitive`）。
+        S4 特殊类别无论该参数为何值均不返回明文。
+      schema:
+        type: boolean
+        default: false
+    XRequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: 调用方追踪 ID（1–64 位，`[A-Za-z0-9._:-]`）；非法或缺省时服务端生成 UUID。
+      schema:
+        type: string
+        maxLength: 64
+        pattern: '^[A-Za-z0-9._:-]{1,64}$'
+
+  headers:
+    XRequestId:
+      description: 本次请求的追踪 ID（服务端生成的 UUID，或调用方透传的合法 ID；与错误体、访问审计一致）
+      schema:
+        type: string
+        maxLength: 64
+
+  responses:
+    ValidationError:
+      description: 参数校验失败（`VALIDATION_ERROR`）或缺少必要同意（`CONSENT_REQUIRED`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            validation:
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 请求参数校验失败
+                  details:
+                    - field: body.heightCm
+                      message: heightCm 必须在 120 到 230 之间
+                    - field: health.conditions[0].code
+                      message: code 必须匹配 ^[a-z][a-z0-9_]{1,63}$
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+            consent:
+              value:
+                error:
+                  code: CONSENT_REQUIRED
+                  message: 提交敏感健康数据前必须记录敏感数据单独同意版本
+                  details:
+                    - field: consent.sensitiveProcessingVersion
+                      message: 存在 S3/S4 数据时必须提供
+                  requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+    Unauthenticated:
+      description: 缺少/非法身份，或生产环境未启用鉴权（`UNAUTHENTICATED`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: UNAUTHENTICATED
+              message: 缺少有效的身份信息
+              requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+    SensitiveConsentRequired:
+      description: 请求 S3 明文但记录中缺少敏感数据同意版本（`SENSITIVE_CONSENT_REQUIRED`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: SENSITIVE_CONSENT_REQUIRED
+              message: 该画像未记录敏感数据同意版本，不能返回明文
+              requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+    ProfileNotFound:
+      description: 画像不存在或不属于当前用户（`PROFILE_NOT_FOUND`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: PROFILE_NOT_FOUND
+              message: 未找到可访问的健康画像
+              requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+    ProfileAlreadyExists:
+      description: 当前用户已有画像（`PROFILE_ALREADY_EXISTS`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: PROFILE_ALREADY_EXISTS
+              message: 当前用户已存在健康画像，请使用更新接口
+              requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+    VersionConflict:
+      description: 乐观锁版本冲突（`VERSION_CONFLICT`），`details[0].currentVersion` 为最新版本
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: VERSION_CONFLICT
+              message: 画像已被其他端更新，请重新读取后再提交
+              details:
+                - field: version
+                  message: 版本不一致
+                  currentVersion: 5
+              requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+    InternalError:
+      description: 服务端异常（`INTERNAL_ERROR`），不返回堆栈与任何健康数据
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: 服务暂时不可用，请稍后重试
+              requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+
+  schemas:
+    # ---------------------------------------------------------------- 枚举
+    Goal:
+      type: string
+      description: 'S1 训练目标（`x-assumption` A-03）'
+      enum: [fat_loss, muscle_gain, endurance, general_fitness, rehabilitation]
+    ExperienceLevel:
+      type: string
+      description: 'S1 运动基础（`x-assumption` A-03）'
+      enum: [none, beginner, intermediate, advanced]
+    Sex:
+      type: string
+      description: 'S2 生理性别（用于心率区间等计算，允许不披露）'
+      enum: [female, male, other, undisclosed]
+    ProfileStatus:
+      type: string
+      description: S1 画像状态
+      enum: [active, archived]
+    ConditionStatus:
+      type: string
+      description: S3 病史状态（用户自述，非诊断）
+      enum: [active, history, resolved]
+    InjuryStatus:
+      type: string
+      description: S3 伤病状态（用户自述，非诊断）
+      enum: [active, recovering, resolved]
+    PregnancyStatus:
+      type: string
+      description: S3 孕产状态（用户自述）
+      enum: [not_applicable, pregnant, postpartum, breastfeeding]
+    RiskSeverity:
+      type: string
+      description: 风险标记严重度（仅影响提示与计划约束，不代表医学结论）
+      enum: [info, caution, high]
+    RiskCode:
+      type: string
+      description: |
+        风险标记码（确定性规则，见 ADR-001 D7 / A-10）。语义均为「已记录某类标记」，不是诊断。
+        - `RISK_CARDIOVASCULAR_HISTORY` 心血管相关病史标记（high，需医疗许可）
+        - `RISK_METABOLIC_CONDITION` 代谢相关病史标记（caution，需医疗许可）
+        - `RISK_RESPIRATORY_CONDITION` 呼吸系统相关病史标记（caution，需医疗许可）
+        - `RISK_MUSCULOSKELETAL_INJURY` 未愈伤病标记（caution，需医疗许可）
+        - `RISK_POST_SURGERY` 术后恢复期标记（caution，需医疗许可）
+        - `RISK_PREGNANCY_OR_POSTPARTUM` 孕期/产后/哺乳期标记（high，需医疗许可）
+        - `RISK_EATING_BEHAVIOR_SELF_REPORTED` 自述进食行为异常标记（high，需医疗许可）
+        - `RISK_SPECIAL_CATEGORY_PRESENT` 存在 S4 特殊类别数据（high，需医疗许可）
+        - `RISK_UNDERAGE` 未满 18 周岁（high，需监护人同意）
+        - `RISK_EXTREME_BMI` BMI 处于极端区间（caution）
+        - `RISK_HIGH_FREQUENCY_LOW_EXPERIENCE` 无经验且周频次偏高（caution）
+      enum:
+        - RISK_CARDIOVASCULAR_HISTORY
+        - RISK_METABOLIC_CONDITION
+        - RISK_RESPIRATORY_CONDITION
+        - RISK_MUSCULOSKELETAL_INJURY
+        - RISK_POST_SURGERY
+        - RISK_PREGNANCY_OR_POSTPARTUM
+        - RISK_EATING_BEHAVIOR_SELF_REPORTED
+        - RISK_SPECIAL_CATEGORY_PRESENT
+        - RISK_UNDERAGE
+        - RISK_EXTREME_BMI
+        - RISK_HIGH_FREQUENCY_LOW_EXPERIENCE
+    ErrorCode:
+      type: string
+      description: |
+        稳定错误码：
+        - `VALIDATION_ERROR` 400 入参校验失败
+        - `CONSENT_REQUIRED` 400 缺少必要同意版本
+        - `UNAUTHENTICATED` 401 身份缺失或鉴权未启用
+        - `SENSITIVE_CONSENT_REQUIRED` 403 无敏感数据同意却请求明文
+        - `PROFILE_NOT_FOUND` 404 画像不存在或非本人
+        - `PROFILE_ALREADY_EXISTS` 409 重复建档
+        - `VERSION_CONFLICT` 409 乐观锁冲突
+        - `NOT_FOUND` 404 兜底：未注册路由等非画像资源
+        - `FORBIDDEN` 403 兜底：其他权限拒绝
+        - `CONFLICT` 409 兜底：其他资源冲突
+        - `INTERNAL_ERROR` 500 未预期异常
+      enum:
+        - VALIDATION_ERROR
+        - CONSENT_REQUIRED
+        - UNAUTHENTICATED
+        - SENSITIVE_CONSENT_REQUIRED
+        - PROFILE_NOT_FOUND
+        - PROFILE_ALREADY_EXISTS
+        - VERSION_CONFLICT
+        - NOT_FOUND
+        - FORBIDDEN
+        - CONFLICT
+        - INTERNAL_ERROR
+
+    # ---------------------------------------------------------------- 输入区块
+    Schedule:
+      type: object
+      description: 'S1 训练安排'
+      additionalProperties: false
+      required: [sessionsPerWeek, sessionMinutes]
+      properties:
+        sessionsPerWeek:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: 每周训练次数
+        sessionMinutes:
+          type: integer
+          minimum: 10
+          maximum: 180
+          description: 单次训练时长（分钟）
+    BodyMetrics:
+      type: object
+      description: 'S2 身体数据（均选填，单位见字段描述）'
+      additionalProperties: false
+      properties:
+        heightCm:
+          type: number
+          minimum: 120
+          maximum: 230
+          multipleOf: 0.1
+          description: 身高（厘米）
+        weightKg:
+          type: number
+          minimum: 30
+          maximum: 300
+          multipleOf: 0.1
+          description: 体重（千克）
+        bodyFatPct:
+          type: number
+          minimum: 3
+          maximum: 70
+          multipleOf: 0.1
+          description: 体脂率（%）
+        waistCm:
+          type: number
+          minimum: 40
+          maximum: 200
+          multipleOf: 0.1
+          description: 腰围（厘米）
+        restingHeartRate:
+          type: integer
+          minimum: 30
+          maximum: 220
+          description: 静息心率（次/分）
+    Demographics:
+      type: object
+      description: 'S2 人口学信息'
+      additionalProperties: false
+      properties:
+        birthYear:
+          type: integer
+          minimum: 1900
+          maximum: 2100
+          description: 出生年份（用于年龄段与未成年判定，不采集完整生日）
+        sex:
+          $ref: '#/components/schemas/Sex'
+    Condition:
+      type: object
+      description: 'S3 病史条目（用户自述）'
+      additionalProperties: false
+      required: [code, status]
+      properties:
+        code:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{1,63}$'
+          description: 受控词表代码（如 `hypertension`、`diabetes_type2`、`post_surgery`）
+        status:
+          $ref: '#/components/schemas/ConditionStatus'
+        sinceYear:
+          type: integer
+          minimum: 1900
+          maximum: 2100
+          description: 起始年份（可选，不采集具体日期）
+        note:
+          type: string
+          maxLength: 300
+          description: 用户补充说明（自由文本，加密存储，永不写日志）
+    Medication:
+      type: object
+      description: 'S3 用药条目（用户自述）'
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        note:
+          type: string
+          maxLength: 300
+    Injury:
+      type: object
+      description: 'S3 伤病条目（用户自述）'
+      additionalProperties: false
+      required: [area, code, status]
+      properties:
+        area:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{1,31}$'
+          description: 部位代码（如 `knee`、`shoulder`、`lower_back`）
+        code:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{1,63}$'
+        status:
+          $ref: '#/components/schemas/InjuryStatus'
+        sinceYear:
+          type: integer
+          minimum: 1900
+          maximum: 2100
+    Vitals:
+      type: object
+      description: 'S3 体征（用户自测或设备导入）'
+      additionalProperties: false
+      properties:
+        systolicBp:
+          type: integer
+          minimum: 70
+          maximum: 260
+          description: 收缩压（mmHg）
+        diastolicBp:
+          type: integer
+          minimum: 40
+          maximum: 160
+          description: 舒张压（mmHg）
+        fastingGlucoseMmol:
+          type: number
+          minimum: 2
+          maximum: 30
+          multipleOf: 0.1
+          description: 空腹血糖（mmol/L）
+    Reproductive:
+      type: object
+      description: 'S3 孕产状态'
+      additionalProperties: false
+      properties:
+        pregnancyStatus:
+          $ref: '#/components/schemas/PregnancyStatus'
+    EatingBehavior:
+      type: object
+      description: 'S3 进食行为自述（仅用于安全提示，不做诊断）'
+      additionalProperties: false
+      properties:
+        selfReportedDisorder:
+          type: boolean
+          description: 是否自述存在进食行为困扰
+    HealthInput:
+      type: object
+      description: 'S3 敏感健康区块（加密存储）'
+      additionalProperties: false
+      properties:
+        conditions:
+          type: array
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/Condition'
+        medications:
+          type: array
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/Medication'
+        injuries:
+          type: array
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/Injury'
+        vitals:
+          $ref: '#/components/schemas/Vitals'
+        reproductive:
+          $ref: '#/components/schemas/Reproductive'
+        eatingBehavior:
+          $ref: '#/components/schemas/EatingBehavior'
+    SpecialCategoriesInput:
+      type: object
+      description: 'S4 特殊类别（只写不读，加密存储）'
+      additionalProperties: false
+      properties:
+        hasDisability:
+          type: boolean
+        disabilityNote:
+          type: string
+          maxLength: 300
+        infectiousDiseaseCodes:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            pattern: '^[a-z][a-z0-9_]{1,63}$'
+        mentalHealthCodes:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            pattern: '^[a-z][a-z0-9_]{1,63}$'
+        geneticTestingDone:
+          type: boolean
+    ConsentInput:
+      type: object
+      description: 同意记录。版本号形如 `v1`、`v2`，用于追溯用户同意的是哪一版告知文本。
+      additionalProperties: false
+      required: [dataProcessingVersion]
+      properties:
+        dataProcessingVersion:
+          type: string
+          pattern: '^v[0-9]{1,3}$'
+          description: 个人信息处理告知同意版本（必填）
+        sensitiveProcessingVersion:
+          type: string
+          pattern: '^v[0-9]{1,3}$'
+          description: 敏感个人信息单独同意版本（提交 S3/S4 数据时必填）
+        guardianConsentVersion:
+          type: string
+          pattern: '^v[0-9]{1,3}$'
+          description: 监护人同意版本（未成年时必填）
+
+    # ---------------------------------------------------------------- 请求体
+    ProfileCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [goal, experienceLevel, schedule, consent]
+      properties:
+        goal:
+          $ref: '#/components/schemas/Goal'
+        experienceLevel:
+          $ref: '#/components/schemas/ExperienceLevel'
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+        body:
+          $ref: '#/components/schemas/BodyMetrics'
+        demographics:
+          $ref: '#/components/schemas/Demographics'
+        health:
+          $ref: '#/components/schemas/HealthInput'
+        specialCategories:
+          $ref: '#/components/schemas/SpecialCategoriesInput'
+        consent:
+          $ref: '#/components/schemas/ConsentInput'
+    ProfileUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      description: 局部更新；未出现的字段保持不变，显式 `null` 表示清空。
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: 客户端读到的画像版本（乐观锁）
+        goal:
+          $ref: '#/components/schemas/Goal'
+        experienceLevel:
+          $ref: '#/components/schemas/ExperienceLevel'
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+        body:
+          oneOf:
+            - $ref: '#/components/schemas/BodyMetrics'
+            - type: 'null'
+        demographics:
+          oneOf:
+            - $ref: '#/components/schemas/Demographics'
+            - type: 'null'
+        health:
+          oneOf:
+            - $ref: '#/components/schemas/HealthInput'
+            - type: 'null'
+        specialCategories:
+          oneOf:
+            - $ref: '#/components/schemas/SpecialCategoriesInput'
+            - type: 'null'
+        consent:
+          $ref: '#/components/schemas/ConsentInput'
+      x-merge-semantics:
+        scalars: 出现即覆盖，`null` 清空（`goal`、`experienceLevel`、`schedule`、`consent` 不允许清空，传 `null` → 400）
+        objects: 按键合并，未出现的键保持原值；键值为 `null` 时清空该键
+        arrays: '`conditions` / `medications` / `injuries` / S4 数组字段整体替换，`null` 或 `[]` 清空'
+
+    # ---------------------------------------------------------------- 响应
+    SensitiveCount:
+      type: object
+      description: S3 字段的默认掩码表示（不含明文）
+      required: [present]
+      properties:
+        present:
+          type: boolean
+        count:
+          type: integer
+          minimum: 0
+    SensitivityPresence:
+      type: object
+      description: 仅表达「是否已填写」，不含明文
+      required: [present]
+      properties:
+        present:
+          type: boolean
+    HealthMasked:
+      type: object
+      description: S3 掩码视图（`includeSensitive=false`）
+      properties:
+        conditions:
+          $ref: '#/components/schemas/SensitiveCount'
+        medications:
+          $ref: '#/components/schemas/SensitiveCount'
+        injuries:
+          $ref: '#/components/schemas/SensitiveCount'
+        vitals:
+          $ref: '#/components/schemas/SensitivityPresence'
+        reproductive:
+          $ref: '#/components/schemas/SensitivityPresence'
+        eatingBehavior:
+          $ref: '#/components/schemas/SensitivityPresence'
+    HealthRevealed:
+      type: object
+      description: S3 明文视图（`includeSensitive=true` 且已存敏感数据同意）
+      properties:
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Condition'
+        medications:
+          type: array
+          items:
+            $ref: '#/components/schemas/Medication'
+        injuries:
+          type: array
+          items:
+            $ref: '#/components/schemas/Injury'
+        vitals:
+          $ref: '#/components/schemas/Vitals'
+        reproductive:
+          $ref: '#/components/schemas/Reproductive'
+        eatingBehavior:
+          $ref: '#/components/schemas/EatingBehavior'
+    RiskFlag:
+      type: object
+      additionalProperties: false
+      required:
+        [code, severity, message, requiresMedicalClearance, requiresGuardianConsent, sourceFields]
+      properties:
+        code:
+          $ref: '#/components/schemas/RiskCode'
+        severity:
+          $ref: '#/components/schemas/RiskSeverity'
+        message:
+          type: string
+          description: 非诊断性提示文案（固定措辞，前端原样展示）
+        requiresMedicalClearance:
+          type: boolean
+          description: 生成/执行高强度训练计划前是否需要专业医疗许可（由计划模块消费）
+        requiresGuardianConsent:
+          type: boolean
+        sourceFields:
+          type: array
+          items:
+            type: string
+          description: 触发该标记的字段路径（不含字段值）
+    ConsentRecord:
+      type: object
+      description: 已记录的同意版本（不含身份信息）
+      required: [dataProcessingVersion]
+      properties:
+        dataProcessingVersion:
+          type: string
+        sensitiveProcessingVersion:
+          type: string
+          nullable: true
+        guardianConsentVersion:
+          type: string
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+    ProfileResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - userId
+        - status
+        - goal
+        - experienceLevel
+        - schedule
+        - body
+        - demographics
+        - health
+        - specialCategories
+        - riskFlags
+        - consent
+        - version
+        - createdAt
+        - updatedAt
+        - disclaimer
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ProfileStatus'
+        goal:
+          $ref: '#/components/schemas/Goal'
+        experienceLevel:
+          $ref: '#/components/schemas/ExperienceLevel'
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+        body:
+          $ref: '#/components/schemas/BodyMetrics'
+        demographics:
+          $ref: '#/components/schemas/Demographics'
+        health:
+          description: S3 视图，随 `includeSensitive` 切换（掩码 / 明文）
+          oneOf:
+            - $ref: '#/components/schemas/HealthMasked'
+            - $ref: '#/components/schemas/HealthRevealed'
+        specialCategories:
+          type: object
+          description: 'S4 只读存在性标记；永不含明文'
+          additionalProperties: false
+          required: [present]
+          properties:
+            present:
+              type: boolean
+        riskFlags:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiskFlag'
+        consent:
+          $ref: '#/components/schemas/ConsentRecord'
+        version:
+          type: integer
+          minimum: 1
+          description: 当前版本，更新时用于乐观锁
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        disclaimer:
+          type: string
+          const: 本画像仅用于训练计划生成与安全提示，不构成医疗诊断或治疗建议。
+
+    ValidationErrorDetail:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+          description: 出错字段路径（与请求体结构一致）
+        message:
+          type: string
+        currentVersion:
+          type: integer
+          description: 仅 `VERSION_CONFLICT` 时返回
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, requestId]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              description: 面向用户的提示，不含健康数据、SQL、堆栈
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ValidationErrorDetail'
+            requestId:
+              type: string
+              maxLength: 64
+              description: 与响应头 X-Request-Id 相同
+
+x-assumptions:
+  - id: A-01
+    text: 画像与用户 1:1，重复创建返回 409。
+  - id: A-05
+    text: S1–S4 分级为后端初版，待安全工程师评审（ADR-001 §7）。
+  - id: A-07
+    text: S3 默认掩码，`includeSensitive=true` 需记录中已有敏感数据同意版本。
+  - id: A-08
+    text: 更新使用请求体 `version` 乐观锁，而非 `If-Match`。
+  - id: A-10
+    text: 风险规则阈值（未成年 18 岁、BMI 16/35、经验 none 且 ≥5 次/周）为保守初值。
+x-data-classification:
+  S1: [status, goal, experienceLevel, schedule, version, createdAt, updatedAt]
+  S2: [body, demographics]
+  S3:
+    [
+      health.conditions,
+      health.medications,
+      health.injuries,
+      health.vitals,
+      health.reproductive,
+      health.eatingBehavior,
+    ]
+  S4: [specialCategories]

@@ -38,7 +38,7 @@ describe('健康检查 HTTP 契约 (e2e)', () => {
   it('GET /api/health 返回 200 与存活信息', async () => {
     const app = await createApp(upStubs);
 
-    const response = await request(app.getHttpServer()).get('/api/health');
+    const response = await request(app.getHttpServer()).get('/api/v1/health');
 
     expect(response.status).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
@@ -49,7 +49,7 @@ describe('健康检查 HTTP 契约 (e2e)', () => {
   it('GET /api/health/ready 在依赖可用时返回 200', async () => {
     const app = await createApp(upStubs);
 
-    const response = await request(app.getHttpServer()).get('/api/health/ready');
+    const response = await request(app.getHttpServer()).get('/api/v1/health/ready');
 
     expect(response.status).toBe(200);
     expect(response.body.status).toBe('ok');
@@ -70,7 +70,7 @@ describe('健康检查 HTTP 契约 (e2e)', () => {
       ping: jest.fn().mockRejectedValue(new Error('redis down')),
     });
 
-    const response = await request(app.getHttpServer()).get('/api/health/ready');
+    const response = await request(app.getHttpServer()).get('/api/v1/health/ready');
 
     expect(response.status).toBe(503);
     expect(response.body.status).toBe('degraded');

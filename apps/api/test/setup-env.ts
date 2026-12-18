@@ -1,8 +1,13 @@
 /**
  * 测试环境变量：单元测试不依赖真实数据库/Redis。
- * 这里的连接串仅用于构造探针，不会真正建立连接。
+ * 这里的连接串仅用于构造探针，不会真正建立连接；
+ * PROFILE_ENCRYPTION_KEY 为测试专用固定密钥（32 字节 base64），不是真实密钥。
  */
 process.env.NODE_ENV = 'test';
-process.env.DATABASE_URL = 'postgresql://fitpulse:test-only@127.0.0.1:5432/fitpulse_test';
-process.env.REDIS_URL = 'redis://127.0.0.1:6379';
+// 真库联调（RUN_DB_TESTS=1）时由 CI 注入真实 DATABASE_URL / REDIS_URL，此处不覆盖
+process.env.DATABASE_URL ??= 'postgresql://fitpulse:test-only@127.0.0.1:5432/fitpulse_test';
+process.env.REDIS_URL ??= 'redis://127.0.0.1:6379';
 process.env.DEPENDENCY_TIMEOUT_MS = '200';
+process.env.PROFILE_ENCRYPTION_KEY = 'Zml0cHVsc2UtdGVzdC1rZXktMzJieXRlcy1vbmx5ISE=';
+process.env.PROFILE_ENCRYPTION_KEY_VERSION = '1';
+process.env.AUTH_MODE = 'header';

@@ -13,13 +13,20 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "jest",
     "test:watch": "jest --watch",
-    "test:cov": "jest --coverage"
+    "test:cov": "jest --coverage",
+    "test:db": "RUN_DB_TESTS=1 jest --testPathPattern profile.db.e2e-spec",
+    "db:migrate": "node scripts/migrate.mjs up",
+    "db:rollback": "node scripts/migrate.mjs down",
+    "db:status": "node scripts/migrate.mjs status",
+    "db:seed": "node scripts/seed.mjs"
   },
   "dependencies": {
     "@nestjs/common": "11.2.14",
     "@nestjs/config": "4.0.4",
     "@nestjs/core": "11.2.14",
     "@nestjs/platform-express": "11.2.14",
+    "class-transformer": "0.5.1",
+    "class-validator": "0.14.2",
     "ioredis": "5.11.1",
     "pg": "8.23.1",
     "reflect-metadata": "0.2.2",

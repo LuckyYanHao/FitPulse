@@ -51,6 +51,10 @@ services:
       API_PORT: '3000'
       APP_VERSION: '0.1.0'
       WEB_ORIGIN: http://localhost:5173
+      AUTH_MODE: header
+      # 本地开发占位密钥（32 字节 base64）；生产必须由密钥管理服务注入
+      PROFILE_ENCRYPTION_KEY: ${PROFILE_ENCRYPTION_KEY:-Zml0cHVsc2UtdGVzdC1rZXktMzJieXRlcy1vbmx5ISE=}
+      PROFILE_ENCRYPTION_KEY_VERSION: '1'
       DATABASE_URL: postgresql://${POSTGRES_USER:-fitpulse}:${POSTGRES_PASSWORD:-fitpulse_dev_password}@postgres:5432/${POSTGRES_DB:-fitpulse}
       REDIS_URL: redis://redis:6379
     ports:

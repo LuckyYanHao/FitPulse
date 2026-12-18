@@ -58,8 +58,8 @@ export async function fetchHealthSnapshot(): Promise<HealthSnapshot> {
   const fetchedAt = new Date().toISOString();
   try {
     const [live, ready] = await Promise.all([
-      getJson<LivenessReport>('/api/health'),
-      getJson<ReadinessReport>('/api/health/ready'),
+      getJson<LivenessReport>('/api/v1/health'),
+      getJson<ReadinessReport>('/api/v1/health/ready'),
     ]);
     return { liveness: live.data, readiness: ready.data, error: null, fetchedAt };
   } catch (error) {

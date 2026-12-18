@@ -73,6 +73,10 @@ jobs:
       API_PORT: '3000'
       DATABASE_URL: postgresql://fitpulse:ci_only_password@127.0.0.1:5432/fitpulse
       REDIS_URL: redis://127.0.0.1:6379
+      AUTH_MODE: header
+      # CI 专用占位密钥（32 字节 base64），不是真实密钥
+      PROFILE_ENCRYPTION_KEY: Zml0cHVsc2UtdGVzdC1rZXktMzJieXRlcy1vbmx5ISE=
+      PROFILE_ENCRYPTION_KEY_VERSION: '1'
     steps:
       - uses: actions/checkout@v4
 
@@ -92,6 +96,12 @@ jobs:
       - name: 构建 API
         run: pnpm --filter @fitpulse/api build
 
+      - name: 应用数据库迁移
+        run: pnpm --filter @fitpulse/api db:migrate
+
+      - name: 健康画像真库 e2e（迁移后的真实 SQL / 加密落库 / 审计）
+        run: pnpm --filter @fitpulse/api test:db
+
       - name: 启动 API 并验证存活/就绪探针
         run: |
           node apps/api/dist/main.js &
@@ -99,14 +109,14 @@ jobs:
           trap 'kill $API_PID || true' EXIT
 
           for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:3000/api/health > /dev/null; then
+            if curl -fsS http://127.0.0.1:3000/api/v1/health > /dev/null; then
               break
             fi
             sleep 1
           done
 
           echo '--- liveness ---'
-          curl -fsS http://127.0.0.1:3000/api/health
+          curl -fsS http://127.0.0.1:3000/api/v1/health
           echo
           echo '--- readiness ---'
-          curl -fsS http://127.0.0.1:3000/api/health/ready
+          curl -fsS http://127.0.0.1:3000/api/v1/health/ready
