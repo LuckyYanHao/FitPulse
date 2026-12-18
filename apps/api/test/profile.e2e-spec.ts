@@ -30,6 +30,7 @@ async function createApp(): Promise<TestContext> {
 function validCreatePayload(): Record<string, unknown> {
   return {
     goal: 'fat_loss',
+    goalCycleWeeks: 8,
     experienceLevel: 'beginner',
     schedule: { sessionsPerWeek: 3, sessionMinutes: 45 },
     body: { heightCm: 168, weightKg: 62.5 },
@@ -71,7 +72,7 @@ describe('健康画像 HTTP 契约 (e2e)', () => {
     expect(response.body).toMatchObject({
       userId: USER_ID,
       goal: 'fat_loss',
-      goalCycleWeeks: null,
+      goalCycleWeeks: 8,
       version: 1,
       specialCategories: { present: false },
       health: { cardiovascularSymptoms: { present: false, count: 0 } },
@@ -79,7 +80,17 @@ describe('健康画像 HTTP 契约 (e2e)', () => {
     expect(response.body.disclaimer).toContain('不构成医疗诊断');
   });
 
-  it('PRD F-GOAL-03：目标周期创建/更新/回显，非法取值 400', async () => {
+  it('PRD F-GOAL-03：目标周期必填、可补填、不可清空、非法取值 400', async () => {
+    const missing = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send({ ...validCreatePayload(), goalCycleWeeks: undefined });
+
+    expect(missing.status).toBe(400);
+    expect(missing.body.error.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: 'goalCycleWeeks' })]),
+    );
+
     const created = await request(context.app.getHttpServer())
       .post('/api/v1/profiles')
       .set('X-User-Id', USER_ID)
@@ -106,6 +117,63 @@ describe('健康画像 HTTP 契约 (e2e)', () => {
     expect(invalid.body.error.details).toEqual(
       expect.arrayContaining([expect.objectContaining({ field: 'goalCycleWeeks' })]),
     );
+
+    const clearing = await request(context.app.getHttpServer())
+      .patch(`/api/v1/profiles/${created.body.id}`)
+      .set('X-User-Id', USER_ID)
+      .send({ version: 2, goalCycleWeeks: null });
+
+    expect(clearing.status).toBe(400);
+    expect(clearing.body.error.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: 'goalCycleWeeks' })]),
+    );
+  });
+
+  it('PRD F-HEALTH-08：医生限制运动触发高危标记，缺说明时 400', async () => {
+    const invalid = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send({
+        ...validCreatePayload(),
+        health: { doctorRestriction: { restricted: true } },
+        consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+      });
+
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: 'health.doctorRestriction.note' })]),
+    );
+
+    const created = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send({
+        ...validCreatePayload(),
+        health: {
+          doctorRestriction: { restricted: true, note: '医生要求 6 周内避免负重' },
+          surgeryRecencyWeeks: 3,
+        },
+        consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+      });
+
+    expect(created.status).toBe(201);
+    expect(created.body.health.doctorRestriction).toEqual({ present: true });
+    expect(created.body.health.surgeryRecencyWeeks).toEqual({ present: true });
+    expect(created.body.riskFlags).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'RISK_MEDICAL_RESTRICTION',
+          severity: 'high',
+          requiresMedicalClearance: true,
+        }),
+        expect.objectContaining({
+          code: 'RISK_POST_SURGERY',
+          severity: 'high',
+          sourceFields: ['health.surgeryRecencyWeeks'],
+        }),
+      ]),
+    );
+    expect(JSON.stringify(created.body)).not.toContain('医生要求');
   });
 
   it('PRD F-HEALTH-03：心血管症状触发高危标记，掩码读取后再按同意返回明文', async () => {

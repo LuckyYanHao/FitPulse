@@ -158,3 +158,12 @@
   与心血管病史合并为同一风险码、不重复标记，供计划模块阻断高强度训练。
 - **兼容策略**：两个字段均为选填，已有字段不改名、不改语义；`goalCycleWeeks` 是否按 PRD 收敛为必填待产品确认。
 - 细节见 [R-PROFILE-002-契约补齐说明.md](./R-PROFILE-002-契约补齐说明.md)。
+
+### 2026-12-18 · R-PROFILE-003 安全字段补齐（兼容性变更）
+
+- 新增 S3 字段 `health.doctorRestriction`（PRD F-HEALTH-08）与 `health.surgeryRecencyWeeks`（TBD-11），
+  继续随 S3 整体加密、不新增明文列；新增风险码 `RISK_MEDICAL_RESTRICTION`（high），
+  术后 <6 周将 `RISK_POST_SURGERY` 升为 high（阈值 6 周沿用 PRD 现值并标注待安全评审）。
+- `goalCycleWeeks` 按 D-02/TBD-14 收敛：`POST` 必填、`PATCH` 允许补填但禁止清空；数据库列仍可空以兼容存量。
+- 迁移 `0005` 新增 `profiles.sensitive_schema_version`（payload 结构版本，写入为 3）。
+- 细节见 [R-PROFILE-003-安全字段补齐说明.md](./R-PROFILE-003-安全字段补齐说明.md)。

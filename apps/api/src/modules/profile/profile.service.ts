@@ -15,6 +15,7 @@ import type {
   Condition,
   ConsentRecord,
   Demographics,
+  DoctorRestriction,
   HealthProfile,
   Injury,
   Medication,
@@ -54,6 +55,7 @@ export class ProfileService {
 
   async create(userId: string, dto: CreateProfileDto, requestId: string | null): Promise<Profile> {
     const state = buildCreateState(dto);
+    assertHealthRules(state);
     assertConsentPolicy(state);
 
     const flags = evaluate(state);
@@ -106,6 +108,7 @@ export class ProfileService {
     }
 
     const next = mergeProfile(current, dto);
+    assertHealthRules(next);
     assertConsentPolicy(next);
 
     const flags = evaluate(next);
@@ -194,6 +197,22 @@ function assertConsentPolicy(state: ProfileWritableState): void {
   }
 }
 
+/**
+ * PRD F-HEALTH-08 条件必填：声明「医生限制运动」时必须补充说明。
+ * DTO 层已用 ValidateIf 校验，这里再兜底一次，保证经服务直调（内部/测试）也不会放过。
+ */
+function assertHealthRules(state: ProfileWritableState): void {
+  const { doctorRestriction } = state.health;
+  if (doctorRestriction.restricted === true && (doctorRestriction.note ?? '').trim() === '') {
+    throw ApiError.validation([
+      {
+        field: 'health.doctorRestriction.note',
+        message: '医生限制运动时必须填写说明',
+      },
+    ]);
+  }
+}
+
 function buildCreateState(dto: CreateProfileDto): ProfileWritableState {
   return {
     goal: dto.goal,
@@ -227,6 +246,10 @@ function mergeProfile(current: Profile, dto: UpdateProfileDto): ProfileWritableS
   }
   if (dto.schedule === null) {
     throw ApiError.validation([{ field: 'schedule', message: 'schedule 不允许清空' }]);
+  }
+  if (dto.goalCycleWeeks === null) {
+    // v1.2：允许补填，但目标周期不允许清空（TBD-14）
+    throw ApiError.validation([{ field: 'goalCycleWeeks', message: 'goalCycleWeeks 不允许清空' }]);
   }
 
   return {
@@ -322,6 +345,11 @@ function mapHealth(input?: HealthDto | null): HealthProfile {
     reproductive: { pregnancyStatus: input.reproductive?.pregnancyStatus ?? null },
     eatingBehavior: { selfReportedDisorder: input.eatingBehavior?.selfReportedDisorder ?? null },
     cardiovascularSymptoms: [...(input.cardiovascularSymptoms ?? [])],
+    doctorRestriction: normalizeDoctorRestriction(
+      input.doctorRestriction?.restricted ?? null,
+      input.doctorRestriction?.note ?? null,
+    ),
+    surgeryRecencyWeeks: input.surgeryRecencyWeeks ?? null,
   };
 }
 
@@ -416,6 +444,11 @@ function mergeHealth(current: HealthProfile, patch: HealthDto | null | undefined
       patch.cardiovascularSymptoms !== undefined
         ? [...(patch.cardiovascularSymptoms ?? [])]
         : current.cardiovascularSymptoms,
+    doctorRestriction: mergeDoctorRestriction(current, patch),
+    surgeryRecencyWeeks:
+      patch.surgeryRecencyWeeks !== undefined
+        ? patch.surgeryRecencyWeeks
+        : current.surgeryRecencyWeeks,
   };
 }
 
@@ -469,6 +502,30 @@ function mergeEatingBehavior(
       current.eatingBehavior.selfReportedDisorder,
     ),
   };
+}
+
+/** 非「明确限制」时清空说明，避免旧的限制说明残留造成误读 */
+function normalizeDoctorRestriction(
+  restricted: boolean | null,
+  note: string | null,
+): DoctorRestriction {
+  if (restricted !== true) {
+    return { restricted, note: null };
+  }
+  return { restricted, note };
+}
+
+function mergeDoctorRestriction(current: HealthProfile, patch: HealthDto): DoctorRestriction {
+  if (patch.doctorRestriction === undefined) {
+    return current.doctorRestriction;
+  }
+  if (patch.doctorRestriction === null) {
+    return createEmptyHealth().doctorRestriction;
+  }
+  return normalizeDoctorRestriction(
+    pick(patch.doctorRestriction, 'restricted', current.doctorRestriction.restricted),
+    pick(patch.doctorRestriction, 'note', current.doctorRestriction.note),
+  );
 }
 
 function mergeSpecialCategories(

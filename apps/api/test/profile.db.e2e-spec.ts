@@ -80,12 +80,15 @@ describeDb('健康画像真库 e2e（需要 PostgreSQL + 迁移）', () => {
     const row = await pool.query<{
       sensitive_payload: string;
       sensitive_key_version: number;
+      sensitive_schema_version: number;
       goal_cycle_weeks: number | null;
     }>(
-      'SELECT sensitive_payload, sensitive_key_version, goal_cycle_weeks FROM profiles WHERE id = $1',
+      `SELECT sensitive_payload, sensitive_key_version, sensitive_schema_version, goal_cycle_weeks
+         FROM profiles WHERE id = $1`,
       [profileId],
     );
     expect(row.rows[0]?.sensitive_key_version).toBe(1);
+    expect(row.rows[0]?.sensitive_schema_version).toBe(3);
     expect(row.rows[0]?.sensitive_payload).toMatch(/^v1\.1\./);
     expect(row.rows[0]?.sensitive_payload).not.toContain('chest_pain');
     expect(row.rows[0]?.sensitive_payload).not.toContain('anxiety');
@@ -114,6 +117,7 @@ describeDb('健康画像真库 e2e（需要 PostgreSQL + 迁移）', () => {
       .set('X-User-Id', USER_ID)
       .send({
         goal: 'fat_loss',
+        goalCycleWeeks: 8,
         experienceLevel: 'beginner',
         schedule: { sessionsPerWeek: 3, sessionMinutes: 45 },
         consent: { dataProcessingVersion: 'v1' },
@@ -167,25 +171,48 @@ describeDb('健康画像真库 e2e（需要 PostgreSQL + 迁移）', () => {
       .send({
         version: 3,
         goalCycleWeeks: 12,
-        health: { cardiovascularSymptoms: ['syncope'] },
+        health: {
+          cardiovascularSymptoms: ['syncope'],
+          doctorRestriction: { restricted: true, note: '医生要求暂缓负重训练' },
+          surgeryRecencyWeeks: 4,
+        },
       });
     expect(updated.status).toBe(200);
     expect(updated.body.goalCycleWeeks).toBe(12);
+    expect(updated.body.health.doctorRestriction).toEqual({ present: true });
     expect(updated.body.riskFlags).toEqual([
       expect.objectContaining({
         code: 'RISK_CARDIOVASCULAR_HISTORY',
         requiresMedicalClearance: true,
       }),
+      expect.objectContaining({
+        code: 'RISK_MEDICAL_RESTRICTION',
+        severity: 'high',
+        requiresMedicalClearance: true,
+      }),
+      expect.objectContaining({
+        code: 'RISK_POST_SURGERY',
+        severity: 'high',
+      }),
     ]);
 
-    const flags = await pool.query<{ code: string; source_fields: string[] }>(
-      'SELECT code, source_fields FROM profile_risk_flags WHERE profile_id = $1',
+    const flags = await pool.query<{ code: string; source_fields: string[]; severity: string }>(
+      'SELECT code, source_fields, severity FROM profile_risk_flags WHERE profile_id = $1 ORDER BY code',
       [profileId],
     );
     expect(flags.rows).toEqual([
       expect.objectContaining({
         code: 'RISK_CARDIOVASCULAR_HISTORY',
         source_fields: ['health.cardiovascularSymptoms'],
+      }),
+      expect.objectContaining({
+        code: 'RISK_MEDICAL_RESTRICTION',
+        source_fields: ['health.doctorRestriction.restricted'],
+      }),
+      expect.objectContaining({
+        code: 'RISK_POST_SURGERY',
+        severity: 'high',
+        source_fields: ['health.surgeryRecencyWeeks'],
       }),
     ]);
 

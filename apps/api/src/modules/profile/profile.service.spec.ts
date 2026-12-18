@@ -9,6 +9,7 @@ const OTHER_USER_ID = '33333333-3333-4333-8333-333333333333';
 function createDto(overrides: Partial<CreateProfileDto> = {}): CreateProfileDto {
   return {
     goal: 'fat_loss',
+    goalCycleWeeks: 8,
     experienceLevel: 'beginner',
     schedule: { sessionsPerWeek: 3, sessionMinutes: 45 },
     consent: { dataProcessingVersion: 'v1' },
@@ -317,7 +318,7 @@ describe('ProfileService', () => {
     expect(cleared.riskFlags).toEqual([]);
   });
 
-  it('PRD F-GOAL-03：目标周期在创建、更新、清空与回显中保持一致', async () => {
+  it('PRD F-GOAL-03：目标周期更新保持原值、允许补填、禁止清空', async () => {
     const created = await service.create(USER_ID, createDto({ goalCycleWeeks: 8 }), null);
     expect(created.goalCycleWeeks).toBe(8);
 
@@ -330,7 +331,7 @@ describe('ProfileService', () => {
     expect(updated.goalCycleWeeks).toBe(12);
     expect(repository.accessLog.at(-1)?.changedFields).toEqual(['goalCycleWeeks']);
 
-    // 未提供该字段时保持原值（向后兼容：旧客户端不传不会清空）
+    // 未提供该字段时保持原值（旧客户端不传不会清空）
     const untouched = await service.update(
       USER_ID,
       created.id,
@@ -339,13 +340,112 @@ describe('ProfileService', () => {
     );
     expect(untouched.goalCycleWeeks).toBe(12);
 
-    const cleared = await service.update(
+    // v1.2：不允许清空为 null
+    await expect(
+      service.update(USER_ID, created.id, { version: 3, goalCycleWeeks: null }, null),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: [{ field: 'goalCycleWeeks' }],
+    });
+  });
+
+  it('PRD F-GOAL-03：存量 null 画像可通过 PATCH 补填目标周期', async () => {
+    const created = await service.create(USER_ID, createDto({ goalCycleWeeks: 4 }), null);
+    const stored = repository.profiles.get(created.id);
+    if (!stored) {
+      throw new Error('测试准备失败：画像未写入内存仓储');
+    }
+    stored.goalCycleWeeks = null; // 模拟 v1.1 存量数据
+
+    const filled = await service.update(
       USER_ID,
       created.id,
-      { version: 3, goalCycleWeeks: null },
+      { version: 1, goalCycleWeeks: 12 },
       null,
     );
-    expect(cleared.goalCycleWeeks).toBeNull();
+    expect(filled.goalCycleWeeks).toBe(12);
+  });
+
+  it('PRD F-HEALTH-08：医生限制运动触发高危标记；缺少说明时拒绝', async () => {
+    await expect(
+      service.create(
+        USER_ID,
+        createDto({
+          health: { doctorRestriction: { restricted: true } },
+          consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+        }),
+        null,
+      ),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: [{ field: 'health.doctorRestriction.note' }],
+    });
+
+    const profile = await service.create(
+      USER_ID,
+      createDto({
+        health: { doctorRestriction: { restricted: true, note: '医生要求暂缓剧烈运动' } },
+        consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+      }),
+      null,
+    );
+
+    expect(profile.riskFlags).toEqual([
+      expect.objectContaining({
+        code: 'RISK_MEDICAL_RESTRICTION',
+        severity: 'high',
+        requiresMedicalClearance: true,
+        sourceFields: ['health.doctorRestriction.restricted'],
+      }),
+    ]);
+
+    const relaxed = await service.update(
+      USER_ID,
+      profile.id,
+      { version: 1, health: { doctorRestriction: { restricted: false } } },
+      null,
+    );
+    // 非「明确限制」时说明被清空，标记整体移除
+    expect(relaxed.health.doctorRestriction).toEqual({ restricted: false, note: null });
+    expect(relaxed.riskFlags).toEqual([]);
+  });
+
+  it('PRD F-HEALTH-04/术后周数：<6 周为 high，≥6 周为 caution，清空后移除', async () => {
+    const recent = await service.create(
+      USER_ID,
+      createDto({
+        health: { surgeryRecencyWeeks: 3 },
+        consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+      }),
+      null,
+    );
+    expect(recent.riskFlags).toEqual([
+      expect.objectContaining({
+        code: 'RISK_POST_SURGERY',
+        severity: 'high',
+        requiresMedicalClearance: true,
+        sourceFields: ['health.surgeryRecencyWeeks'],
+      }),
+    ]);
+
+    const older = await service.update(
+      USER_ID,
+      recent.id,
+      { version: 1, health: { surgeryRecencyWeeks: 10 } },
+      null,
+    );
+    expect(older.riskFlags).toEqual([
+      expect.objectContaining({ code: 'RISK_POST_SURGERY', severity: 'caution' }),
+    ]);
+
+    const cleared = await service.update(
+      USER_ID,
+      recent.id,
+      { version: 2, health: { surgeryRecencyWeeks: null } },
+      null,
+    );
+    expect(cleared.health.surgeryRecencyWeeks).toBeNull();
+    expect(cleared.riskFlags).toEqual([]);
   });
 
   it('创建后读取返回副本，调用方修改不影响仓储状态', async () => {

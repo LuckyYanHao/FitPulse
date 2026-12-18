@@ -20,6 +20,8 @@ export type HealthMaskedView = {
   reproductive: SensitivityPresenceView;
   eatingBehavior: SensitivityPresenceView;
   cardiovascularSymptoms: SensitiveCountView;
+  doctorRestriction: SensitivityPresenceView;
+  surgeryRecencyWeeks: SensitivityPresenceView;
 };
 
 export type HealthRevealedView = {
@@ -34,6 +36,8 @@ export type HealthRevealedView = {
   reproductive: { pregnancyStatus: string | null };
   eatingBehavior: { selfReportedDisorder: boolean | null };
   cardiovascularSymptoms: string[];
+  doctorRestriction: { restricted: boolean | null; note: string | null };
+  surgeryRecencyWeeks: number | null;
 };
 
 /** 对外响应：S4 只给 present，永不返回明文 */
@@ -92,6 +96,8 @@ function maskHealth(profile: Profile): HealthMaskedView {
       present: health.cardiovascularSymptoms.length > 0,
       count: health.cardiovascularSymptoms.length,
     },
+    doctorRestriction: { present: health.doctorRestriction.restricted !== null },
+    surgeryRecencyWeeks: { present: health.surgeryRecencyWeeks !== null },
   };
 }
 
@@ -109,6 +115,11 @@ function revealHealth(profile: Profile): HealthRevealedView {
     reproductive: { pregnancyStatus: health.reproductive.pregnancyStatus },
     eatingBehavior: { selfReportedDisorder: health.eatingBehavior.selfReportedDisorder },
     cardiovascularSymptoms: health.cardiovascularSymptoms,
+    doctorRestriction: {
+      restricted: health.doctorRestriction.restricted,
+      note: health.doctorRestriction.note,
+    },
+    surgeryRecencyWeeks: health.surgeryRecencyWeeks,
   };
 }
 
