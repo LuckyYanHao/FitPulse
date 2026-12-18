@@ -38,3 +38,17 @@
 .status--pending .status__dot {
   background: #64748b;
 }
+
+.ghost-button {
+  margin-top: 20rpx;
+  background: #ffffff;
+  color: var(--brand);
+  border: 1rpx solid rgba(15, 118, 110, 0.35);
+  border-radius: 16rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.ghost-button::after {
+  border: none;
+}

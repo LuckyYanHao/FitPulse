@@ -1,5 +1,10 @@
 {
-  "pages": ["pages/index/index", "pages/plan/plan"],
+  "pages": [
+    "pages/index/index",
+    "pages/profile/profile",
+    "pages/profile-result/profile-result",
+    "pages/plan/plan"
+  ],
   "window": {
     "navigationBarTitleText": "FitPulse",
     "navigationBarBackgroundColor": "#0f172a",
