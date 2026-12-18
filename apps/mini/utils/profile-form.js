@@ -127,6 +127,7 @@ const RISK_LABELS = {
   RISK_RESPIRATORY_CONDITION: '呼吸系统相关健康标记',
   RISK_MUSCULOSKELETAL_INJURY: '未愈伤病标记',
   RISK_POST_SURGERY: '术后恢复期标记',
+  RISK_MEDICAL_RESTRICTION: '医生限制运动标记',
   RISK_PREGNANCY_OR_POSTPARTUM: '孕期 / 产后 / 哺乳期标记',
   RISK_EATING_BEHAVIOR_SELF_REPORTED: '进食行为自述标记',
   RISK_SPECIAL_CATEGORY_PRESENT: '特殊类别健康信息标记',
@@ -210,11 +211,28 @@ function validateStep2(form) {
     const hasContent =
       form.conditions.length > 0 ||
       form.cardiovascularSymptoms.length > 0 ||
+      form.doctorRestrictionRestricted ||
       form.surgery ||
       form.injuryAreas.length > 0 ||
       !isBlank(form.medications);
     if (!hasContent) {
       errors.healthDeclared = '请至少选择一项健康史；若都没有请选择「以上皆无」';
+    }
+  }
+
+  const doctorNote = (form.doctorRestrictionNote || '').trim();
+  if (form.doctorRestrictionRestricted) {
+    if (!doctorNote) {
+      errors.doctorRestrictionNote = '请填写医生限制说明';
+    } else if (doctorNote.length > 300) {
+      errors.doctorRestrictionNote = '医生限制说明最多 300 字';
+    }
+  }
+
+  if (form.surgery && !isBlank(form.surgeryRecencyWeeks)) {
+    const weeks = toNumber(form.surgeryRecencyWeeks);
+    if (weeks === null || weeks < 0 || weeks > 520 || weeks % 1 !== 0) {
+      errors.surgeryRecencyWeeks = '术后周数应为 0–520 的整数';
     }
   }
 
@@ -250,7 +268,7 @@ function validateStep3(form) {
 
   const goalCycleWeeks = toNumber(form.goalCycleWeeks);
   if (goalCycleWeeks !== null && [4, 8, 12].indexOf(goalCycleWeeks) < 0) {
-    errors.goalCycleWeeks = '目标周期仅支持 4/8/12 周';
+    errors.goalCycleWeeks = '目标周期应为 4 / 8 / 12 周之一';
   }
 
   checkRange(
@@ -347,6 +365,22 @@ function buildHealth(form, forUpdate) {
   const symptoms = form.cardiovascularSymptoms.slice();
   if (symptoms.length > 0 || forUpdate) {
     health.cardiovascularSymptoms = symptoms;
+  }
+
+  if (form.doctorRestrictionRestricted) {
+    health.doctorRestriction = {
+      restricted: true,
+      note: (form.doctorRestrictionNote || '').trim(),
+    };
+  } else if (forUpdate) {
+    health.doctorRestriction = { restricted: false };
+  }
+
+  const surgeryRecencyWeeks = toNumber(form.surgeryRecencyWeeks);
+  if (surgeryRecencyWeeks !== null) {
+    health.surgeryRecencyWeeks = surgeryRecencyWeeks;
+  } else if (forUpdate) {
+    health.surgeryRecencyWeeks = null;
   }
 
   if (form.injuryAreas.length > 0 || forUpdate) {
@@ -469,6 +503,9 @@ const FIELD_TARGETS = [
   { prefix: 'consent.dataProcessingVersion', step: 1, key: 'agreeService' },
   { prefix: 'consent.sensitiveProcessingVersion', step: 1, key: 'agreeSensitive' },
   { prefix: 'consent.guardianConsentVersion', step: 1, key: 'agreeGuardian' },
+  { prefix: 'health.doctorRestriction.note', step: 2, key: 'doctorRestrictionNote' },
+  { prefix: 'health.doctorRestriction', step: 2, key: 'doctorRestrictionRestricted' },
+  { prefix: 'health.surgeryRecencyWeeks', step: 2, key: 'surgeryRecencyWeeks' },
   { prefix: 'health.conditions', step: 2, key: 'conditions' },
   { prefix: 'health.cardiovascularSymptoms', step: 2, key: 'cardiovascularSymptoms' },
   { prefix: 'health.injuries', step: 2, key: 'injuryAreas' },
@@ -557,6 +594,8 @@ function summarizeHealth(health) {
 
   pushCount('慢病 / 手术', masked.conditions);
   pushCount('心血管症状', masked.cardiovascularSymptoms);
+  pushCount('医生运动限制', masked.doctorRestriction);
+  pushCount('术后周数', masked.surgeryRecencyWeeks);
   pushCount('伤病', masked.injuries);
   pushCount('长期用药', masked.medications);
   pushCount('体征记录', masked.vitals);

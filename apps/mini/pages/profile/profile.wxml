@@ -249,6 +249,20 @@
               <text class="field-error" wx:if="{{errors.surgeryYear}}">{{errors.surgeryYear}}</text>
             </view>
 
+            <view class="field" wx:if="{{form.surgery}}">
+              <text class="field__label">术后周数</text>
+              <input
+                class="input"
+                type="number"
+                placeholder="选填，0–520 周"
+                value="{{form.surgeryRecencyWeeks}}"
+                data-field="surgeryRecencyWeeks"
+                bindinput="onInput"
+              />
+              <text class="field__hint">术后 6 周内将标记为高风险，需专业人员评估。</text>
+              <text class="field-error" wx:if="{{errors.surgeryRecencyWeeks}}">{{errors.surgeryRecencyWeeks}}</text>
+            </view>
+
             <view class="field">
               <text class="field__label">伤病史部位（可多选）</text>
               <view class="chips">
@@ -285,6 +299,35 @@
                 bindinput="onInput"
               />
               <text class="field-error" wx:if="{{errors.medications}}">{{errors.medications}}</text>
+            </view>
+
+            <view class="field">
+              <view class="switch-row">
+                <view class="switch-row__text">
+                  <text class="field__label">医生限制运动</text>
+                  <text class="muted">医生明确建议限制或暂缓运动</text>
+                </view>
+                <switch
+                  checked="{{form.doctorRestrictionRestricted}}"
+                  color="#0f766e"
+                  data-field="doctorRestrictionRestricted"
+                  bindchange="onSwitch"
+                />
+              </view>
+              <block wx:if="{{form.doctorRestrictionRestricted}}">
+                <textarea
+                  class="textarea"
+                  maxlength="300"
+                  placeholder="请填写医生限制说明（必填，最多 300 字）"
+                  value="{{form.doctorRestrictionNote}}"
+                  data-field="doctorRestrictionNote"
+                  bindinput="onInput"
+                ></textarea>
+                <text class="field-error" wx:if="{{errors.doctorRestrictionNote}}">
+                  {{errors.doctorRestrictionNote}}
+                </text>
+              </block>
+              <text class="field__hint">开启后将标记为高风险，需医生许可前不生成训练计划。</text>
             </view>
           </block>
 
