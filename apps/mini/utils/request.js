@@ -114,6 +114,34 @@ function updateProfile(profileId, payload) {
   });
 }
 
+/**
+ * 生成训练计划（R-PLAN-001）。
+ * 契约要求请求体只含 profileVersion；健康、风险、同意字段由服务端读取画像。
+ * 计划生成 P95 < 5 秒，超时留出服务端重试与序列化余量。
+ */
+function generatePlan(profileVersion, idempotencyKey) {
+  const headers = {};
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
+  return request('/api/v1/plans', {
+    method: 'POST',
+    data: { profileVersion: profileVersion },
+    headers: headers,
+    timeout: 10000,
+  });
+}
+
+/** 读取当前 active 计划；无计划返回 404 NOT_FOUND，规则版本不一致返回 409 RULESET_CHANGED */
+function getCurrentPlan() {
+  return request('/api/v1/plans/current');
+}
+
+/** 按 ID 读取本人计划（历史 superseded 计划可读，过期时 executable=false） */
+function getPlanById(planId) {
+  return request('/api/v1/plans/' + encodeURIComponent(planId));
+}
+
 module.exports = {
   request: request,
   getHealth: getHealth,
@@ -123,4 +151,7 @@ module.exports = {
   getMyProfile: getMyProfile,
   getProfileById: getProfileById,
   updateProfile: updateProfile,
+  generatePlan: generatePlan,
+  getCurrentPlan: getCurrentPlan,
+  getPlanById: getPlanById,
 };

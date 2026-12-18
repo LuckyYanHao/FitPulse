@@ -1,17 +1,288 @@
 <view class="container">
-  <view class="card">
-    <view class="title">我的训练计划</view>
-    <text class="muted">{{placeholderNote}}</text>
-  </view>
-
-  <view class="card">
-    <view class="title">阶段 1 规划</view>
-    <view class="row" wx:for="{{roadmap}}" wx:key="*this">
-      <text class="muted">{{item}}</text>
+  <!-- 读取当前计划 -->
+  <block wx:if="{{status === 'loading'}}">
+    <view class="card">
+      <view class="title">正在读取当前计划…</view>
+      <text class="muted">计划响应禁止缓存；本页只展示服务端返回的最新内容。</text>
     </view>
-  </view>
+  </block>
 
-  <view class="card">
-    <text class="muted">提示：AI 生成的训练计划必须经过安全规则引擎校验，并附带「非医疗诊断建议」声明。</text>
-  </view>
+  <!-- 生成中 -->
+  <block wx:elif="{{status === 'generating'}}">
+    <view class="card generating-card">
+      <view class="title">正在为你生成训练计划</view>
+      <text class="muted">服务端正在执行安全规则校验，通常 5 秒内完成，请勿关闭页面。</text>
+      <view class="generating-steps">
+        <text class="generating-step">读取最新画像版本</text>
+        <text class="generating-step">安全规则引擎校验</text>
+        <text class="generating-step">生成周期化训练安排</text>
+      </view>
+      <text wx:if="{{slowHint}}" class="muted generating-slow">
+        生成时间超出预期，可稍后回到本页查看，或下拉刷新重试。
+      </text>
+    </view>
+  </block>
+
+  <!-- 错误态：按 error.code 分支给出可执行动作 -->
+  <block wx:elif="{{status === 'error'}}">
+    <view class="card error-card">
+      <view class="title">{{errorTitle}}</view>
+      <text class="error-text">{{errorMessage}}</text>
+      <text wx:if="{{errorMetaText}}" class="error-meta">{{errorMetaText}}</text>
+      <text wx:if="{{errorHint}}" class="muted error-hint">{{errorHint}}</text>
+      <button
+        wx:for="{{errorActions}}"
+        wx:key="key"
+        class="action-button action-button--{{item.kind}}"
+        data-action="{{item.key}}"
+        bindtap="onErrorAction"
+      >
+        {{item.label}}
+      </button>
+    </view>
+
+    <view class="disclaimer">
+      <text class="disclaimer__title">非医疗诊断提示</text>
+      <text class="disclaimer__text">{{disclaimer}}</text>
+    </view>
+  </block>
+
+  <!-- 无计划：可触发生成 -->
+  <block wx:elif="{{status === 'empty'}}">
+    <view class="card hero">
+      <view class="hero__badge">尚未生成</view>
+      <view class="title">还没有可用的训练计划</view>
+      <text class="muted">
+        将基于当前健康画像生成周期化计划；画像完整性、同意状态与安全规则均由服务端校验，不满足时不会生成计划。
+      </text>
+      <button class="primary-button" bindtap="generatePlan" loading="{{generating}}">
+        生成训练计划
+      </button>
+      <button class="ghost-button" bindtap="goProfileResult">查看我的画像</button>
+    </view>
+
+    <view class="card">
+      <view class="section-title">生成前由服务端检查</view>
+      <view class="row">
+        <text class="muted">当前画像</text>
+        <text>版本与完整性</text>
+      </view>
+      <view class="row">
+        <text class="muted">合规授权</text>
+        <text>个人信息与健康数据同意</text>
+      </view>
+      <view class="row">
+        <text class="muted">训练安全</text>
+        <text>风险标记与动作禁忌</text>
+      </view>
+      <text class="muted empty-note">如提示风险受限或规则不可用，页面会给出对应处理路径。</text>
+    </view>
+
+    <view class="disclaimer">
+      <text class="disclaimer__title">非医疗诊断提示</text>
+      <text class="disclaimer__text">{{disclaimer}}</text>
+    </view>
+  </block>
+
+  <!-- 计划详情 -->
+  <block wx:else>
+    <!-- 过期提示：以服务端 executable=false / staleNotice 为准 -->
+    <view wx:if="{{plan.staleNotice}}" class="card stale-card">
+      <view class="stale-card__title">计划已过期，暂不可直接执行</view>
+      <text class="stale-card__text">{{plan.staleNotice}}</text>
+      <text class="muted">旧计划仍保留可查看；重新生成会按最新画像生成新版本。</text>
+      <button class="primary-button" bindtap="regeneratePlan" loading="{{generating}}">
+        按最新画像重新生成
+      </button>
+    </view>
+
+    <view class="card hero">
+      <view class="hero__badge">{{plan.badgeText}}</view>
+      <view class="title">{{plan.goalLabel}} · {{plan.cycleText}}</view>
+      <view class="hero__tags">
+        <text class="tag tag--{{plan.generatorClass}}">{{plan.generatorLabel}}</text>
+        <text class="tag tag--{{plan.restrictionLevelClass}}">{{plan.restrictionLevelLabel}}</text>
+        <text class="tag tag--{{plan.executableClass}}">{{plan.executableLabel}}</text>
+      </view>
+      <text class="muted">{{plan.summaryText}}</text>
+      <view class="hero__meta">生成于 {{plan.generatedAtText}} · 规则版本 {{plan.rulesetVersion}}</view>
+    </view>
+
+    <!-- 安全限制与强度封顶 -->
+    <view wx:if="{{restrictions.length > 0}}" class="card">
+      <view class="section-title">安全限制</view>
+      <view
+        wx:for="{{restrictions}}"
+        wx:key="key"
+        class="restriction-item restriction-item--{{plan.restrictionLevelClass}}"
+      >
+        <text class="restriction-item__text">{{item.message}}</text>
+        <text wx:if="{{item.capText}}" class="restriction-item__cap">{{item.capText}}</text>
+      </view>
+    </view>
+
+    <!-- 可解释说明：首条常显，其余折叠 -->
+    <view class="card">
+      <view class="section-title">为什么这样安排</view>
+      <block wx:for="{{explanations}}" wx:key="key">
+        <view wx:if="{{index === 0 || explanationsExpanded}}" class="explanation">
+          <text class="explanation__text">{{item.text}}</text>
+          <text class="explanation__source">{{item.sourceLabel}}</text>
+        </view>
+      </block>
+      <button
+        wx:if="{{showMoreExplanations}}"
+        class="ghost-button"
+        bindtap="toggleExplanations"
+      >
+        {{explanationToggleText}}
+      </button>
+    </view>
+
+    <!-- 周切换：仅渲染当前选中周 -->
+    <scroll-view class="week-tabs" scroll-x>
+      <view
+        wx:for="{{weekTabs}}"
+        wx:key="index"
+        class="week-tab {{item.active ? 'week-tab--active' : ''}}"
+        data-index="{{item.index}}"
+        bindtap="selectWeek"
+      >
+        <text class="week-tab__label">{{item.label}}</text>
+        <text class="week-tab__phase">{{item.phaseLabel}}</text>
+      </view>
+    </scroll-view>
+
+    <view id="week-section" class="card week-card">
+      <view class="section-title">第 {{activeWeek.weekIndex}} 周 · {{activeWeek.phaseLabel}}</view>
+      <text class="muted">{{activeWeek.metaText}}</text>
+      <view class="day-strip">
+        <view
+          wx:for="{{activeWeek.days}}"
+          wx:key="day"
+          class="day-cell day-cell--{{item.kind}}"
+        >
+          <text class="day-cell__label">{{item.label}}</text>
+          <text class="day-cell__mark">{{item.mark}}</text>
+        </view>
+      </view>
+      <text class="muted week-card__schedule">{{activeWeek.scheduleText}}</text>
+    </view>
+
+    <!-- 训练日卡片 -->
+    <view wx:for="{{activeWeek.sessions}}" wx:for-item="session" wx:key="key" class="card session-card">
+      <view class="session-head">
+        <text class="session-day">{{session.dayLabel}}</text>
+        <text class="session-type session-type--{{session.typeClass}}">{{session.sessionTypeLabel}}</text>
+        <text class="session-duration">{{session.durationText}}</text>
+      </view>
+      <view class="session-title">{{session.title}}</view>
+
+      <view class="block">
+        <text class="block-title">热身 · {{session.warmupDurationText}}</text>
+        <view class="block-items">
+          <text
+            wx:for="{{session.warmup}}"
+            wx:for-item="warm"
+            wx:key="name"
+            class="block-item"
+          >
+            {{warm.name}} {{warm.durationText}}
+          </text>
+        </view>
+      </view>
+
+      <view class="block">
+        <text class="block-title">主训练 · {{session.mainDurationText}}</text>
+        <view
+          wx:for="{{session.exercises}}"
+          wx:for-item="exercise"
+          wx:key="exerciseId"
+          class="exercise"
+        >
+          <view class="exercise__head">
+            <text class="exercise__name">{{exercise.name}}</text>
+            <text class="exercise__equipment">{{exercise.equipmentLabel}}</text>
+          </view>
+          <view class="chips">
+            <text class="chip">{{exercise.setsText}}</text>
+            <text class="chip">{{exercise.volumeText}}</text>
+            <text class="chip chip--brand">{{exercise.intensityText}}</text>
+            <text class="chip">{{exercise.restText}}</text>
+          </view>
+          <text class="exercise__alt">替代动作：{{exercise.alternativesText}}</text>
+          <text wx:if="{{exercise.notes}}" class="exercise__note">提示：{{exercise.notes}}</text>
+        </view>
+      </view>
+
+      <view class="block">
+        <text class="block-title">冷身 · {{session.cooldownDurationText}}</text>
+        <view class="block-items">
+          <text
+            wx:for="{{session.cooldown}}"
+            wx:for-item="cool"
+            wx:key="name"
+            class="block-item"
+          >
+            {{cool.name}} {{cool.durationText}}
+          </text>
+        </view>
+      </view>
+    </view>
+
+    <text wx:if="{{activeWeek.hasRpe}}" class="intensity-note">{{intensityNote}}</text>
+
+    <!-- 计划信息：规则版本、版本号与可执行状态 -->
+    <view class="card">
+      <view class="section-title">计划信息</view>
+      <view class="row">
+        <text class="muted">训练目标</text>
+        <text>{{plan.goalLabel}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">目标周期</text>
+        <text>{{plan.cycleText}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">计划来源</text>
+        <text>{{plan.generatorLabel}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">安全规则版本</text>
+        <text>{{plan.rulesetVersion}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">计划版本</text>
+        <text>{{plan.planVersionText}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">画像版本</text>
+        <text>{{plan.profileVersionText}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">生成时间</text>
+        <text>{{plan.generatedAtText}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">计划状态</text>
+        <text>{{plan.statusLabel}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">可执行</text>
+        <text>{{plan.executableLabel}}</text>
+      </view>
+    </view>
+
+    <view class="disclaimer">
+      <text class="disclaimer__title">非医疗诊断提示</text>
+      <text class="disclaimer__text">{{disclaimer}}</text>
+    </view>
+
+    <view class="footer-space"></view>
+  </block>
+</view>
+
+<view wx:if="{{status === 'plan'}}" class="footer">
+  <button class="footer-button" bindtap="loadCurrentPlan" loading="{{generating}}">刷新计划</button>
+  <button class="footer-button footer-button--primary" bindtap="goProfileResult">查看我的画像</button>
 </view>

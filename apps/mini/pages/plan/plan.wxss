@@ -1,1 +1,557 @@
-/* 计划占位页复用 app.wxss 的基础样式，后续按设计稿补充 */
+/* 训练计划页：复用 app.wxss 的基础卡片与按钮样式，补充计划特有的信息层级 */
+
+.section-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  margin-bottom: 16rpx;
+}
+
+.hero__badge {
+  display: inline-block;
+  margin-bottom: 12rpx;
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  background: #ccfbf1;
+  color: var(--brand);
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.hero__meta {
+  margin-top: 16rpx;
+  color: #94a3b8;
+  font-size: 22rpx;
+}
+
+.ghost-button {
+  margin-top: 20rpx;
+  background: #ffffff;
+  color: var(--brand);
+  border: 1rpx solid rgba(15, 118, 110, 0.35);
+  border-radius: 14rpx;
+  font-size: 26rpx;
+}
+
+.ghost-button::after {
+  border: none;
+}
+
+.generating-card .generating-steps {
+  margin-top: 20rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+}
+
+.generating-step {
+  display: block;
+  font-size: 24rpx;
+  line-height: 1.9;
+  color: #334155;
+}
+
+.generating-step::before {
+  content: '·';
+  margin-right: 10rpx;
+  color: var(--brand);
+}
+
+.generating-slow {
+  display: block;
+  margin-top: 16rpx;
+  color: #b45309;
+}
+
+/* ---------------------------------------------------------------- 错误态 */
+.error-card {
+  border: 1rpx solid #fecaca;
+  background: #fef2f2;
+}
+
+.error-text {
+  display: block;
+  margin-top: 8rpx;
+  color: #b91c1c;
+  font-size: 26rpx;
+  line-height: 1.7;
+}
+
+.error-meta {
+  display: block;
+  margin-top: 10rpx;
+  color: #9a3412;
+  font-size: 20rpx;
+  word-break: break-all;
+}
+
+.error-hint {
+  display: block;
+  margin-top: 12rpx;
+}
+
+.action-button {
+  margin-top: 20rpx;
+  border-radius: 14rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.action-button::after {
+  border: none;
+}
+
+.action-button--primary {
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.action-button--ghost {
+  background: #ffffff;
+  color: var(--brand);
+  border: 1rpx solid rgba(15, 118, 110, 0.35);
+}
+
+/* ---------------------------------------------------------------- 过期提示 */
+.stale-card {
+  border: 1rpx solid #fcd34d;
+  background: #fffbeb;
+}
+
+.stale-card__title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #92400e;
+  margin-bottom: 10rpx;
+}
+
+.stale-card__text {
+  display: block;
+  color: #b45309;
+  font-size: 26rpx;
+  line-height: 1.7;
+}
+
+.stale-card .muted {
+  display: block;
+  margin-top: 10rpx;
+}
+
+/* ---------------------------------------------------------------- 概览 */
+.hero__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin: 16rpx 0 12rpx;
+}
+
+.tag {
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.tag--brand {
+  background: #ccfbf1;
+  color: var(--brand);
+}
+
+.tag--neutral {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.tag--caution {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.tag--high {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.tag--ok {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.tag--stale {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+/* ---------------------------------------------------------------- 安全限制 */
+.restriction-item {
+  margin-top: 16rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 14rpx;
+  background: #f8fafc;
+  border-left: 8rpx solid #94a3b8;
+}
+
+.restriction-item--caution {
+  background: #fffbeb;
+  border-left-color: #d97706;
+}
+
+.restriction-item--high {
+  background: #fef2f2;
+  border-left-color: #dc2626;
+}
+
+.restriction-item__text {
+  display: block;
+  font-size: 25rpx;
+  line-height: 1.7;
+  color: #334155;
+}
+
+.restriction-item__cap {
+  display: inline-block;
+  margin-top: 12rpx;
+  padding: 4rpx 14rpx;
+  border-radius: 8rpx;
+  background: rgba(15, 23, 42, 0.06);
+  color: #475569;
+  font-size: 20rpx;
+}
+
+/* ---------------------------------------------------------------- 可解释说明 */
+.explanation {
+  margin-top: 16rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+}
+
+.explanation:first-of-type {
+  margin-top: 0;
+}
+
+.explanation__text {
+  display: block;
+  font-size: 25rpx;
+  line-height: 1.8;
+  color: #334155;
+}
+
+.explanation__source {
+  display: inline-block;
+  margin-top: 12rpx;
+  padding: 4rpx 14rpx;
+  border-radius: 8rpx;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: 20rpx;
+}
+
+/* ---------------------------------------------------------------- 周切换 */
+.week-tabs {
+  margin: 24rpx 0;
+  white-space: nowrap;
+  width: 100%;
+}
+
+.week-tab {
+  display: inline-block;
+  margin-right: 14rpx;
+  padding: 14rpx 24rpx;
+  border-radius: 14rpx;
+  background: #ffffff;
+  border: 1rpx solid var(--line);
+  text-align: center;
+  vertical-align: top;
+}
+
+.week-tab--active {
+  background: var(--brand);
+  border-color: var(--brand);
+}
+
+.week-tab__label {
+  display: block;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #334155;
+}
+
+.week-tab__phase {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  color: var(--muted);
+}
+
+.week-tab--active .week-tab__label,
+.week-tab--active .week-tab__phase {
+  color: #ffffff;
+}
+
+/* ---------------------------------------------------------------- 周内日程 */
+.day-strip {
+  display: flex;
+  gap: 8rpx;
+  margin: 20rpx 0 12rpx;
+}
+
+.day-cell {
+  flex: 1;
+  padding: 12rpx 0;
+  border-radius: 12rpx;
+  background: #f8fafc;
+  text-align: center;
+  border: 1rpx solid transparent;
+}
+
+.day-cell--training {
+  background: #ccfbf1;
+  border-color: rgba(15, 118, 110, 0.25);
+}
+
+.day-cell--active_recovery {
+  background: #e0f2fe;
+  border-color: rgba(2, 132, 199, 0.2);
+}
+
+.day-cell__label {
+  display: block;
+  font-size: 20rpx;
+  color: var(--muted);
+}
+
+.day-cell__mark {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #334155;
+}
+
+.day-cell--training .day-cell__mark {
+  color: var(--brand);
+}
+
+.day-cell--active_recovery .day-cell__mark {
+  color: #0369a1;
+}
+
+.week-card__schedule {
+  display: block;
+}
+
+/* ---------------------------------------------------------------- 训练日 */
+.session-card .session-head {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.session-day {
+  font-size: 30rpx;
+  font-weight: 600;
+}
+
+.session-type {
+  padding: 4rpx 14rpx;
+  border-radius: 8rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  background: #ccfbf1;
+  color: var(--brand);
+}
+
+.session-type--recovery {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.session-duration {
+  margin-left: auto;
+  font-size: 22rpx;
+  color: var(--muted);
+}
+
+.session-title {
+  margin: 12rpx 0 4rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.block {
+  margin-top: 20rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid var(--line);
+}
+
+.block-title {
+  display: block;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #475569;
+  margin-bottom: 10rpx;
+}
+
+.block-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8rpx 20rpx;
+}
+
+.block-item {
+  font-size: 24rpx;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+/* ---------------------------------------------------------------- 动作处方 */
+.exercise {
+  margin-top: 16rpx;
+  padding: 20rpx 22rpx;
+  border-radius: 16rpx;
+  background: #f8fafc;
+}
+
+.exercise:first-of-type {
+  margin-top: 0;
+}
+
+.exercise__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.exercise__name {
+  font-size: 27rpx;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.exercise__equipment {
+  flex-shrink: 0;
+  padding: 4rpx 12rpx;
+  border-radius: 8rpx;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: 20rpx;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 12rpx;
+}
+
+.chip {
+  padding: 6rpx 16rpx;
+  border-radius: 8rpx;
+  background: #ffffff;
+  border: 1rpx solid var(--line);
+  font-size: 22rpx;
+  color: #334155;
+}
+
+.chip--brand {
+  background: #ccfbf1;
+  border-color: rgba(15, 118, 110, 0.25);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.exercise__alt {
+  display: block;
+  margin-top: 12rpx;
+  font-size: 22rpx;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.exercise__note {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  line-height: 1.6;
+  color: #b45309;
+}
+
+.intensity-note {
+  display: block;
+  padding: 20rpx 24rpx;
+  border-radius: 16rpx;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 22rpx;
+  line-height: 1.7;
+}
+
+.empty-note {
+  display: block;
+  margin-top: 16rpx;
+}
+
+/* ---------------------------------------------------------------- 免责声明 */
+.disclaimer {
+  margin-top: 24rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: #fff7ed;
+  border: 1rpx solid #fed7aa;
+}
+
+.disclaimer__title {
+  display: block;
+  margin-bottom: 8rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #9a3412;
+}
+
+.disclaimer__text {
+  display: block;
+  font-size: 22rpx;
+  line-height: 1.7;
+  color: #7c2d12;
+}
+
+/* ---------------------------------------------------------------- 底部操作 */
+.footer-space {
+  height: 150rpx;
+}
+
+.footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  gap: 16rpx;
+  padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
+  background: rgba(255, 255, 255, 0.97);
+  border-top: 1rpx solid var(--line);
+  box-sizing: border-box;
+  z-index: 10;
+}
+
+.footer-button {
+  flex: 1;
+  margin: 0;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.footer-button::after {
+  border: none;
+}
+
+.footer-button--primary {
+  background: var(--brand);
+  color: #ffffff;
+}
