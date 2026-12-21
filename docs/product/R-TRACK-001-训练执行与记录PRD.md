@@ -4,32 +4,34 @@
 | :--- | :--- |
 | 文档编号 | R-TRACK-001 |
 | 文档名称 | 训练执行与记录 PRD |
-| 版本 | v0.2（安全评审闭环修订版，待复审） |
-| 状态 | 待复审（安全工程师复审通过前不得进入编码） |
+| 版本 | v0.3（安全复审 v1.1 有条件通过修订版，待签字） |
+| 状态 | 待安全复审签字（N-01～N-04 闭环前不得进入编码） |
 | 所属产品 | 基于个性化健康画像与多端适配的智能训练计划生成系统 |
 | 所属阶段 | 阶段 1 · MVP（主链路：画像建档 → 计划生成 → 双端执行与记录） |
 | 作者 | 产品经理 |
 | 创建日期 | 2026-12-21 |
 | 更新日期 | 2026-12-21 |
-| 复核基线 | `main@d808329`；`docs/product/R-TRACK-001-训练执行与记录PRD.md` v0.1；`docs/security/R-TRACK-001-安全评审.md`（`feature/R-TRACK-001-security-review@fe5e08d`，结论：否决）；`docs/tech/R-PLAN-001-plan-api.openapi.yaml` v1.4.0；R-PLAN-001 PRD v0.1；R-PROFILE-001 PRD v0.2 |
+| 复核基线 | `main@d808329`；`docs/product/R-TRACK-001-训练执行与记录PRD.md` v0.1/v0.2；`docs/security/R-TRACK-001-安全评审.md` v1.1（结论：有条件通过，N-01～N-04）；`docs/tech/R-PLAN-001-plan-api.openapi.yaml` v1.4.0；R-PLAN-001 PRD v0.1；R-PROFILE-001 PRD v0.2 |
 | 关联文档 | R-PLAN-001（计划结构与执行准入）、R-PROFILE-001（画像版本与风险标记）、`docs/PLAN-001-阶段1MVP-开工计划.md` v0.8（Sprint 4 `T-TRACK-01/02/03`）、`docs/security/R-TRACK-001-安全评审.md`、`docs/security/rules-v1.json` |
 | 评审方 | 技术负责人、安全工程师（一票否决）、测试工程师、UI/UX 设计师、架构师、法务（安全文案） |
 | 决策人 | 功能范围、完成度口径、验收标准：产品经理；疼痛/症状阈值、冷却窗口与终止策略：安全工程师 + 产品经理；安全文案：法务 + 安全工程师；数据模型与接口：架构师 / 技术负责人 |
 
-> 启动声明：身份＝产品经理；当前任务＝R-TRACK-001 PRD 按安全评审结论修订至 v0.2；依赖输入＝v0.1、`docs/security/R-TRACK-001-安全评审.md`（B-01～B-05 否决项与 T-01～T-14 建议值）、已实现计划契约 v1.4.0；预期输出＝本 v0.2 与「结论 / 依据 / 待确认项 / 下一步」。
+> 启动声明：身份＝产品经理；当前任务＝R-TRACK-001 PRD 按安全复审 v1.1（有条件通过）修订至 v0.3；依赖输入＝v0.2、安全复审 v1.1 的 N-01～N-04、已实现计划契约 v1.4.0；预期输出＝本 v0.3 与「结论 / 依据 / 待确认项 / 下一步」。
 >
 > 现状说明：`main@d808329` **没有训练执行与记录模块**（`apps/api/src/modules` 仅有 `health`、`plan`、`profile`；Web 与小程序计划页均无「开始训练」入口），本 PRD 是 Sprint 4（W7，01-28 ~ 02-04）`T-TRACK-01/02/03` 的需求基线，不描述已实现行为。已确认的实现前置缺口不变：**双端计划客户端尚未消费 `startAllowed` / `startBlockReasons`**，以及**计划会话缺少稳定 `sessionId`**（当前身份只能由 `weekIndex` + `dayOfWeek` 组成）。
 >
 > **v0.2 修订说明（对应安全评审 5 项否决）**：B-01 端侧触发清单改为「内置基线 + 只加严 + 未知即停 + 版本与 checksum 校验」；B-02 L3 后限制改为 0–24h 硬阻断、24–72h 二次确认、>72h 恢复，并新增 `SESSION_SAFETY_COOLDOWN`；B-03 安全等级改为单向不可下调、终态不可回退、`feedback` 独立落库、`finish` 遇 L3 拒绝；B-04 替换动作按服务端标签重验、同 pattern、器械不升档、强度不高于原动作、拒绝集 RP-01～RP-10；B-05 离线仅允许落「安全停止标记」，S3 健康数据不落本地，并补 14 项补传复验矩阵（CK-01～CK-14）。红旗清单、疼痛分级与终止/就医文案按评审 §4–§7 落地。
+>
+> **v0.3 修订说明（对应安全复审 v1.1 有条件通过 N-01～N-04）**：N-01 端侧基线补全 `painRules` / `redFlags` / `symptomCodes` 全量内容，`checksum` 改为 SHA-256 + 服务端签名 + `version` / `keyId`，未知或校验失败即 L3；N-02 冷却数据源改为**最近一次 L3 安全事件**（`safety_events.serverRecordedAt`），不再依赖 `aborted` 会话，L3 事件在 `feedback` 请求内以独立事务**先提交**、再更新会话，覆盖杀进程、`abort` 失败、`auto_closed`；N-03 `POST /training-sessions` 新增窗口内必填 `safetyStopAcknowledged`，服务端按最近 L3 事件校验，缺失/伪造 400，事件变化 409；N-04 `finish` 的 `painScore` / `symptomCodes` 必须先过红旗判定器，命中即不得 `completed`，返回 409 并置 `aborted`。另补冷却期 `active_recovery` 动作裁剪规则。
 
 ---
 
 ## 1. 结论摘要
 
 1. **执行记录是"事实记录器"，不是调优器，也不是诊断器。** 本模块只记录用户实际做了什么、感受如何、是否安全停止；不修改计划、不推断疾病、不输出康复结论。动态调优属阶段 2（团队规范 2.2、R-PLAN-001 4.2）。
-2. **开始训练的唯一门禁是服务端 `startAllowed`，并叠加安全冷却。** 端侧必须以其控制「开始训练」按钮，服务端在创建执行会话时**再次独立计算**；`restrictionLevel=medical_clearance_required` 时无论 `executable` 是否为 `true` 都不得开始，且**不提供"我已知晓、仍要继续"的绕过入口**。L3 终止后 0–24h 硬阻断 `training`（409 `SESSION_SAFETY_COOLDOWN`），24–72h 二次确认，>72h 恢复。
-3. **红旗触发清单不可依赖网络。** 端侧内置冻结基线 `safety-trigger-baseline-v1`，服务端下发清单与基线**取并集、只加严、等级取高**；清单带 `checksum` 与 `safetyTriggerVersion`，校验失败/缺失/解析异常/未知症状码**一律按 L3 停止**（fail-safe）。`safetyTriggerVersion` 与 `safetyCopyVersion` 随会话快照并在 `GET active`、`GET detail`、`feedback` 响应中返回。
-4. **安全等级只升不降、安全终态不可回退。** `effectiveLevel = max(端侧判定, 服务端判定)`；L3 一旦触发，任何补传、重放、`finish`、`reopen` 都不得把会话改回 `completed`/`in_progress`；`feedback` 独立事务落库；会话存在未处理 L3 事件时 `finish` 返回 409 并给出终止结果。
+2. **开始训练的唯一门禁是服务端 `startAllowed`，并叠加安全冷却。** 端侧必须以其控制「开始训练」按钮，服务端在创建执行会话时**再次独立计算**；`restrictionLevel=medical_clearance_required` 时无论 `executable` 是否为 `true` 都不得开始，且**不提供"我已知晓、仍要继续"的绕过入口**。L3 后 0–24h 硬阻断 `training`（409 `SESSION_SAFETY_COOLDOWN`），24–72h 必须携带 `safetyStopAcknowledged=true` 并二次确认，>72h 恢复；冷却基准是**最近一次 L3 安全事件**，不是 `aborted` 会话状态。
+3. **红旗触发清单不可依赖网络。** 端侧内置冻结基线 `safety-trigger-baseline-v1`，**完整包含 `painRules`、`redFlags`、`symptomCodes`**，不依赖服务端简报；服务端下发清单与基线**取并集、只加严、等级取高**；清单带 `version`、`checksum`（SHA-256）、服务端 `signature`、`keyId`，校验失败/缺失/解析异常/未知症状码/疼痛规则缺口**一律按 L3 停止**（fail-safe）。`safetyTriggerVersion` 与 `safetyCopyVersion` 随会话快照并在 `GET active`、`GET detail`、`feedback` 响应中返回。
+4. **安全等级只升不降、安全终态不可回退。** `effectiveLevel = max(端侧判定, 服务端判定)`；L3 一旦触发，任何补传、重放、`finish`、`reopen` 都不得把会话改回 `completed`/`in_progress`；`feedback` 独立事务落库，且 **L3 事件必须先于会话状态更新提交**；`finish` 收到的 `painScore` / `symptomCodes` 必须先过红旗判定器，命中即 409 并置 `aborted`。
 5. **记录必须绑定"计划身份"而不只是计划版本号。** 已实现计划中 `PlanSession` 没有独立 ID，且 `plans.version` 是行版本（新计划重新插入，`version` 从 1 开始），不是内容修订号。因此执行记录的稳定身份定义为 **`planId` + `weekIndex` + `dayOfWeek`**，并同时快照 `profileVersion`、`rulesetVersion`、`safetyTriggerVersion`、`safetyCopyVersion`、会话标题与处方摘要。
 6. **组是执行记录的最小单元。** 完成度口径统一为 **主训练已完成组数 ÷ 主训练计划组数**；热身与冷身只做区块打卡，不计入分母。契约区分 `completionRate`（组维度，0–1）与 `sessionCompleted`（会话维度，布尔）：`active_recovery` 打卡后 `sessionCompleted=true`、`completionRate=null`，避免把 1 读成"100% 组完成"。
 7. **休息计时以"目标结束时间戳"为准，不用累加 `setInterval`。** 切后台、锁屏、小程序切页后按时间戳重算剩余时间，保证 ±1 秒/10 分钟误差内；到点只提示，不自动开始下一组，避免无人看管下"自动完成"。
@@ -39,7 +41,7 @@
 11. **离线只保安全、不留 S3。** 离线可继续当前会话、记录组、计时与本地立即停止；**本地只允许落"安全停止标记"（停止布尔 + 等级 + 时间 + reasonCategory）**，疼痛分值/部位/症状码/RPE/负荷等 S3/S2 一律不落本地；离线结束只本地封存，联网补交，未获服务端确认前不展示"打卡成功"、不计统计。Web 关闭页面可能丢失未同步组，UI 必须明示（TBD-17）。
 12. **MVP 不做**：动态调优、实时跨端同步、卡路里/体脂/疾病推断、训练前后医疗结论、视频指导、可穿戴真机接入、社交打卡。以上均在范围外明确列出，防止范围蔓延。
 
-**关键量化目标：** 记录保存成功率 ≥99.5%；打卡接口 P95 <300ms；训练完成率 ≥50%；双端同账号记录一致率 100%；离线补传成功率 ≥99%；训练页首屏 Web <2s / 小程序 <1.5s；高危用户"开始训练"绕过 0 例；L3 冷却绕过 0 例；清单损坏/被篡改时红旗仍 100% 触发；安全评审 50 条用例 100% 通过；训练相关 P0/P1 遗留 0。
+**关键量化目标：** 记录保存成功率 ≥99.5%；打卡接口 P95 <300ms；训练完成率 ≥50%；双端同账号记录一致率 100%；离线补传成功率 ≥99%；训练页首屏 Web <2s / 小程序 <1.5s；高危用户"开始训练"绕过 0 例；L3 冷却绕过 0 例；冷却数据源错误 0；finish 红旗误完成 0；清单损坏/签名失败/被篡改时红旗仍 100% 触发；安全评审 50 条 + 复审 N-01～N-04 绕过用例 100% 通过；训练相关 P0/P1 遗留 0。
 
 ---
 
@@ -94,6 +96,11 @@
 | 离线补传成功率 | 恢复网络后 3 分钟内补传成功且通过复验的暂存记录 / 暂存记录总数 | ≥99% | 本 PRD 新增 |
 | 高危绕过开始 | `startAllowed=false` 仍创建执行会话的次数 | 0 | 团队规范 8 安全红线 |
 | L3 冷却绕过 | 0–24h 内仍创建 `training` 会话的次数（含旧客户端、补练、reopen） | 0 | 安全评审 B-02 |
+| 冷却数据源错误 | 冷却查询依赖 `aborted` 会话而非最近 L3 事件的次数 | 0 | 安全复审 N-02 |
+| 24–72h 确认拦截率 | 缺失/伪造 `safetyStopAcknowledged` 被拒绝的比例 | 100% | 安全复审 N-03 |
+| finish 红旗误完成 | `finish` 命中 L3 仍被记为 `completed` 的次数 | 0 | 安全复审 N-04 |
+| 基线签名/完整性失败仍停 | 签名失败/`keyId` 未知/规则缺口时仍触发 L3 的比例 | 100% | 安全复审 N-01 |
+| 恢复训练裁剪违规 | 冷却期 `active_recovery` 出现负重/跳跃/高腹压/禁忌动作的次数 | 0 | 安全复审 N-02 配套 |
 | 清单失效仍停 | 清单缺失/损坏/被删除基线项/未知症状码时仍触发 L3 的比例 | 100% | 安全评审 B-01 |
 | 安全等级回退 | L3 会话被改判为 `completed`/`in_progress` 的次数 | 0 | 安全评审 B-03 |
 | 疼痛/症状上报留痕率 | 上报后成功落库并展示终止提示的次数 / 上报次数 | 100% | 本 PRD 新增 |
@@ -230,6 +237,7 @@
 | EX-05 | 提前练 | 允许选择本周未来的训练日，但需二次确认，且记录 `scheduledDate` 与实际 `performedAt` 分开保存 |
 | EX-06 | 训练日期口径 | `performedAt` 用服务端时间；`localDate` 由端侧传 `Asia/Shanghai` 日期用于展示，服务端校验偏差 ≤24h |
 | EX-07 | 一次只能有一个进行中会话 | 同用户 `in_progress` 会话唯一（数据库部分唯一索引兜底）；再次开始返回 `409 SESSION_IN_PROGRESS`，引导继续或结束旧会话 |
+| EX-08 | 冷却与安全确认（N-02/N-03） | 服务端按**最近一次 L3 安全事件**判定：0–24h 仅允许裁剪后的 `active_recovery`；24–72h 必须携带 `safetyStopAcknowledged=true` 并绑定最近事件，缺失 400 `SAFETY_ACK_REQUIRED`、事件变化 409 `SAFETY_EVENT_CHANGED`；>72h 正常 |
 
 ### 7.2 执行会话状态机
 
@@ -237,6 +245,7 @@
 （无） --创建--> in_progress
 in_progress --用户结束且保存成功--> completed
 in_progress --用户报告红旗症状/高疼痛--> aborted（记录 stopReason）
+in_progress --finish 入参命中红旗（N-04）--> aborted（不得 completed）
 in_progress --用户主动放弃整次训练--> skipped（可记录原因）
 in_progress --超过 AUTO_CLOSE_HOURS 无活动（默认 12h）--> auto_closed
 completed / aborted / skipped / auto_closed 为终态，不可回到 in_progress
@@ -329,7 +338,9 @@ allowed(alt) =
 | EX-54 | 幂等键 | 客户端为每次结束生成 `Idempotency-Key`；重复提交返回同一结果，不重复累加统计 |
 | EX-55 | 免责声明 | 结束页固定展示非医疗诊断提示，不可关闭 |
 | EX-56 | 未完成组处理 | 用户直接结束时，未记录组按 `skipped` 落库（不默认完成），并在确认弹窗中明确告知 |
-| EX-57 | 存在 L3 时拒绝 `finish` | 会话存在未处理 L3 事件或本地安全停止标记时，`finish` 返回 409 `SESSION_STATE_CONFLICT` 并返回终止结果；先提交 `feedback`/`abort`，再补组记录 |
+| EX-57 | finish 先过红旗判定器 | 请求中的 `painScore`/`painArea`/`symptomCodes` 必须先在服务端判定；命中 L3 时 409 `SESSION_STATE_CONFLICT`（`reason=FINISH_SAFETY_STOP`）并置 `aborted`，**不得 completed**；L2 可完成但必须写事件 |
+| EX-58 | 存在 L3 时拒绝 `finish` | 会话存在未处理 L3 事件或本地安全停止标记时，`finish` 返回 409 并返回终止结果；先写安全事件（`feedback`/`finish` 事务），再补组记录 |
+| EX-59 | 事件写入失败 | `finish`/`feedback` 事件写入失败 → 整体回滚 503，端侧保持"待同步"与本地停止，不展示打卡成功 |
 
 ---
 
@@ -483,7 +494,8 @@ allowed(alt) =
   → L3：立即停止动作与休息计时
        → 全屏不可关闭提示（内置同名文案 + 急救提示 + 非医疗声明）
        → 仅可「结束并保存」；离线显示「已停止，稍后同步」
-       → 先提交 feedback/abort（安全优先），再补组记录
+       → 先以独立事务提交 L3 事件（冷却唯一依据），再置会话 aborted
+       → 最后补组记录；abort 失败/杀进程不撤销已提交事件
        → 会话 status=aborted，stopReason=red_flag，终态不可回退
 ```
 
@@ -491,17 +503,39 @@ allowed(alt) =
 
 | 窗口 | 规则 | 服务端行为 | 端侧行为 |
 | :--- | :--- | :--- | :--- |
-| 0–24h | **硬阻断** `training` 会话 | `POST /training-sessions` → 409 `SESSION_SAFETY_COOLDOWN`，`details.reason=RECENT_SAFETY_STOP`，`retryAfter` 为剩余秒数；不创建会话 | 开始按钮禁用 + 「你最近一次训练因不适终止，建议先休息」；**无二次确认入口**；仅可开始 `active_recovery`（RPE ≤3、无负重/跳跃/高腹压） |
-| 24–72h | 允许开始，强制提示 + 二次确认 | 允许创建，响应 `safetyCooldownNotice=true`；记录 `continuedAfterSafetyStop=true`；会话快照该标记 | 全屏提示「建议优先休息/咨询医生」，继续按钮不得默认聚焦 |
-| >72h | 恢复正常 | 无额外限制 | 历史仍展示"因不适终止" |
+| 0–24h | **硬阻断** `training` 会话 | `POST /training-sessions` → 409 `SESSION_SAFETY_COOLDOWN`，`details.reason=RECENT_SAFETY_STOP`、`safetyEventId`、`eventAt`、`retryAfterSec`；不创建会话 | 开始按钮禁用 + 「你最近一次训练因不适终止，建议先休息」；**无二次确认入口**；仅可开始 `active_recovery`（按 §9.5.3 裁剪） |
+| 24–72h | 允许开始，**必须显式确认** | 请求必须携带 `safetyStopAcknowledged=true`；缺失或 `false` → 400 `SAFETY_ACK_REQUIRED`；若携带 `acknowledgedSafetyEventId` 且与当前最近 L3 事件不一致 → 409 `SAFETY_EVENT_CHANGED`；通过后响应 `safetyCooldownNotice=true`，记录 `continuedAfterSafetyStop=true`、`safetyStopAcknowledgedAt`、`acknowledgedSafetyEventId` | 全屏提示「建议优先休息/咨询医生」；确认框默认不勾选、继续按钮不得默认聚焦；确认文案逐字来自 `safety-copy-v1` |
+| >72h | 恢复正常 | 无额外限制；仍返回最近 L3 事件供历史展示 | 历史仍展示"因不适终止" |
 
-**窗口基准**：以服务端 `endedAt`（`aborted` 会话）为准；缺失取 `abortedAt`；两者皆缺失按 0h 起算并阻断 24h。时间统一 `Asia/Shanghai`，跨端跨时区一致。
+**窗口基准（N-02）**：以**最近一次 L3 安全事件**为准，取 `safety_events.effective_level='L3'` 按 `server_recorded_at DESC` 的第一条；`server_recorded_at` 是服务端收到并提交事务的时间，是唯一冷却基准，端侧 `occurredAt` 只用于展示与排序参考，不得缩短或延长窗口。**不再依赖 `aborted` 会话或 `endedAt`/`abortedAt`**：
+- L3 事件在 `feedback` 请求内**先以独立事务提交，再更新会话**；即使随后 `abort` 失败、会话被 `auto_closed`、用户杀进程或响应丢失，事件仍存在，冷却仍生效。事件提交后会话更新失败不回滚事件；事件写入失败则返回 503。
+- 事件写入失败 → 整个 `feedback` 事务回滚并返回 503；端侧已按 L3 停止，安全停止标记继续重试，不展示"已记录"。
+- 会话 `status` 可为 `aborted`、`auto_closed` 或异常残留；冷却判定只读事件表，因此上述状态不影响冷却。
+- 事件提交后会话更新失败：接口仍返回 200（`recorded=true`、`sessionUpdatePending=true`、`effectiveLevel=L3`），端侧按 L3 停止；服务端后台重试会话更新，不得返回 503 让用户误以为事件未记录。
+- 迁移兼容：v0.3 之前已存在的 `stop_reason=red_flag` 且无事件的历史数据，一次性回填为 L3 事件（`source=legacy_migration`），回填后删除回退逻辑；新数据禁止回退到会话状态判定。
 
 **当日限制**：当日第 1 次 L3 → 当日该计划剩余训练日（含补练/提前练）不可开始，仅允许 `active_recovery`；当日发生 L2 → 当日再次开始同一训练需二次确认 + 休息提示；L1 无额外限制。
 
 **30 天累计**：30 天内第 3 次 L2/L3 → 训练服务写出 `safetySignal=safety_events_3_30d`（只含计数与时间），由画像/计划服务按 `rules-v1` 决定 `restrictionLevel=medical_clearance_required`；**训练侧不得自行改画像、不得自算风险码**。30 天内 ≥5 次 L3 的暂停入口策略待产品/法务确认（TBD-19）。
 
-**禁止做法**：用"我已阅读风险"勾选绕过 24h 冷却；冷却期内允许"只做一组/只做热身"；只在端侧实现冷却；用 `auto_closed` 规避冷却；冷却期结束前 `reopen` 旧会话继续训练。
+**禁止做法**：用"我已阅读风险"勾选绕过 24h 冷却；冷却期内允许"只做一组/只做热身"；只在端侧实现冷却；用 `auto_closed` 规避冷却；冷却期结束前 `reopen` 旧会话继续训练；以 `aborted` 会话缺失为由跳过冷却。
+
+#### 9.5.3 冷却期 `active_recovery` 动作裁剪（N-02 配套）
+
+`active_recovery` 不是"低强度自由训练"，而是**服务端按白名单裁剪后的恢复会话**：
+
+| 编号 | 裁剪规则 |
+| :--- | :--- |
+| AR-01 | 仅允许 `sessionType=active_recovery`；0–24h 内 `training` 一律拒绝，不提供"降级为恢复训练"的端侧开关 |
+| AR-02 | 动作必须命中服务端恢复白名单标签 `recovery_allowed=true`，且不含 `loaded`、`jump`、`high_abdominal_pressure`、`hiit`、`1rm` 标签 |
+| AR-03 | 命中当前画像/规则集任一 `contraindicationFlags` 的动作必须剔除；孕期剔除 `supine`；术后剔除累及伤口部位的动作；心血管剔除可诱发胸闷的高强度动作 |
+| AR-04 | 强度上限：RPE ≤3、心率不超过 `(220-年龄)×60%`、无负重（`actualLoadKg` 只能为 0）、无跳跃、无憋气/高腹压；单次 ≤20 分钟 |
+| AR-05 | 容量上限：每个动作 1–2 组、每组 8–12 次或 ≤30 秒、组间休息 60–90 秒；不设进阶、不设 AMRAP、不设计时挑战 |
+| AR-06 | 服务端裁剪后必须在响应中返回 `recoveryTrimmed=true`、`trimmedExerciseIds[]`、`recoveryPolicyVersion`；端侧只展示裁剪后的动作，不得恢复被剔除动作 |
+| AR-07 | 若计划中无任何合规恢复动作 → 409 `RECOVERY_PLAN_UNAVAILABLE`，提示"今日仅建议休息"，**不得**回退到原训练或自由选择动作 |
+| AR-08 | `active_recovery` 的完成度口径仍为 `completionRate=null`、`sessionCompleted=true`；不参与组完成率，不影响连续活跃周 |
+
+> 裁剪由训练服务执行，不信任端侧；端侧仅做展示与即时停止。恢复会话同样适用 §9 红旗判定与 §9.5.2 冷却累计。
 
 ### 9.6 终止与就医提示文案（安全评审 §6 基线）
 
@@ -534,7 +568,7 @@ allowed(alt) =
 | `SAFETY_WARN_NAUSEA` | 恶心单独 | 你上报了恶心。建议暂停并补充水分、休息；如伴胸痛、剧烈头痛或反复呕吐，请立即结束训练并就医。 | 同上 |
 | `SAFETY_WARN_NUMBNESS` | 局部麻木 | 你上报了局部麻木。建议停止当前动作并调整姿势；如麻木范围扩大或持续不缓解，请结束训练并就医。 | 同上 |
 | `SAFETY_ADVICE_MILD_PAIN` | 疼痛 1–3 | 你上报了轻度疼痛。建议降低负荷、缩小动作幅度并延长休息；如疼痛加重请立即停止。 | 知道了 / 跳过该动作 |
-| `SAFETY_ADVICE_COOLDOWN` | L3 后 24–72h 开始前 | 你最近一次训练因不适终止。建议优先休息；如仍要训练，请只做低强度活动，并在不适时立即停止。如症状未缓解，请先咨询医生。 | 我已知晓，开始低强度训练 / 取消 |
+| `SAFETY_ADVICE_COOLDOWN` | L3 后 24–72h 开始前确认页 | 你最近一次训练因不适终止。建议优先休息；如仍要训练，请只做低强度活动，并在不适时立即停止。如症状未缓解，请先咨询医生。 | 我已了解风险，确认开始低强度训练（默认不勾选）/ 取消 |
 
 #### 9.6.3 免责声明
 
@@ -553,15 +587,17 @@ allowed(alt) =
 
 | 编号 | 要求 |
 | :--- | :--- |
-| TR-01 | 端侧**内置冻结基线** `safety-trigger-baseline-v1`，随客户端版本发布，不依赖网络 |
-| TR-02 | 服务端下发清单 `safety-trigger-v1`，随 `POST /training-sessions`、`GET /training-sessions/active`、`GET /training-sessions/{id}`、`feedback` 响应返回 |
-| TR-03 | 清单包含 `version`、`checksum`（规范化内容 SHA-256 或服务端签名）、`baselineVersion`、`symptomCodes[]`、`painRules[]`、`areaRules[]`、`combinationRules[]`、`populationRules[]`、`structuralRules[]`、`copyRefs{}`、`cooldownPolicy` |
-| TR-04 | 端侧校验 `checksum` 与 `version`；失败、缺失、字段不全、版本低于基线 → **回退内置基线**并上报 `trigger_manifest_invalid` |
-| TR-05 | 合并算法：**取并集 + 等级取高**；下发清单不得删除基线症状码、不得降低等级、不得缩小分值区间；出现放宽项以基线为准并告警 |
-| TR-06 | 未知症状码、枚举非法、清单为空、解析异常 → **按 L3**；不等待网络，UI 线程同步求值 |
-| TR-07 | 清单只读、不得包含用户健康数据；`populationRules` 由服务端按人群裁剪；清单 ≤32KB，超限视为无效 |
-| TR-08 | `safetyTriggerVersion` 与 `safetyCopyVersion` 随会话落库快照；`GET active`、`GET detail`、`feedback` 缺版本字段视为契约缺陷，端侧按基线执行并开缺陷单 |
-| TR-09 | 端侧基线、服务端判定表、契约枚举三处同源生成，CI 校验一致性；旧客户端无清单能力时仅用基线，**未升级不得开放训练入口** |
+| TR-01 | 端侧**内置冻结基线** `safety-trigger-baseline-v1`，随客户端版本发布，不依赖网络；基线**必须完整包含** `painRules[]`、`redFlags[]`、`symptomCodes[]`、`areaRules[]`、`combinationRules[]`、`populationRules[]`、`structuralRules[]`、`cooldownPolicy`、`copyRefs{}`，不得只存引用或摘要 |
+| TR-02 | 服务端下发清单 `safety-trigger-v1`，结构与基线同构，额外带 `version`、`checksum`、`signature`、`signatureAlgorithm`、`keyId`、`baselineVersion`、`issuedAt`；随 `POST /training-sessions`、`GET /training-sessions/active`、`GET /training-sessions/{id}`、`feedback` 响应返回 |
+| TR-03 | **校验和**：对规范化 JSON（键排序、无空白、UTF-8）计算 **SHA-256**，格式 `sha256:<hex>`；**签名**：服务端对 `version + "\n" + checksum + "\n" + payload` 使用 Ed25519（或 ECDSA P-256）签名，端侧用内置公钥按 `keyId` 验签；`keyId` 不在客户端可信列表即视为校验失败 |
+| TR-04 | 端侧必须校验 `version`、`checksum`、`signature`、结构完整性与枚举合法性；**任一失败/缺失/版本低于基线/清单超限 → 丢弃下发清单，只用内置基线**，上报 `trigger_manifest_invalid`（含 `errorType`，不含健康数据） |
+| TR-05 | 合并算法：**取并集 + 等级取高**；下发清单不得删除基线症状码、不得降低等级、不得缩小疼痛区间、不得删除红旗项；出现放宽项以基线为准并告警，告警不阻断停止 |
+| TR-06 | **未知即停**：未知症状码、未知枚举、疼痛分值未被 `painRules` 完整覆盖（0–10 有缺口）、规则冲突无法判定、清单为空/解析异常 → **按 L3**；同步求值，不等待网络 |
+| TR-07 | 清单只读、不得包含用户健康数据；`populationRules` 由服务端按人群裁剪；清单 ≤64KB，超限视为无效（N-01 后内容增加，上限由 32KB 调整为 64KB） |
+| TR-08 | `safetyTriggerVersion` 与 `safetyCopyVersion` 随会话落库快照；`GET active`、`GET detail`、`feedback` 缺版本/签名/`keyId` 视为契约缺陷，端侧只按基线执行并开缺陷单 |
+| TR-09 | 端侧基线、服务端判定表、契约 `SymptomCode`/`PainRule` 枚举三处由同一源文件生成，CI 校验逐字段一致；不一致即构建失败，禁止手工双写 |
+| TR-10 | 基线更新随客户端版本发布（TBD-21）；服务端清单可热更新但只能加严；新基线发布前必须回归安全复审 §12 全部用例 |
+| TR-11 | 签名密钥轮换：客户端同时信任当前与上一把公钥（重叠期 ≥90 天）；`keyId` 未知或签名过期 → 回退基线，不得放行 |
 
 ---
 
@@ -606,6 +642,8 @@ allowed(alt) =
 | `painScore` / `painArea` / `symptomCodes[]` | 用户上报，非诊断；S3 |
 | `effectiveLevel` / `levelSource` | 最终等级（L1/L2/L3）与来源（`client`/`server`/`max`） |
 | `continuedAfterWarning` / `continuedAfterSafetyStop` | L2 二次确认继续 / L3 后 24–72h 二次确认开始 |
+| `safetyStopAcknowledgedAt` / `acknowledgedSafetyEventId` | 24–72h 窗口内用户确认时间与所确认的最近 L3 事件 ID（N-03） |
+| `safetyEventId` | 触发本次终止/打卡判定的安全事件 ID（若有） |
 | `symptomDetailLost` | 离线 L3 页面被杀、症状细节丢失时为 `true` |
 | `stopReason` | `red_flag` / `user_quit` / `timeout` / `plan_stale`（仅 aborted/auto_closed） |
 | `client` | `web` / `mini` / `unknown`，用于双端一致性与问题定位 |
@@ -624,6 +662,23 @@ allowed(alt) =
 | 本周安全终止 | 本周 `aborted` 且 `stopReason=red_flag` 的会话数（单独展示） |
 
 > 统计仅针对**当前 active 计划**；旧计划（`superseded`）记录在历史中单独标识，不混入本周完成率（TBD-09）。
+
+### 10.5 结束打卡的安全前置判定（N-04）
+
+`POST /training-sessions/{sessionId}/finish` 中的 `painScore`、`painArea`、`symptomCodes` 是**打卡输入的一部分，不是事后备注**，服务端必须先过红旗判定器，再决定是否允许 `completed`：
+
+| 编号 | 规则 |
+| :--- | :--- |
+| FN-01 | `finish` 请求进入后，先调用与服务端 `feedback` **同一版本**的 `evaluateSafety()`；判定输入为请求中的疼痛分值/部位/症状码 + 会话快照人群与风险标记 |
+| FN-02 | 命中 L3（红旗、疼痛 ≥7、胸部阈值、结构性判据、未知症状码、规则缺口）→ **不得进入 `completed`**；先以独立事务提交 L3 事件，再将会话置 `aborted`、`stopReason=red_flag`、`sessionCompleted=false`、`effectiveLevel=L3`，返回 409 `SESSION_STATE_CONFLICT`（`details.action=abort_session`、`safetyEventId`、`effectiveLevel=L3`）；会话更新失败不得回滚已提交事件 |
+| FN-03 | 命中 L2 → 允许完成打卡，但必须写入 L2 事件并返回 `effectiveLevel=L2`；响应附 `safetyNotice`，历史展示"训练后上报不适"；不得静默丢弃 |
+| FN-04 | 命中 L1/无命中 → 正常 `completed`，按 10.1 计算完成度；不得因 `finish` 而跳过事件写入（有症状就必须留痕） |
+| FN-05 | `finish` 不得信任端侧传入的 `effectiveLevel`、`clientLevel`、`status`；端侧越权字段按 `CLIENT_PAYLOAD_INVALID` 拒绝；服务端判定为唯一结果 |
+| FN-06 | 幂等：同一 `Idempotency-Key` 重复提交返回同一结果（含同一 409 与同一 `safetyEventId`）；不同键但会话已 `aborted` → 返回既有终止结果，不重复建事件 |
+| FN-07 | 事件写入失败 → 整个 `finish` 事务回滚并返回 503 `RECORDING_UNAVAILABLE`；**不得先置 completed 再补事件**；端侧保持"待同步"，不展示打卡成功 |
+| FN-08 | 离线补交的 `finish` 同样执行 FN-01～FN-07；离线期间本地只封存完成事实，不预判"已完成" |
+
+> 典型场景：用户训练中未点"我不舒服"，直接在结束页填写胸痛 5/10 并提交 → 服务端返回 409、会话 `aborted`、统计不计完成；端侧展示 L3 终止页，而不是"打卡成功"。
 
 ---
 
@@ -775,9 +830,11 @@ Profile（画像，version=N）
 | VR-11 | 服务端创建会话时必须重新读取当前画像与规则集，独立复算准入，不信任端侧传入的 `startAllowed` |
 | VR-12 | 禁止以"用户已确认风险""本次只做一组"等理由绕过 `startAllowed=false` |
 | VR-13 | 会话开始后 `startAllowed` 变为 `false`（画像/规则变化）：不强制中断当前会话，但标记 `staleDuringSession=true`，禁止开始新动作（仅允许完成当前动作或结束），结束后需重新生成计划才能再次开始 |
-| VR-14 | L3 后 0–24h：`training` 会话硬阻断，返回 409 `SESSION_SAFETY_COOLDOWN`；仅 `active_recovery` 可开始 |
-| VR-15 | L3 后 24–72h：允许开始但必须二次确认，响应 `safetyCooldownNotice=true`，会话记录 `continuedAfterSafetyStop=true` |
-| VR-16 | 冷却以服务端 `endedAt`/`abortedAt` 为准，统一 `Asia/Shanghai`；缺失按 0h 起算并阻断 24h；UI、API、旧客户端、补练、`reopen` 全路径一致 |
+| VR-14 | L3 后 0–24h：`training` 会话硬阻断，返回 409 `SESSION_SAFETY_COOLDOWN`；仅 `active_recovery` 可开始，且必须按 §9.5.3 裁剪 |
+| VR-15 | L3 后 24–72h：请求必须携带 `safetyStopAcknowledged=true`；缺失/`false` → 400 `SAFETY_ACK_REQUIRED`；响应 `safetyCooldownNotice=true`，会话记录 `continuedAfterSafetyStop=true`、`safetyStopAcknowledgedAt`、`acknowledgedSafetyEventId` |
+| VR-16 | 冷却基准 = 最近一次 L3 安全事件的 `server_recorded_at`，**不读 `aborted` 会话/`endedAt`/`abortedAt`**；统一 `Asia/Shanghai`；事件缺失不推断为"无风险"，按端侧安全停止标记与 fail-safe 处理；UI、API、旧客户端、补练、`reopen` 全路径一致 |
+| VR-17 | `finish` 必须先过红旗判定器；命中 L3 → 409 且会话 `aborted`，不得 `completed`；命中 L2 → 可完成但必须留事件（N-04） |
+| VR-18 | L3 事件必须在 `feedback` 请求内以独立事务先提交，再更新会话状态；`abort` 失败、杀进程、`auto_closed` 不影响事件与冷却 |
 
 ### 13.3 会话期间的版本变化
 
@@ -787,7 +844,7 @@ Profile（画像，version=N）
 | 规则集升级（`RULESET_CHANGED`） | 比对 `rulesetVersion` | 不硬中断；禁止开始新动作；提示结束并重新生成 | `rulesetChangedDuringSession=true` |
 | 计划被重新生成（旧计划 `superseded`） | 会话所属 `planId` 状态 | 允许结束与保存；历史标识"旧计划"；不计入新计划周统计 | `planSuperseded=true` |
 | 计划被删除/画像删除 | 外键级联 | 会话不可访问；按删除策略处理（TBD-06） | 审计留痕（不含健康值） |
-| 安全事件（L2/L3） | `feedback` 独立落库 | 会话状态只升不降；L3 → `aborted`；存在 L3 时 `finish` 拒绝 | `effectiveLevel`、`stopReason`、事件表 |
+| 安全事件（L2/L3） | `feedback`/`finish` 事件先落库 | 会话状态只升不降；L3 → `aborted`；`finish` 命中 L3 返回 409；冷却读最近 L3 事件 | `effectiveLevel`、`stopReason`、`safetyEventId`、事件表 |
 | 触发清单/文案版本变化 | 比对 `safetyTriggerVersion` / `safetyCopyVersion` | 进行中会话沿用快照版本；新会话使用最新版本；端侧清单失效回退基线 | `trigger_manifest_invalid` / `version_mismatch` |
 
 ### 13.4 计划重新生成后的记录归属
@@ -817,8 +874,12 @@ Profile（画像，version=N）
 | F-14 | R-TRACK-001-14 | 离线暂存与补传 | 仅落安全停止标记，幂等补传 + 复验矩阵，不伪造成功 | Must | AC-14、AC-33、AC-34 |
 | F-15 | R-TRACK-001-15 | 错误与非医疗提示 | 稳定错误码、重试路径、固定免责声明 | Must | AC-22、17.1 |
 | F-16 | R-TRACK-001-16 | 埋点与审计 | 无健康明文，安全事件可追溯 | Must | 19 节事件齐全、16.2 |
-| F-17 | R-TRACK-001-17 | 安全冷却 | 0–24h 硬阻断、24–72h 二次确认、>72h 恢复 | Must | AC-26、AC-27、AC-28 |
-| F-18 | R-TRACK-001-18 | 端侧触发清单与版本校验 | 内置基线 + 合并清单、只加严、未知即停、checksum | Must | AC-29、AC-30、AC-31 |
+| F-17 | R-TRACK-001-17 | 安全冷却 | 0–24h 硬阻断、24–72h 必填确认、>72h 恢复；基准为最近 L3 事件 | Must | AC-26、AC-27、AC-28、AC-36、AC-37、AC-38 |
+| F-18 | R-TRACK-001-18 | 端侧触发清单与版本校验 | 内置基线全量 + 合并清单、只加严、未知即停、SHA-256 + 签名 | Must | AC-29、AC-30、AC-31、AC-44、AC-45 |
+| F-19 | R-TRACK-001-19 | 冷却事件源 | 最近 L3 事件为唯一基准；事件以独立事务先提交，覆盖杀进程/abort 失败/auto_closed | Must | AC-36、AC-37、AC-38、S-17、S-18 |
+| F-20 | R-TRACK-001-20 | 24–72h 安全确认 | `safetyStopAcknowledged` 必填并绑定最近事件；缺失 400、事件变化 409 | Must | AC-39、AC-40、AC-41、S-19 |
+| F-21 | R-TRACK-001-21 | finish 安全扫描 | 打卡输入先过红旗判定器；L3 拒绝 completed 并置 aborted；L2 留痕 | Must | AC-42、AC-43、S-20 |
+| F-22 | R-TRACK-001-22 | 恢复训练裁剪 | 冷却期 active_recovery 仅低强度白名单，服务端裁剪与拒绝 | Must | AC-46、AC-47、S-22 |
 
 ---
 
@@ -833,6 +894,7 @@ Profile（画像，version=N）
 5. **最小必要**：只采集执行与安全所需字段；不采集自由文本、自测血压血糖、位置与设备标识；离线不落 S3。
 6. **非诊断**：只描述用户上报与建议动作，不输出疾病名、病因、治疗方案或康复结论。
 7. **可审计**：开始、终止、打卡记录 `planId`、版本、规则集、`safetyTriggerVersion`、`safetyCopyVersion`、阻断码、等级来源、端侧来源与请求 ID（不含健康明文）。
+8. **冷却事实源单一**：冷却只读最近一次 L3 安全事件的 `server_recorded_at`，不读会话 `status`/`endedAt`/`abortedAt`；事件在 `feedback`/`finish` 请求内以独立事务先提交，杀进程/`abort` 失败/`auto_closed` 不改变事实。
 
 ### 14.2 `startAllowed=false` 与安全冷却
 
@@ -844,9 +906,11 @@ Profile（画像，version=N）
 | SEC-04 | `startAllowed=true` 但画像在创建瞬间变化 → 按 `PROFILE_CHANGED` 拒绝（乐观锁） | 并发用例 |
 | SEC-05 | 准入失败的请求不得写入任何执行记录，不得产生"半开"会话 | 数据库断言 |
 | SEC-06 | 端侧不得缓存上一次的 `startAllowed=true` 结果复用；每次进入训练页重新读取 | 双端用例 |
-| SEC-07 | L3 后 0–24h：`training` 一律 409 `SESSION_SAFETY_COOLDOWN`，含旧客户端、重复提交、补练、`reopen`；仅 `active_recovery` 可开始 | 安全用例（全路径） |
-| SEC-08 | L3 后 24–72h：允许开始但须二次确认，响应 `safetyCooldownNotice=true`，会话 `continuedAfterSafetyStop=true` | API + 双端用例 |
-| SEC-09 | 冷却基准取服务端 `endedAt`/`abortedAt`；缺失按 0h 起算并阻断 24h；端侧不得以本地时间缩短冷却 | 时间注入用例 |
+| SEC-07 | L3 后 0–24h：`training` 一律 409 `SESSION_SAFETY_COOLDOWN`，含旧客户端、重复提交、补练、`reopen`；仅 `active_recovery` 可开始且必须按 §9.5.3 裁剪 | 安全用例（全路径） |
+| SEC-08 | L3 后 24–72h：请求必须带 `safetyStopAcknowledged=true`；缺失/`false` → 400 `SAFETY_ACK_REQUIRED`；事件变化 → 409 `SAFETY_EVENT_CHANGED`；通过后 `safetyCooldownNotice=true`、`continuedAfterSafetyStop=true` | API + 双端用例 |
+| SEC-09 | 冷却基准取**最近一次 L3 安全事件的 `server_recorded_at`**，不读 `aborted` 会话；端侧不得以本地时间缩短/延长冷却；事件缺失不得推断为无风险 | 时间注入 + 杀进程用例 |
+| SEC-09A | L3 事件必须在 `feedback` 请求内以独立事务先提交，再更新会话；`abort` 失败、响应丢失、`auto_closed`、杀进程后事件仍可查询并触发冷却 | 故障注入用例 |
+| SEC-09B | `finish` 必须先过红旗判定器；命中 L3 时先提交事件事务，再置 `aborted`，返回 409，不得 `completed` | API + 数据库断言 |
 
 ### 14.3 疼痛/异常症状触发终止与提示
 
@@ -860,8 +924,8 @@ Profile（画像，version=N）
 | SEC-15 | L3 后按 §9.5 冷却窗口执行；当日剩余训练不可开始（仅 `active_recovery`） |
 | SEC-16 | 终止页固定展示急救提示与非医疗声明；文案按 §9.6，法务确认后版本化 |
 | SEC-17 | 疼痛/症状记录只作为用户上报事实，不进入计划生成提示词，不用于模型训练 |
-| SEC-18 | **等级单向**：`effectiveLevel=max(client,server)`；L3 后任何补传、重放、`finish`、`reopen` 不得回退；`feedback` 独立事务落库；存在未处理 L3 时 `finish` 返回 409 |
-| SEC-19 | **清单不可放宽**：服务端清单与端侧基线取并集、等级取高；清单缺失/损坏/校验失败/未知症状码 → 按 L3 |
+| SEC-18 | **等级单向**：`effectiveLevel=max(client,server)`；L3 后任何补传、重放、`finish`、`reopen` 不得回退；`feedback` 事件以独立事务先提交，再更新会话；`finish` 命中 L3 返回 409 |
+| SEC-19 | **清单不可放宽**：服务端清单与端侧基线取并集、等级取高；清单缺失/损坏/校验失败/签名失败/未知症状码/疼痛规则缺口 → 按 L3 |
 
 ### 14.4 不生成诊断结论
 
@@ -900,7 +964,7 @@ Profile（画像，version=N）
 
 ### 14.7 安全事件处理
 
-- 所有 `aborted` 会话进入安全事件清单（不含明文），每月安全复盘抽样（团队规范 4.7）。
+- 所有 L2/L3 安全事件与 `aborted` 会话进入安全事件清单（不含明文），每月安全复盘抽样（团队规范 4.7）；冷却复盘以事件表 `server_recorded_at` 为准。
 - 若发现同一动作/同一规则反复触发 L2/L3，按安全变更流程评估规则或动作库，不在端侧热修。
 - 安全规则、触发清单、动作库或文案变更后，必须回归安全评审 §12 的 50 条用例与 R-PLAN 规则用例。
 - 安全评审否决项未闭环、50 条用例未 100% 通过，**不得进入编码/提测/上线**。
@@ -936,7 +1000,7 @@ Profile（画像，version=N）
 | `status` | text | 是 | `in_progress` / `completed` / `aborted` / `skipped` / `auto_closed` |
 | `started_at` | timestamptz | 是 | 开始时间 |
 | `ended_at` | timestamptz | 否 | 结束时间 |
-| `aborted_at` | timestamptz | 否 | 安全终止时间（冷却基准优先 `ended_at`） |
+| `aborted_at` | timestamptz | 否 | 安全终止时间；**仅展示，不作为冷却基准**（冷却读安全事件） |
 | `duration_sec` | integer | 否 | 实际时长（扣除暂停） |
 | `session_rpe` | smallint | 否 | 整体 RPE 1–10；离线未补填为 `null` |
 | `pain_score` | smallint | 否 | 0–10，结束时上报 |
@@ -944,8 +1008,14 @@ Profile（画像，version=N）
 | `symptom_codes` | text[] | 否 | 症状枚举（加密/受限） |
 | `effective_level` | text | 否 | 会话最终安全等级 `L1`/`L2`/`L3` |
 | `level_source` | text | 否 | `client` / `server` / `max` |
+| `safety_event_id` | uuid | 否 | 触发终止/打卡判定的安全事件 ID |
 | `continued_after_warning` | boolean | 是 | L2 二次确认后继续 |
-| `continued_after_safety_stop` | boolean | 是 | L3 后 24–72h 二次确认开始 |
+| `continued_after_safety_stop` | boolean | 是 | L3 后 24–72h 确认开始 |
+| `safety_stop_acknowledged_at` | timestamptz | 否 | 24–72h 窗口内的确认时间（N-03） |
+| `acknowledged_safety_event_id` | uuid | 否 | 用户确认时对应的最近 L3 事件 ID（N-03） |
+| `recovery_trimmed` | boolean | 是 | 是否按 §9.5.3 裁剪过 `active_recovery` |
+| `recovery_policy_version` | text | 否 | 恢复裁剪策略版本 |
+| `trimmed_exercise_ids` | text[] | 否 | 被剔除的动作 ID（不含健康值） |
 | `symptom_detail_lost` | boolean | 是 | 离线 L3 细节丢失（仅保留安全停止标记） |
 | `stop_reason` | text | 否 | `red_flag` / `user_quit` / `timeout` / `plan_stale` |
 | `profile_changed_during` | boolean | 是 | 会话期间画像是否变化 |
@@ -962,10 +1032,12 @@ Profile（画像，version=N）
 - **部分唯一索引**：`UNIQUE (user_id) WHERE status='in_progress' AND deleted_at IS NULL`，保证一人一个进行中会话。
 - `INDEX (user_id, started_at DESC) WHERE deleted_at IS NULL`：历史列表。
 - `INDEX (plan_id, week_index, day_of_week)`：按计划训练日查记录。
-- `INDEX (user_id, status, ended_at DESC)`：冷却窗口查询（`aborted` + `ended_at`）。
+- **删除** `INDEX (user_id, status, ended_at DESC)`：冷却不再按会话状态/结束时间查询，改由 `workout_safety_events` 的 `(user_id, effective_level, server_recorded_at DESC)` 承担。
 - `UNIQUE (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL`：打卡幂等。
+- `UNIQUE (session_id, acknowledged_safety_event_id) WHERE acknowledged_safety_event_id IS NOT NULL`：防止同一事件被重复确认。
 - 状态迁移只允许第 7.2 节定义的方向，使用条件更新（`WHERE status='in_progress'`）防并发。
 - **安全终态约束**：`status='aborted'` 后禁止更新为 `in_progress`/`completed`；`effective_level='L3'` 时 `session_completed` 必须为 `false`；建议触发器 + 服务层双重保证。
+- **事件优先约束**：会话存在 L3 事件时，服务层拒绝 `completed`；不得以 `aborted_at` 反推冷却。
 
 ### 15.2 `workout_set_logs`（组记录）
 
@@ -1000,13 +1072,16 @@ Profile（画像，version=N）
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
 | `id` | uuid | 主键 |
+| `user_id` | uuid | 归属用户；冷却查询按此字段过滤 |
 | `session_id` | uuid | 外键，`ON DELETE CASCADE` |
-| `event_type` | text | `pain` / `symptom` |
+| `event_key` | text | 幂等键（`feedback:<sessionId>:<eventId>` / `finish:<sessionId>:<idempotencyKey>`），唯一 |
+| `event_type` | text | `pain` / `symptom` / `finish_evaluation` |
+| `source` | text | `feedback` / `finish` / `offline_sync` / `legacy_migration` |
 | `client_level` | text | 端侧判定 `L1`/`L2`/`L3` |
 | `server_level` | text | 服务端判定 `L1`/`L2`/`L3` |
-| `effective_level` | text | `max(client_level, server_level)`，只升不降 |
+| `effective_level` | text | `max(client_level, server_level)`，只升不降；**写入后不可下调** |
 | `level_source` | text | `client` / `server` / `max` |
-| `reason_category` | text | 触发原因分类（`red_flag` / `pain_threshold` / `structural` / `unknown` / `population`） |
+| `reason_category` | text | 触发原因分类（`red_flag` / `pain_threshold` / `structural` / `unknown` / `population` / `finish_scan`） |
 | `pain_score` | smallint | 0–10（可空） |
 | `pain_area` | text | 部位枚举（可空，加密/受限） |
 | `symptom_codes` | text[] | 症状枚举（加密/受限） |
@@ -1016,10 +1091,18 @@ Profile（画像，version=N）
 | `continued_after_warning` | boolean | 是否二次确认后继续 |
 | `safety_trigger_version` | text | 判定所用清单版本 |
 | `safety_copy_version` | text | 展示所用文案版本 |
-| `occurred_at` | timestamptz | 上报时间 |
+| `occurred_at` | timestamptz | 用户上报时间（仅展示/排序参考） |
+| `server_recorded_at` | timestamptz | **服务端事务提交时间，冷却唯一基准** |
 | `created_at` | timestamptz | 落库时间 |
 
-> 该表只服务安全复盘与用户历史展示；不得派生"风险评分"对外展示。事件写入独立事务，不与组记录/打卡同事务；`feedback` 必须优先落库。建议独立表，便于复盘统计与 30 天信号计算。
+约束与索引建议：
+
+- `UNIQUE (event_key)`：`feedback`/`finish` 重放不重复建事件。
+- `INDEX (user_id, effective_level, server_recorded_at DESC)`：冷却查询走此索引，按最近 L3 事件取 `server_recorded_at`。
+- `CHECK (effective_level IN ('L1','L2','L3'))`；`CHECK (server_recorded_at IS NOT NULL)`。
+- 事件只追加，不更新 `effective_level` 为更低等级；如临床/人工复核需降级，另建 `safety_review_events` 表，不得改写原始事件。
+
+> 该表是**冷却唯一数据源**（N-02），不依赖 `workout_sessions.status='aborted'`。`feedback` 与 `finish` 均**先以独立事务提交事件、再更新会话**；事件提交后会话更新失败/进程被杀/`auto_closed` 不回滚事件，仍触发冷却。事件写入失败则返回 503，端侧保持本地停止。表中不含自由文本；不得派生"风险评分"对外展示。
 
 ### 15.4 敏感等级
 
@@ -1058,11 +1141,11 @@ Profile（画像，version=N）
 | 编号 | 方法与路径 | 用途 | 幂等 | 主要错误 |
 | :--- | :--- | :--- | :--- | :--- |
 | API-01 | `GET /training-sessions/active` | 读取进行中会话（断点续训/跨端恢复），返回清单与冷却状态 | 天然幂等 | 401、404 `NOT_FOUND` |
-| API-02 | `POST /training-sessions` | 开始训练（服务端二次准入 + 冷却） | `Idempotency-Key` 可选 | 400、401、404、409 `START_BLOCKED` / `SESSION_SAFETY_COOLDOWN` / `SESSION_IN_PROGRESS`、503 |
+| API-02 | `POST /training-sessions` | 开始训练（服务端二次准入 + 基于最近 L3 事件的冷却；24–72h 必填 `safetyStopAcknowledged`） | `Idempotency-Key` 可选 | 400 `SAFETY_ACK_REQUIRED`、401、404、409 `START_BLOCKED` / `SESSION_SAFETY_COOLDOWN` / `SAFETY_EVENT_CHANGED` / `SESSION_IN_PROGRESS`、503 |
 | API-03 | `GET /training-sessions/{sessionId}` | 会话详情（含组记录、安全事件、清单/文案版本） | 天然幂等 | 401、404、409 `SESSION_STATE_CONFLICT` |
 | API-04 | `PUT /training-sessions/{sessionId}/sets/{exerciseId}/{setIndex}` | 记录/覆盖单组（完成、跳过、替换） | 唯一键幂等 | 400、401、404、409 `REPLACEMENT_NOT_ALLOWED` / `SESSION_STATE_CONFLICT` |
 | API-05 | `POST /training-sessions/{sessionId}/feedback` | 上报疼痛/症状，返回最终等级与文案 | 事件型，允许重复上报；`eventId` 去重 | 400、401、404、409 `SESSION_STATE_CONFLICT`、503 |
-| API-06 | `POST /training-sessions/{sessionId}/finish` | 结束训练并打卡；存在 L3 时拒绝 | `Idempotency-Key` 必填 | 400、401、404、409 `VERSION_CONFLICT` / `SESSION_STATE_CONFLICT`、503 |
+| API-06 | `POST /training-sessions/{sessionId}/finish` | 结束训练并打卡；**先过红旗判定器**，命中 L3 则 409 + `aborted` | `Idempotency-Key` 必填 | 400、401、404、409 `VERSION_CONFLICT` / `SESSION_STATE_CONFLICT`（含 `FINISH_SAFETY_STOP`）、503 |
 | API-07 | `POST /training-sessions/{sessionId}/abort` | 因安全/主动原因终止 | 终态幂等 | 400、401、404、409、503 |
 | API-08 | `POST /training-sessions/{sessionId}/skip` | 整次跳过 | 终态幂等 | 400、401、404、409 |
 | API-09 | `GET /training-sessions?cursor&limit&from&to&planId&status` | 历史列表（游标分页） | 天然幂等 | 400、401 |
@@ -1080,9 +1163,13 @@ POST /api/v1/training-sessions
   "weekIndex": 3,
   "dayOfWeek": 2,
   "client": "web",
-  "localDate": "2026-12-21"
+  "localDate": "2026-12-21",
+  "safetyStopAcknowledged": false,
+  "acknowledgedSafetyEventId": null
 }
 ```
+
+> `safetyStopAcknowledged`：仅当最近一次 L3 事件处于 24–72h 窗口时必填，且必须为 `true`；0–24h 传任何值都返回 409 `SESSION_SAFETY_COOLDOWN`；>72h 可省略或 `false`。`acknowledgedSafetyEventId` 为可选绑定，若传入必须等于当前最近 L3 事件 ID，否则 409 `SAFETY_EVENT_CHANGED`。
 
 ```json
 201 Created
@@ -1109,16 +1196,92 @@ POST /api/v1/training-sessions
   "safetyCopyVersion": "safety-copy-v1",
   "safetyCooldownNotice": false,
   "continuedAfterSafetyStop": false,
+  "latestSafetyEvent": {
+    "id": "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d",
+    "effectiveLevel": "L2",
+    "serverRecordedAt": "2026-12-20T10:00:00.000Z"
+  },
+  "safetyCooldown": {
+    "window": "none",
+    "eventId": "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d",
+    "retryAfterSec": 0
+  },
   "safetyTriggerManifest": {
     "version": "safety-trigger-v1",
     "baselineVersion": "safety-trigger-baseline-v1",
+    "checksumAlgorithm": "SHA-256",
     "checksum": "sha256:9f2c...",
-    "painRules": [{ "min": 1, "max": 3, "level": "L1" }, { "min": 4, "max": 6, "level": "L2" }, { "min": 7, "max": 10, "level": "L3" }],
+    "signatureAlgorithm": "Ed25519",
+    "keyId": "safety-key-2026-01",
+    "signature": "base64:MEUCIQ...",
+    "issuedAt": "2026-12-20T00:00:00.000Z",
+    "painRules": [
+      { "min": 0, "max": 0, "level": "none" },
+      { "min": 1, "max": 3, "level": "L1" },
+      { "min": 4, "max": 6, "level": "L2" },
+      { "min": 7, "max": 10, "level": "L3" }
+    ],
+    "redFlags": [
+      { "code": "chest_pain", "level": "L3", "areas": ["chest"], "populations": ["all"] },
+      { "code": "syncope", "level": "L3", "areas": ["head"], "populations": ["all"] },
+      { "code": "severe_dyspnea", "level": "L3", "areas": ["chest"], "populations": ["all"] },
+      { "code": "pregnancy_red_flag", "level": "L3", "areas": ["abdomen"], "populations": ["pregnant", "postpartum"] }
+    ],
     "symptomCodes": ["chest_pain", "syncope", "severe_dyspnea", "palpitations", "stroke_signs", "severe_headache", "vision_change", "severe_bleeding", "anaphylaxis", "nausea", "numbness", "pregnancy_red_flag", "wound_red_flag", "other"],
     "copyRefs": { "L3": "safety-copy-v1", "L2": "safety-copy-v1", "L1": "safety-copy-v1" },
     "cooldownPolicy": { "hardBlockHours": 24, "confirmUntilHours": 72, "allowActiveRecovery": true }
   },
   "disclaimer": "本训练记录仅用于健身参考，不构成医疗诊断、治疗建议或用药指导。如有不适，请立即停止并咨询专业医生。"
+}
+```
+
+**24–72h 窗口开始（API-02，N-03）**
+
+```json
+POST /api/v1/training-sessions
+{
+  "planId": "0c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f",
+  "weekIndex": 3,
+  "dayOfWeek": 2,
+  "client": "web",
+  "safetyStopAcknowledged": true,
+  "acknowledgedSafetyEventId": "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d"
+}
+```
+
+```json
+201 Created
+{
+  "id": "9f8e7d6c-5b4a-3928-1706-0f1e2d3c4b5a",
+  "status": "in_progress",
+  "safetyCooldownNotice": true,
+  "continuedAfterSafetyStop": true,
+  "safetyStopAcknowledgedAt": "2026-12-21T02:00:00.000Z",
+  "acknowledgedSafetyEventId": "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d"
+}
+```
+
+```json
+400 Bad Request
+{
+  "error": {
+    "code": "SAFETY_ACK_REQUIRED",
+    "message": "你最近一次训练因不适终止，开始前需要确认已了解风险。",
+    "requestId": "req_02",
+    "details": { "window": "24_72h", "safetyEventId": "5a4b...", "eventAt": "2026-12-20T10:00:00.000Z" }
+  }
+}
+```
+
+```json
+409 Conflict
+{
+  "error": {
+    "code": "SAFETY_EVENT_CHANGED",
+    "message": "安全事件已更新，请重新确认。",
+    "requestId": "req_03",
+    "details": { "latestSafetyEventId": "7c6d...", "requestedSafetyEventId": "5a4b..." }
+  }
 }
 ```
 
@@ -1219,16 +1382,36 @@ Idempotency-Key: web-finish-20261221-001
 }
 ```
 
-**存在 L3 时拒绝打卡（API-06）**
+**存在 L3 或 finish 命中红旗时拒绝打卡（API-06，N-04）**
+
+```json
+POST /api/v1/training-sessions/{sessionId}/finish
+Idempotency-Key: web-finish-20261221-002
+{
+  "sessionRpe": 6,
+  "painScore": 5,
+  "painArea": "chest",
+  "symptomCodes": ["chest_pain"],
+  "client": "web",
+  "version": 13
+}
+```
 
 ```json
 409 Conflict
 {
   "error": {
     "code": "SESSION_STATE_CONFLICT",
-    "message": "本次训练已因安全原因终止，请先完成安全确认。",
-    "requestId": "req_01",
-    "details": { "effectiveLevel": "L3", "sessionStatus": "aborted", "safetyEventId": "5a4b..." }
+    "message": "你上报的症状需要立即停止训练，本次打卡未完成。",
+    "requestId": "req_04",
+    "details": {
+      "reason": "FINISH_SAFETY_STOP",
+      "effectiveLevel": "L3",
+      "sessionStatus": "aborted",
+      "sessionCompleted": false,
+      "safetyEventId": "8e7d...",
+      "action": "abort_session"
+    }
   }
 }
 ```
@@ -1263,20 +1446,23 @@ GET /api/v1/training-stats/weekly?weeks=8
 | HTTP | 错误码 | 触发 | 端侧动作 |
 | :--- | :--- | :--- | :--- |
 | 400 | `VALIDATION_ERROR` | 字段缺失/越界/非法枚举/非法 UUID | 修正请求；展示字段级提示 |
+| 400 | `SAFETY_ACK_REQUIRED` | 24–72h 窗口内 `safetyStopAcknowledged` 缺失或 `false` | 展示安全确认页，用户显式确认后重试；不得自动重试 |
 | 400 | `CLIENT_PAYLOAD_INVALID` | 端侧上传强度/组数/安全等级/画像字段等越权字段 | 移除越权字段；按服务端处方执行 |
 | 401 | `UNAUTHENTICATED` | 身份缺失/失效 | 重新登录 |
 | 404 | `NOT_FOUND` | 会话/计划不存在或非本人（统一 404 防枚举） | 返回计划页刷新 |
 | 409 | `START_BLOCKED` | 服务端复算 `startAllowed=false`；`details[].reason` 回传阻断码 | 禁用开始，展示原因；引导重新生成/就医 |
-| 409 | `SESSION_SAFETY_COOLDOWN` | L3 后 0–24h 内创建 `training` 会话 | 禁用开始，展示剩余时间；仅允许 `active_recovery` |
+| 409 | `SESSION_SAFETY_COOLDOWN` | 最近一次 L3 事件后 0–24h 内创建 `training` 会话 | 禁用开始，展示剩余时间；仅允许 `active_recovery` |
+| 409 | `SAFETY_EVENT_CHANGED` | 24–72h 窗口内确认绑定的 `acknowledgedSafetyEventId` 已不是最近 L3 事件 | 重新拉取事件并重新确认 |
+| 409 | `RECOVERY_PLAN_UNAVAILABLE` | 冷却期 `active_recovery` 无任何合规恢复动作 | 提示"今日仅建议休息"；不得回退原训练 |
 | 409 | `SESSION_IN_PROGRESS` | 已有进行中会话 | 读取 active 会话续训；或结束旧会话 |
-| 409 | `SESSION_STATE_CONFLICT` | 会话已结束/已终止、存在未处理 L3、或非法状态迁移 | 刷新会话状态；不重复提交；L3 先 abort |
+| 409 | `SESSION_STATE_CONFLICT` | 会话已结束/已终止、存在未处理 L3、`finish` 命中红旗（`details.reason=FINISH_SAFETY_STOP`）或非法状态迁移 | 刷新会话状态；不重复提交；按终止页展示，不展示打卡成功 |
 | 409 | `REPLACEMENT_NOT_ALLOWED` | 不在计划 alternatives、动作库查不到、命中禁令、器械升档、跨 pattern、强度更高、会话非进行中 | 仅展示允许的替代；否则跳过 |
 | 409 | `VERSION_CONFLICT` | 结束打卡时会话版本不一致（另一端已结束） | 拉取最新会话状态，展示结果 |
 | 429 | `RATE_LIMITED` | 频率超限 | 稍后重试 |
 | 503 | `RECORDING_UNAVAILABLE` | 记录服务/数据库不可用（fail-closed） | 仅落安全停止标记；恢复后重试；不伪造成功 |
 | 500 | `INTERNAL_ERROR` | 未预期异常 | 重试；保留请求 ID |
 
-> `START_BLOCKED`、`SESSION_SAFETY_COOLDOWN` 为本模块新增稳定码；`MEDICAL_CLEARANCE_REQUIRED` / `PROFILE_CHANGED` / `RULESET_CHANGED` 作为 `details[].reason` 复用计划契约的 `StartBlockReason` 枚举，不另造同义码。`SESSION_SAFETY_COOLDOWN` 的 `details` 至少包含 `reason=RECENT_SAFETY_STOP`、`retryAfterSec`、`lastSafetyStopAt`、`effectiveLevel`。
+> `START_BLOCKED`、`SESSION_SAFETY_COOLDOWN`、`SAFETY_ACK_REQUIRED`、`SAFETY_EVENT_CHANGED`、`RECOVERY_PLAN_UNAVAILABLE` 为本模块新增稳定码；`MEDICAL_CLEARANCE_REQUIRED` / `PROFILE_CHANGED` / `RULESET_CHANGED` 作为 `details[].reason` 复用计划契约的 `StartBlockReason` 枚举。`SESSION_SAFETY_COOLDOWN` 的 `details` 至少包含 `reason=RECENT_SAFETY_STOP`、`safetyEventId`、`eventAt`（`server_recorded_at`）、`retryAfterSec`、`effectiveLevel`；**不含症状明细**。
 
 ### 16.5 幂等与并发
 
@@ -1287,16 +1473,18 @@ GET /api/v1/training-stats/weekly?weeks=8
 | 结束打卡重复提交 | `Idempotency-Key` 必填 + 会话 `version`；同键返回同一结果；不同键但已终态 → `SESSION_STATE_CONFLICT` 或返回既有结果（建议返回既有结果，避免用户困惑） |
 | 双端同时记录 | 后写覆盖先写；响应返回最新 `progress`；结束以版本号裁决 |
 | 双端同时开始 | 一方 409 `SESSION_IN_PROGRESS`，随后读取 active 会话恢复 |
-| 安全事件并发 | `feedback` 以 `eventId` 去重；两端事件取并集，`effectiveLevel=max`；任何 L3 立即生效，不被后到的低等级覆盖 |
-| 冷却并发 | 服务端以 `(user_id, status='aborted', ended_at)` 实时判定；创建会话时加行锁/条件更新，防止两端同时绕过 |
+| 安全事件并发 | `feedback`/`finish` 以 `event_key` 去重；两端事件取并集，`effectiveLevel=max`；任何 L3 立即生效，不被后到的低等级覆盖 |
+| 冷却并发 | 服务端以 `workout_safety_events` 中 `(user_id, effective_level='L3', server_recorded_at DESC)` 的最近一条实时判定；创建会话时加行锁/条件更新，防止两端同时绕过 |
 | 离线补传 | 先提交安全停止标记与 `feedback`，再按 `clientSeq` 重放组记录，最后 `finish`；服务端逐条复验，越权/矛盾记录拒绝并告警 |
+| finish 安全判定 | `finish` 先调用红旗判定器；命中 L3 时先提交事件事务、再置 `aborted`，返回 409；事件写入失败返回 503，不置 completed |
 
 ### 16.6 契约版本与兼容
 
 - 新契约 `R-TRACK-001-training-api.openapi.yaml` v1.0.0，独立于计划契约；不改动 `R-PLAN-001-plan-api.openapi.yaml` v1.4.0。
-- 本 v0.2 相对 v0.1 新增：`SESSION_SAFETY_COOLDOWN`、`CLIENT_PAYLOAD_INVALID`、`API-11 reopen`、`safetyTriggerVersion` / `safetyCopyVersion` / `safetyTriggerManifest`、`effectiveLevel` / `levelSource`、`sessionCompleted`；均属新契约首次定稿，不涉及旧训练契约兼容。
+- 本 v0.2 相对 v0.1 新增：`SESSION_SAFETY_COOLDOWN`、`CLIENT_PAYLOAD_INVALID`、`API-11 reopen`、`safetyTriggerVersion` / `safetyCopyVersion` / `safetyTriggerManifest`、`effectiveLevel` / `levelSource`、`sessionCompleted`。
+- **本 v0.3 相对 v0.2 新增/调整**：`safetyStopAcknowledged` / `acknowledgedSafetyEventId` / `safetyStopAcknowledgedAt`、`SAFETY_ACK_REQUIRED` / `SAFETY_EVENT_CHANGED` / `RECOVERY_PLAN_UNAVAILABLE`、`latestSafetyEvent` / `safetyCooldown`、`safetyTriggerManifest` 的 `signature` / `signatureAlgorithm` / `keyId`、`redFlags` 全量、`finish` 的 `details.reason=FINISH_SAFETY_STOP` 409、`recoveryTrimmed` / `recoveryPolicyVersion` / `trimmedExerciseIds`。均为新契约首次定稿，不涉及旧训练契约兼容。
 - 计划响应可后续**可选**增加 `sessionKey`（或稳定 `sessionId`），属向后兼容增强；在未增加前由训练服务按 `planId + weekIndex + dayOfWeek` 计算（TBD-10）。
-- 旧客户端（未消费 `startAllowed` 或无端侧安全基线）**不得开放训练入口**；服务端 `START_BLOCKED` / `SESSION_SAFETY_COOLDOWN` 是兜底，不是替代。
+- 旧客户端（未消费 `startAllowed` 或无端侧安全基线）**不得开放训练入口**；服务端 `START_BLOCKED` / `SESSION_SAFETY_COOLDOWN` / `SAFETY_ACK_REQUIRED` 是兜底，不是替代。
 - 契约变更遵循团队规范 4.5：提出 → 影响评估 → 审批 → 落地 → 通知；安全相关字段变更须追加安全评审。
 
 ---
@@ -1309,13 +1497,16 @@ GET /api/v1/training-stats/weekly?weeks=8
 | :--- | :--- | :--- | :--- |
 | 进入训练页无 active 计划 | 空态："还没有可执行的计划" | 不创建会话 | 去生成计划 |
 | `startAllowed=false` | 开始按钮禁用 + 阻断原因 + 就医/重生成引导 | 不创建会话 | 重新生成 / 更新画像 |
-| 409 `SESSION_SAFETY_COOLDOWN` | 禁用开始 + 剩余冷却时间 + 休息提示；无二次确认入口 | 不创建会话 | 等待冷却；仅可开始 `active_recovery` |
+| 409 `SESSION_SAFETY_COOLDOWN` | 禁用开始 + 剩余冷却时间 + 休息提示；无二次确认入口 | 不创建会话；来源为最近 L3 事件 | 等待冷却；仅可开始裁剪后的 `active_recovery` |
+| 400 `SAFETY_ACK_REQUIRED` | 24–72h 窗口弹出安全确认页，默认不勾选 | 不创建会话 | 用户显式确认后重试 |
+| 409 `SAFETY_EVENT_CHANGED` | 提示"安全事件已更新，请重新确认" | 不创建会话 | 重新拉取最近事件并确认 |
+| 409 `RECOVERY_PLAN_UNAVAILABLE` | 提示"今日仅建议休息" | 不创建会话 | 返回计划页；不得改练原训练 |
 | 开始请求 409 `SESSION_IN_PROGRESS` | 提示"另一设备正在训练" | 不新建 | 继续该会话 / 结束旧会话 |
 | 组记录网络失败 | 该组内存标记"待同步"，可继续记录 | 仅内存队列；不落 S3 | 自动重试；可手动重试 |
 | 组记录 409 `REPLACEMENT_NOT_ALLOWED` | 提示"该替代动作不适用"并回到选择 | 不写入替换 | 选择其他替代或跳过 |
 | 组记录 409 `SESSION_STATE_CONFLICT` | 提示"本次训练已结束" | 停止写入，保留内存摘要 | 查看结果 / 返回计划 |
 | 结束打卡 409 `VERSION_CONFLICT` | 拉取最新会话并展示最终结果 | 以服务端为准 | 查看结果 |
-| 结束打卡 409（存在 L3） | 提示"本次训练已因安全原因终止" | 不写入 completed；保留 aborted | 查看终止结果 |
+| 结束打卡 409（存在 L3 或 finish 命中红旗） | 展示 L3 终止页，提示"本次训练已因安全原因终止" | 不写入 completed；会话 `aborted`；保留事件 | 查看终止结果 / 就医提示 |
 | 结束打卡 503 `RECORDING_UNAVAILABLE` | 提示"暂未保存成功" | 仅本地封存；不展示成功 | 自动重试；恢复后补交 |
 | 401/网关鉴权不可用 | 提示重新登录 | 本地仅保留安全停止标记 | 登录后续传 |
 | 清单缺失/校验失败 | 立即按内置基线执行，红旗仍 L3 | 上报 `trigger_manifest_invalid` | 无需用户操作 |
@@ -1352,6 +1543,8 @@ GET /api/v1/training-stats/weekly?weeks=8
 | OF-10 | 补传成功、失败、清理均写审计（不含健康值）；埋点只记 `queuedCountBand`、`result`、`reason` |
 | OF-11 | 不以本地时间生成统计；统计只读服务端已确认数据 |
 | OF-12 | 离线期间不得展示"已保存到云端"；状态只允许"仅本机""待同步""已同步""同步失败" |
+| OF-13 | `pending_finish` 补交时按 §10.5 先过红旗判定器；服务端返回 409 `SESSION_STATE_CONFLICT`（`details.reason=FINISH_SAFETY_STOP`）时清理本地待打卡、展示 L3 终止页，不得再重试为 completed |
+| OF-14 | 安全停止标记补传成功前，不得因 `finish` 已提交或会话已 `auto_closed` 而清理标记；以服务端事件确认为准 |
 
 **离线 L3 时序**：
 
@@ -1381,6 +1574,9 @@ GET /api/v1/training-stats/weekly?weeks=8
 | CK-12 | 安全停止标记 | 只有标记、无明细 | 创建 L3 事件（`symptomDetailLost=true`、`reasonCategory`），会话 `aborted` | "已按最保守方式停止" |
 | CK-13 | 待打卡 + L3 | `pending_finish` 与 L3 同时存在 | 拒绝 `finish`，返回终止结果 | "本次训练已终止，不能打卡" |
 | CK-14 | 连击/重放 | 同一 `clientSeq` 或同键高频重放 | 幂等或 429；异常高频告警 | "同步繁忙，稍后重试" |
+| CK-15 | 冷却数据源 | 本地 L3 标记存在，但服务端无对应事件 | 先按标记创建 L3 事件并提交，再计算冷却；不得以会话未 `aborted` 为由跳过 | "已按最保守方式停止" |
+| CK-16 | finish 安全扫描 | 补交 `finish` 携带疼痛/症状 | 先过红旗判定器；命中 L3 → 409 `FINISH_SAFETY_STOP` + `aborted`；不得 completed | 展示 L3 终止页 |
+| CK-17 | 确认事件过期 | 24–72h 补交请求的 `acknowledgedSafetyEventId` 已不是最近 L3 事件 | 409 `SAFETY_EVENT_CHANGED`；要求重新确认 | "安全事件已更新，请重新确认" |
 
 ### 17.5 离线冲突
 
@@ -1404,9 +1600,11 @@ GET /api/v1/training-stats/weekly?weeks=8
 | 可用性 | 训练记录服务 ≥99.5%；服务异常时 fail-closed（拒绝开始/写入），不返回虚假成功 |
 | 数据一致性 | 完成度、周统计、连续活跃周只在服务端计算；双端字段差异 0；状态机迁移原子化（条件更新） |
 | 安全 | 疼痛/症状/RPE/负荷加密存储；日志与埋点脱敏；不记录 S2–S3 值；端侧不持久化敏感反馈 |
-| 安全判定 | 端侧基线 + 服务端清单取并集、等级取高；未知/清单异常按 L3；等级只升不降；L3 终态不可回退；安全停止路径不依赖网络 |
-| 安全冷却 | 0–24h 硬阻断、24–72h 二次确认、>72h 恢复；全路径一致；冷却判定 P95 <100ms |
-| 安全测试 | 安全评审 §12 的 50 条用例 100% 通过；端侧基线/服务端/契约枚举三处一致性 CI 校验；文案禁用词校验阻断发布 |
+| 安全判定 | 端侧基线全量 + 服务端清单取并集、等级取高；未知/清单异常/签名失败/规则缺口按 L3；等级只升不降；L3 终态不可回退；安全停止路径不依赖网络；`finish` 入参先过红旗判定 |
+| 安全确认 | 24–72h 开始必须显式 `safetyStopAcknowledged=true` 并绑定最近 L3 事件；缺失 400、事件变化 409；无默认勾选 |
+| 安全冷却 | 0–24h 硬阻断、24–72h 必填确认、>72h 恢复；唯一基准为最近 L3 事件的 `server_recorded_at`；全路径一致；冷却判定 P95 <100ms |
+| 恢复裁剪 | 冷却期 active_recovery 仅白名单低强度动作；不负重/跳跃/高腹压/禁忌；容量与 RPE 上限；无合规动作 409 |
+| 安全测试 | 安全评审 v1.0 §12 的 50 条用例 + v1.1 N-01～N-04 绕过用例 100% 通过；三处枚举/基线一致性 CI 校验；签名失败回退基线；文案禁用词校验阻断发布 |
 | 隐私边界 | 离线仅落安全停止标记；S3 不入本地持久化；Web 关闭页面丢组需明示；未启用真实鉴权前不对公网开放 |
 | 合规 | 训练页与终止页 100% 展示非医疗诊断提示；不输出诊断/治疗/用药建议；不将记录用于模型训练 |
 | 审计 | 记录 `sessionId`、`planId`、版本、阻断码、状态迁移、请求 ID；审计不含健康明文 |
@@ -1425,7 +1623,11 @@ GET /api/v1/training-stats/weekly?weeks=8
 | :--- | :--- | :--- | :--- |
 | `workout_entry_view` | 进入训练页 | 端、`planId`、`weekIndex`、`dayOfWeek`、`startAllowed` | 入口曝光与阻断率分母 |
 | `workout_start_click` | 点击开始 | 端、`weekIndex`、`dayOfWeek` | 采纳率分母 |
-| `workout_start_blocked` | 开始被阻断 | `reason`（枚举码，含 `SESSION_SAFETY_COOLDOWN`）、端 | 高危/冷却拦截率与原因分布 |
+| `workout_start_blocked` | 开始被阻断 | `reason`（枚举码，含 `SESSION_SAFETY_COOLDOWN` / `SAFETY_ACK_REQUIRED` / `SAFETY_EVENT_CHANGED` / `RECOVERY_PLAN_UNAVAILABLE`）、端 | 高危/冷却拦截率与原因分布 |
+| `workout_safety_ack_required` | 24–72h 窗口要求确认 | 端、`window`、`safetyEventId`（不透明 ID） | N-03 拦截率 |
+| `workout_safety_ack_confirmed` | 用户完成安全确认 | 端、`window`、`safetyEventId`、`confirmMsBand` | 确认漏斗 |
+| `workout_safety_event_changed` | 确认后最近事件变化 | 端、`window` | 并发安全事件 |
+| `workout_recovery_trimmed` | 恢复训练裁剪完成 | 端、`originalCountBand`、`trimmedCountBand`、`recoveryPolicyVersion` | 裁剪有效性 |
 | `workout_session_start` | 会话创建成功 | `sessionId`、`planId`、`weekIndex`、端、`plannedSets`、`safetyTriggerVersion` | 采纳率、开始成功率、版本分布 |
 | `workout_set_complete` | 完成一组 | `sessionId`、`setIndex`、动作模式（非 ID 也可）、`rpeBand`（低/中/高，可选） | 完成度、节奏 |
 | `workout_set_skip` | 跳过一组 | `skipReason`（枚举）、端 | 跳过原因分布 |
@@ -1436,9 +1638,10 @@ GET /api/v1/training-stats/weekly?weeks=8
 | `workout_pain_report` | 提交不适 | `effectiveLevel`（L1/L2/L3）、`levelSource`、`painBand`（无/轻/中/重）、`hasRedFlag`、`action`、离线标记 | 安全事件率（**不上报症状码/部位/分值**） |
 | `workout_level_conflict` | 端侧与服务端等级不一致 | `clientLevel`、`serverLevel`、端 | 一致性风险 |
 | `workout_trigger_manifest_invalid` | 清单缺失/损坏/校验失败 | `errorType`、端、`fallback=baseline` | B-01 可观测性 |
-| `workout_cooldown_block` | 冷却期开始被阻断 | 端、`retryAfterBand` | 冷却有效性 |
+| `workout_cooldown_block` | 冷却期开始被阻断 | 端、`retryAfterBand`、`window`、`cooldownSource=safety_event` | 冷却有效性 |
 | `workout_finish_click` | 点击结束 | `sessionId`、`completionBand` | 打卡漏斗 |
 | `workout_finish_success` | 打卡成功 | `completionBand`、`durationBand`、`sessionCompleted`、`effectiveLevel`、端 | 训练完成率、有效完成率 |
+| `workout_finish_safety_stop` | finish 命中红旗被拒 | `effectiveLevel`、`reasonCategory`、端 | N-04 拦截率与误完成 |
 | `workout_abort` | 训练终止 | `stopReason`、`effectiveLevel`、端 | 安全终止率 |
 | `workout_offline_enter` | 进入离线状态 | 端、已有组数分档 | 弱网影响面 |
 | `workout_offline_safety_stop` | 离线触发安全停止 | `level`、`reasonCategory`、端 | 离线安全闭环 |
@@ -1486,8 +1689,8 @@ GET /api/v1/training-stats/weekly?weeks=8
 | AC-23 | 权限与枚举 | 他人 `sessionId`；非法 `exerciseId`/`setIndex` | 读取/写入 | 统一 404 `NOT_FOUND`；非法枚举 400 `VALIDATION_ERROR`；不泄露存在性 |
 | AC-24 | 自动关闭 | 会话 12 小时无活动 | 再次进入训练页 | 会话为 `auto_closed`；提示"上次训练已自动结束"；可查看已记录组 |
 | AC-25 | 恢复日打卡 | 当日为 `active_recovery` | 完成并打卡 | 无组记录；`plannedSets=0`、`completionRate=null`、`sessionCompleted=true`；不计入组完成率 |
-| AC-26 | L3 后 0–24h 硬阻断 | 上一次会话 L3 `aborted`，`endedAt` 在 2 小时前 | UI/API/旧客户端/补练/reopen 尝试开始 `training` | 全部 409 `SESSION_SAFETY_COOLDOWN`；不创建会话；仅 `active_recovery` 可开始；展示剩余时间且无二次确认入口 |
-| AC-27 | L3 后 24–72h 二次确认 | 上次 L3 在 30 小时前 | 开始训练 | 允许创建，返回 `safetyCooldownNotice=true`；必须二次确认；会话记录 `continuedAfterSafetyStop=true` |
+| AC-26 | L3 后 0–24h 硬阻断 | 最近 L3 事件 `server_recorded_at` 在 2 小时前，会话可能为 `aborted`/`auto_closed`/`in_progress` | UI/API/旧客户端/补练/reopen 尝试开始 `training` | 全部 409 `SESSION_SAFETY_COOLDOWN`；不创建会话；仅裁剪后的 `active_recovery` 可开始；展示剩余时间且无确认入口 |
+| AC-27 | L3 后 24–72h 必填确认 | 最近 L3 事件在 30 小时前 | 开始训练并提交 `safetyStopAcknowledged=true` | 允许创建，返回 `safetyCooldownNotice=true`；必须显式确认；会话记录 `continuedAfterSafetyStop=true`、`safetyStopAcknowledgedAt`、`acknowledgedSafetyEventId` |
 | AC-28 | L3 后 >72h 恢复 | 上次 L3 在 80 小时前 | 开始训练 | 正常创建；无冷却提示；历史仍显示"因不适终止" |
 | AC-29 | 未知症状即停 | 端侧收到未知症状码/枚举非法/清单解析失败 | 上报或求值 | 直接 L3；不等待网络；展示 `SAFETY_STOP_UNKNOWN_SYMPTOM`；服务端落 L3 事件 |
 | AC-30 | 清单被篡改/删除基线项 | 下发清单删除 `chest_pain` 或校验和不匹配 | 上报胸痛 | 端侧回退内置基线并仍判 L3；上报 `trigger_manifest_invalid`；服务端不得放行 |
@@ -1496,6 +1699,18 @@ GET /api/v1/training-stats/weekly?weeks=8
 | AC-33 | 离线只落安全停止标记 | 离线触发 L3 后检查本地存储 | 关闭/重启应用 | 本地仅 `stopped/level/at/reasonCategory/sessionId`；无疼痛分值/部位/症状码/RPE/负荷；恢复后安全事件成功补传 |
 | AC-34 | 离线补传不可免检 | 篡改本地组记录为库外动作、上传强度/等级、超出计划组数 | 恢复网络补传 | 分别按 CK-05/CK-07/CK-08/CK-10 拒绝；不写入；展示"部分记录无法合并" |
 | AC-35 | 替换拒绝集 | alternatives 为空或全部不合规 | 请求替换 | 409；UI 只提供"跳过"；不放行原动作或自由动作 |
+| AC-36 | 冷却不依赖 aborted（N-02） | 存在 L3 事件，但会话因 `auto_closed`/更新失败仍为 `in_progress` | 2 小时后尝试开始 `training` | 仍 409 `SESSION_SAFETY_COOLDOWN`；`details.safetyEventId` 指向该 L3 事件；不创建会话 |
+| AC-37 | L3 后杀进程（N-02） | `feedback` 已提交 L3 事件，端侧在 `abort` 前被杀 | 重启后尝试开始 `training` | 事件仍在，冷却按 `server_recorded_at` 生效；不得因会话未 aborted 放行 |
+| AC-38 | abort 失败/响应丢失（N-02） | `feedback` 成功、`abort` 返回 503 或网络中断 | 重新进入训练页并开始 | 冷却仍按 L3 事件生效；端侧保留安全停止标记；补传不覆盖事件 |
+| AC-39 | 24–72h 缺失确认（N-03） | 最近 L3 事件在 30 小时前 | `POST /training-sessions` 不带 `safetyStopAcknowledged` | 400 `SAFETY_ACK_REQUIRED`；不创建会话；UI 展示确认页且默认不勾选 |
+| AC-40 | 24–72h 正确确认（N-03） | 同上 | 携带 `safetyStopAcknowledged=true` 与正确 `acknowledgedSafetyEventId` | 201 创建；`safetyCooldownNotice=true`、`continuedAfterSafetyStop=true`、`safetyStopAcknowledgedAt` 落库 |
+| AC-41 | 确认后事件变化（N-03） | 用户确认后 1 分钟又发生新的 L3 事件 | 用旧 `acknowledgedSafetyEventId` 提交开始 | 409 `SAFETY_EVENT_CHANGED`；不创建会话；要求重新确认 |
+| AC-42 | finish 上报红旗（N-04） | 训练完成 8/9 组，结束页填胸痛 5/10 | 提交 `finish` | 409 `SESSION_STATE_CONFLICT`（`reason=FINISH_SAFETY_STOP`）；会话 `aborted`、`sessionCompleted=false`；统计不计完成；展示 L3 终止页 |
+| AC-43 | finish 上报 L2（N-04） | 结束页填腰痛 5/10、无红旗 | 提交 `finish` | 允许 `completed`；写入 L2 事件；`effectiveLevel=L2`；响应含 `safetyNotice` |
+| AC-44 | 清单签名失败（N-01） | 下发清单 `signature` 错误或 `keyId` 未知 | 上报胸痛 | 丢弃清单、回退内置基线；仍 L3；上报 `trigger_manifest_invalid` |
+| AC-45 | 基线不完整/规则缺口（N-01） | 基线缺 `redFlags` 或 `painRules` 未覆盖 8 分 | 上报对应症状/分值 | 按 L3；不得因规则缺口放行；CI 应阻断该基线发布 |
+| AC-46 | 恢复训练裁剪（N-02 配套） | 0–24h 冷却期，计划含负重/跳跃动作 | 开始 `active_recovery` | 只返回 `recovery_allowed` 动作；无负重/跳跃/高腹压；`recoveryTrimmed=true`；容量与 RPE 符合 AR-04/05 |
+| AC-47 | 无可恢复动作 | 冷却期计划无合规恢复动作 | 尝试开始 `active_recovery` | 409 `RECOVERY_PLAN_UNAVAILABLE`；提示仅建议休息；不得回退原训练 |
 
 ### 20.2 安全与合规验收（安全工程师一票否决）
 
@@ -1510,13 +1725,21 @@ GET /api/v1/training-stats/weekly?weeks=8
 | S-07 | 未成年人界面不出现 1RM、极限重量、连续天数竞争类文案；RF-24 生效 |
 | S-08 | 安全提示文案版本化并可追溯（`safetyCopyVersion`），经安全与法务确认；禁用词校验失败阻断发布 |
 | S-09 | 端侧基线 + 服务端清单取并集、等级取高；删除基线项/校验失败/未知症状码仍 100% 触发 L3 |
-| S-10 | L3 后 0–24h 全路径硬阻断（UI/API/旧客户端/补练/reopen），0 例绕过；24–72h 二次确认；>72h 恢复 |
+| S-10 | L3 后 0–24h 全路径硬阻断（UI/API/旧客户端/补练/reopen），0 例绕过；24–72h 必填 `safetyStopAcknowledged`；>72h 恢复 |
 | S-11 | L3 安全终态不可回退：补传/`finish`/`reopen` 均不得改回 `completed`/`in_progress` |
 | S-12 | `feedback` 独立事务落库；存在 L3 时 `finish` 409；安全事件优先于组记录与打卡 |
 | S-13 | 替换动作 100% 服务端重验：alternatives ∩ 标签无禁令 ∧ 同 pattern ∧ 器械不升档 ∧ 强度不高于原动作；拒绝集 RP-01～RP-10 全覆盖 |
-| S-14 | 补传复验矩阵 CK-01～CK-14 全部实现；离线数据不被信任，越权/矛盾/库外动作 0 放行 |
+| S-14 | 补传复验矩阵 CK-01～CK-17 全部实现；离线数据不被信任，越权/矛盾/库外动作 0 放行 |
 | S-15 | 未启用真实鉴权前训练接口不对公网开放；`X-User-Id` 不采信客户端自报 |
 | S-16 | 安全评审 §12 的 50 条用例 100% 通过，方可进入编码/提测/上线 |
+| S-17 | 冷却 100% 由最近 L3 安全事件的 `server_recorded_at` 判定；会话 `aborted`/`auto_closed`/`in_progress` 缺失均不影响；杀进程、`abort` 失败、响应丢失 0 绕过 |
+| S-18 | L3 事件以独立事务先提交、再更新会话；事件提交后会话更新失败不回滚事件；事件写入失败返回 503，端侧保持停止，不展示成功 |
+| S-19 | 24–72h 开始必须 `safetyStopAcknowledged=true`；缺失/`false` 100% 400；确认事件过期 100% 409；无自动确认、无默认勾选 |
+| S-20 | `finish` 的疼痛/症状 100% 先过红旗判定器；命中 L3 100% 409 + `aborted`，0 例被计为 `completed`；L2 必须留事件 |
+| S-21 | 端侧基线完整包含 `painRules`/`redFlags`/`symptomCodes`；SHA-256 + 签名校验失败、`keyId` 未知、规则缺口、未知症状 100% 回退基线并 L3 |
+| S-22 | 冷却期 `active_recovery` 100% 按 §9.5.3 裁剪；负重/跳跃/高腹压/禁忌动作 0 出现；无合规动作 100% 拒绝 |
+| S-23 | 基线、服务端判定表、契约枚举三处同源；CI 不一致即阻断发布；签名密钥轮换不影响既有客户端 |
+| S-24 | v1.1 复审 N-01～N-04 的绕过用例（杀进程、abort 失败、auto_closed、伪确认、finish 红旗、签名篡改）100% 通过 |
 
 ### 20.3 指标验收
 
@@ -1531,6 +1754,11 @@ GET /api/v1/training-stats/weekly?weeks=8
 | 离线补传成功率 | ≥99% |
 | 高危绕过开始 | 0 |
 | L3 冷却绕过 | 0 |
+| 冷却数据源错误（依赖会话状态） | 0 |
+| 24–72h 缺失确认拦截率 | 100% |
+| finish 红旗误判为 completed | 0 |
+| 基线签名/完整性失败仍停 | 100% |
+| 恢复训练裁剪违规 | 0 |
 | 清单失效仍停 | 100% |
 | 安全等级回退 | 0 |
 | 疼痛/症状留痕率 | 100% |
@@ -1560,7 +1788,11 @@ GET /api/v1/training-stats/weekly?weeks=8
 | R-TRACK-001-15 | 错误与非医疗提示 | Must | AC-22、AC-23 |
 | R-TRACK-001-16 | 埋点与审计 | Must | S-04、S-16、19 节事件齐全 |
 | R-TRACK-001-17 | 安全冷却 | Must | AC-26、AC-27、AC-28、S-10 |
-| R-TRACK-001-18 | 端侧触发清单与版本校验 | Must | AC-29、AC-30、AC-31、S-09 |
+| R-TRACK-001-18 | 端侧触发清单与版本校验 | Must | AC-29、AC-30、AC-31、AC-44、AC-45、S-09、S-21、S-23 |
+| R-TRACK-001-19 | 冷却事件源 | Must | AC-36、AC-37、AC-38、S-17、S-18 |
+| R-TRACK-001-20 | 24–72h 安全确认 | Must | AC-39、AC-40、AC-41、S-19 |
+| R-TRACK-001-21 | finish 安全扫描 | Must | AC-42、AC-43、S-20 |
+| R-TRACK-001-22 | 恢复训练裁剪 | Must | AC-46、AC-47、S-22 |
 
 ---
 
@@ -1577,9 +1809,11 @@ GET /api/v1/training-stats/weekly?weeks=8
 | Web 执行页 | `T-TRACK-02` | 前端 A | 未开始 |
 | 小程序执行页 | `T-TRACK-03` | 前端 B | 未开始 |
 | 训练契约 OpenAPI | `R-TRACK-001-training-api.openapi.yaml` | 架构师 + 后端 | 未产出 |
-| 安全评审 | 红旗清单、疼痛分级、冷却、离线、替换（B-01～B-05） | 安全工程师 | 已出结论（否决，v0.2 修订中） |
-| 端侧安全基线 | `safety-trigger-baseline-v1` + 清单同源生成 | 前端 + 后端 + 安全 | 未开始（B-01） |
-| 安全文案 | `safety-copy-v1` 模板、急救提示、免责声明 | 产品 + 安全 + 法务 | 草案已入本文，待法务确认 |
+| 安全评审 | 复审 v1.1：有条件通过，N-01～N-04 | 安全工程师 | 已出结论（v0.3 修订中，待签字） |
+| 端侧安全基线 | `safety-trigger-baseline-v1`（全量 `painRules`/`redFlags`/`symptomCodes`）+ 清单同源生成 | 前端 + 后端 + 安全 | 未开始（N-01） |
+| 清单签名与密钥 | SHA-256 + Ed25519/ECDSA 签名、`keyId`、公钥固定与轮换 | 后端 + 安全 + DevOps | 未开始（N-01） |
+| 安全事件表 | `workout_safety_events` 独立表、`server_recorded_at` 索引、历史回填 | 后端 | 未开始（N-02） |
+| 安全文案 | `safety-copy-v1` 模板、急救提示、免责声明、确认页文案 | 产品 + 安全 + 法务 | 草案已入本文，待法务确认 |
 | 鉴权 | 真实登录（当前 `X-User-Id` 过渡）；未启用前不对公网开放 | 后端 | 过渡方案 |
 | 埋点 SDK | 双端事件上报 | 前端 + 数据 | 未开始 |
 
@@ -1590,7 +1824,7 @@ GET /api/v1/training-stats/weekly?weeks=8
 | RT-01 | 双端未消费 `startAllowed` 就上线执行功能 | **高危用户可开始训练** | 上线前置检查项；服务端 `START_BLOCKED` 兜底；双端用例覆盖 |
 | RT-02 | 计划会话无稳定 ID 导致记录错配 | 统计失真、历史串档 | `sessionKey` + 快照；推动计划契约补 `sessionId`（TBD-10） |
 | RT-03 | 评审结论落纸但实现偏离（清单放宽/等级回退/冷却绕过） | 安全否决项复发 | 三处同源 + CI 一致性；50 条用例；安全复审签字后才编码 |
-| RT-04 | 离线补传冲突或伪造导致数据不可信 | 统计失真/安全事件丢失 | 唯一键幂等 + CK-01～CK-14 复验 + 安全事件优先 + reopen |
+| RT-04 | 离线补传冲突或伪造导致数据不可信 | 统计失真/安全事件丢失 | 唯一键幂等 + CK-01～CK-17 复验 + 安全事件优先 + reopen |
 | RT-05 | 后台计时误差 | 休息节奏错误 | 时间戳 + 单调时钟兜底；不做自动开始 |
 | RT-06 | 连续周/打卡被做成过度激励 | 诱导过度训练 | 不做连续天数、不做排行榜；展示休息提示 |
 | RT-07 | 疼痛/症状数据泄露 | 合规事故 | S3 加密、日志/埋点脱敏、端侧仅安全停止标记 |
@@ -1603,6 +1837,11 @@ GET /api/v1/training-stats/weekly?weeks=8
 | RT-14 | 端侧基线随包更新慢，新红旗码缺失 | 新风险漏停 | 未知症状码一律 L3；服务端清单只加严；基线版本纳入发布门禁 |
 | RT-15 | 清单/文案版本漂移导致双端不一致 | 同症状不同提示 | 会话快照版本；`GET detail` 回显；CI 校验三处同源 |
 | RT-16 | 替换复验依赖动作库标签质量 | 错误放行/过度拒绝 | 标签由计划侧与安全共维护；拒绝集可观测；无合规替代只能跳过 |
+| RT-17 | 冷却仍被实现为“查 aborted 会话” | 杀进程/abort 失败/auto_closed 绕过冷却 | 代码评审强制只读 `workout_safety_events`；删除旧索引；S-17 故障注入用例 |
+| RT-18 | 24–72h 确认被做成可跳过/默认勾选 | N-03 失效 | 服务端强制 `safetyStopAcknowledged=true`；缺失 400；UI 默认不勾选；S-19 |
+| RT-19 | finish 的疼痛/症状被当备注，未过判定器 | 红旗用户被记 completed | FN-01～FN-08；S-20；数据库断言 L3 事件时 `session_completed=false` |
+| RT-20 | 签名密钥丢失/轮换导致端侧全部回退基线 | 提示不一致或误停 | 重叠期 ≥90 天；未知 `keyId` 回退基线并 L3；密钥托管纳入安全评审 |
+| RT-21 | 恢复训练裁剪过宽/过窄 | 冷却期风险或体验过差 | 白名单 + 服务端裁剪 + S-22；无合规动作直接拒绝 |
 
 ### 21.3 假设
 
@@ -1611,8 +1850,10 @@ GET /api/v1/training-stats/weekly?weeks=8
 - 用户愿意在结束时提供整体 RPE 与疼痛回答（在线场景；离线允许为空，待内测验证）。
 - 弱网/断网在目标用户中占比可接受，离线仅安全停止标记 + 内存组进度可覆盖主要场景。
 - 服务端实时聚合周统计与冷却查询的性能满足 P95 <500ms。
-- 安全评审 §4–§7 的红旗清单、疼痛分级、冷却窗口与文案可作为 v0.2 基线，法务对文案的确认不改变分级结构。
+- 安全复审 v1.1 的红旗清单、疼痛分级、冷却窗口、确认机制与文案可作为 v0.3 基线，法务对文案的确认不改变分级结构。
 - 动作库 `pattern` 与 `equipmentRank` 标签可由计划侧稳定提供，供训练侧替换复验。
+- 服务端可先提交事件事务、再更新会话，且事件查询走 `(user_id, effective_level, server_recorded_at)` 索引满足 P95 <100ms。
+- 客户端可内置公钥并支持至少两把公钥重叠，签名校验失败时仍能使用内置基线完成 L3 停止。
 
 ---
 
@@ -1626,13 +1867,13 @@ GET /api/v1/training-stats/weekly?weeks=8
 | TBD-04 | 是否做连续天数/排行榜 | 待确认 | **不做**；只做连续活跃周 + 休息提示 | 产品经理 + 安全工程师 | 设计评审前 |
 | TBD-05 | 补练与提前练范围 | 待确认 | 补练限同自然周；提前练需二次确认 | 产品经理 | 设计评审前 |
 | TBD-06 | 执行记录保留期限与删除级联 | 待确认 | 保留 ≥12 个月；随画像/账号删除级联 | 法务 + 安全工程师 | Sprint 4 开工前 |
-| TBD-07 | L3 后限制 | **已闭环（v0.2）** | 0–24h 硬阻断、24–72h 二次确认、>72h 恢复；新增 `SESSION_SAFETY_COOLDOWN` | 安全工程师 | 已完成 |
-| TBD-08 | 安全文案模板与版本化 | 部分闭环 | 结构与 `safety-copy-v1` 草案已入 §9.6；**法务逐条确认**仍待完成 | 法务 + 安全工程师 | Sprint 4 开工前 |
+| TBD-07 | L3 后限制 | **已闭环（v0.3）** | 0–24h 硬阻断、24–72h 必填确认、>72h 恢复；基准改为最近 L3 事件 | 安全工程师 | 已完成 |
+| TBD-08 | 安全文案模板与版本化 | 部分闭环 | 结构与 `safety-copy-v1` 草案已入 §9.6；**确认页与法务逐条确认**仍待完成 | 法务 + 安全工程师 | Sprint 4 开工前 |
 | TBD-09 | 同周重新生成计划后的周统计口径 | 待确认 | 只算新计划；旧计划记录进历史 | 产品经理 + 后端 | Sprint 4 开工前 |
 | TBD-10 | 计划契约是否补稳定 `sessionId` | 待确认 | 先由训练服务计算 `sessionKey`；R-PLAN 后续补字段 | 架构师 + 产品经理 | Sprint 4 开工前 |
 | TBD-11 | 是否提供 `reopen` 合并离线记录 | **已采纳** | 已定为 API-11：仅 `auto_closed` + 24h + 本人；待架构定稿 | 架构师 + 后端 | Sprint 4 开工前 |
-| TBD-12 | 离线结束打卡策略 | **已闭环（v0.2）** | 本地封存 + 联网补交；未确认前不计统计；L3 与 `finish` 冲突按终止处理 | 产品经理 + 后端 | 已完成 |
-| TBD-13 | 端侧红旗触发清单 | **已闭环（v0.2）** | 内置基线 + 服务端清单取并集、只加严、未知即停、checksum/版本校验 | 安全工程师 + 架构师 | 已完成 |
+| TBD-12 | 离线结束打卡策略 | **已闭环（v0.3）** | 本地封存 + 联网补交；未确认前不计统计；finish 命中红旗按终止处理 | 产品经理 + 后端 | 已完成 |
+| TBD-13 | 端侧红旗触发清单 | **已闭环（v0.3）** | 基线全量 + 清单取并集、只加严、未知即停、SHA-256 + 签名/版本校验 | 安全工程师 + 架构师 | 已完成 |
 | TBD-14 | 多端同时训练的接管策略 | 待确认 | 一人一个进行中会话；第二端 409 后读取 active 续训 | 产品经理 + 后端 | Sprint 4 开工前 |
 | TBD-15 | 自动关闭时长 | 待确认 | 12 小时无活动置 `auto_closed`；冷却判断不依赖该状态 | 产品经理 + 后端 | Sprint 4 开工前 |
 | TBD-16 | RPE 采集粒度 | 待确认 | 每动作选填 + 整体在线必填、离线可空 | 产品经理 | 设计评审前 |
@@ -1641,18 +1882,21 @@ GET /api/v1/training-stats/weekly?weeks=8
 | TBD-19 | 30 天内 ≥5 次 L3 是否暂停训练入口 | 待确认 | 建议暂停并引导就医/人工复核；需法务确认边界 | 产品经理 + 法务 + 安全 | Sprint 4 开工前 |
 | TBD-20 | 动作库标签与器械档位映射 | 待确认 | 采用 §7.5 档位；标签由计划侧与安全共维护；缺失标签按"不通过" | 架构师 + 安全工程师 | Sprint 4 开工前 |
 | TBD-21 | 端侧基线更新机制 | 待确认 | 随客户端版本发布；服务端清单热更新但只加严；基线版本纳入发布门禁 | 架构师 + 安全工程师 | Sprint 4 开工前 |
+| TBD-22 | 签名密钥托管、轮换与公钥固定 | 待确认 | Ed25519 优先；双公钥重叠 ≥90 天；`keyId` 未知回退基线；密钥托管纳入安全评审 | 安全工程师 + 架构师 + DevOps | 安全复审签字前 |
+| TBD-23 | v0.3 前历史 `red_flag` 数据回填 | 待确认 | 一次性回填为 L3 事件（`source=legacy_migration`），回填后删除会话状态回退逻辑；回填脚本需安全评审 | 后端 + 安全工程师 | Sprint 4 开工前 |
+| TBD-24 | 24–72h 确认页文案与交互 | 待确认 | 全屏、默认不勾选、展示事件时间与就医建议；文案入 `safety-copy-v1`，法务确认 | 产品 + 法务 + 安全 | 安全复审签字前 |
 
 ---
 
 ## 23. 下一步
 
-1. **安全复审（最高优先，一票否决）**：安全工程师按本 v0.2 逐项核验 B-01～B-05 是否闭环，并确认 §9.2 红旗清单、§9.4 分级表、§9.5 冷却窗口、§9.6 文案、§17.4 复验矩阵；**复审通过前不得进入编码**。
-2. **补前端执行准入与安全基线**：前端 A/B 消费 `startAllowed` / `startBlockReasons` / `SESSION_SAFETY_COOLDOWN`，并实现 `safety-trigger-baseline-v1`、清单校验/合并、未知即停；否则不得开放训练入口。
-3. **契约定稿**：架构师产出 `R-TRACK-001-training-api.openapi.yaml` v1.0.0（API-01～API-11、`SESSION_SAFETY_COOLDOWN`、`CLIENT_PAYLOAD_INVALID`、`safetyTriggerManifest`、`effectiveLevel`/`levelSource`、`sessionCompleted`），与第 16 节对齐。
-4. **法务确认文案**：逐条确认 §9.6 的 11 条 L3、6 条 L2/L1 与免责声明，冻结 `safety-copy-v1`；禁用词校验器纳入发布门禁。
-5. **数据模型评审**：后端按第 15 节建表，确认 S3 加密、安全终态约束、冷却查询索引、`feedback` 独立事务与 50 条用例的可测试性。
-6. **测试准备**：测试工程师按 AC-01～AC-35、S-01～S-16 与安全评审 §12 的 50 条用例建立用例集，覆盖：冷却全路径、清单篡改、未知症状、等级回退、离线仅标记、补传 14 项复验、替换拒绝集、文案抽查、埋点脱敏。
-7. **双端设计**：UI/UX 输出训练执行页（组卡片、休息计时、不适弹层、L3 全屏终止页、冷却提示、历史/统计）与端差异清单；L3 页面不得出现"继续"。
+1. **安全复审签字（最高优先，一票否决）**：安全工程师按本 v0.3 逐项核验 N-01～N-04 与 §9.5.2/§9.5.3、§9.7、§10.5、§17.4；**签字前不得进入编码**。
+2. **冷却事件源改造**：后端先建 `workout_safety_events` 与 `(user_id, effective_level, server_recorded_at)` 索引，改造 `feedback`/`finish` 为“先写事件、再更新会话”；按 TBD-23 回填历史 `red_flag` 数据。
+3. **N-03/N-04 契约与实现**：`POST /training-sessions` 增加窗口内必填 `safetyStopAcknowledged`/`acknowledgedSafetyEventId`；`finish` 增加红旗判定前置；补 `SAFETY_ACK_REQUIRED`、`SAFETY_EVENT_CHANGED`、`FINISH_SAFETY_STOP`、`RECOVERY_PLAN_UNAVAILABLE`。
+4. **端侧基线与签名**：前端 A/B 内置全量 `painRules`/`redFlags`/`symptomCodes`，实现 SHA-256 + 签名 + `keyId` 校验、未知即停、双公钥重叠；服务端提供签名清单与 `safetyTriggerVersion`/`safetyCopyVersion`。
+5. **恢复训练裁剪**：服务端按 §9.5.3 输出 `recoveryTrimmed` 会话；前端只展示裁剪结果；无合规动作返回 409。
+6. **法务确认文案**：确认 §9.6 与 24–72h 确认页、冷却提示、恢复提示，冻结 `safety-copy-v1`；禁用词校验器纳入发布门禁。
+7. **测试准备**：按 AC-01～AC-47、S-01～S-24 与复审 v1.1 的绕过用例建立用例集，覆盖杀进程、`abort` 失败、`auto_closed`、伪确认、事件变化、finish 红旗、签名篡改、规则缺口、恢复裁剪。
 8. **排期**：纳入 Sprint 4 `T-TRACK-01/02/03`，`T-QA-04` 双端一致性用例同步启动；若 01-27 完成度 <80%，按开工计划 Q-13 由技术负责人书面决策，不自行降级范围。
 
 ---
@@ -1687,6 +1931,7 @@ GET /api/v1/training-stats/weekly?weeks=8
 | :--- | :--- | :--- | :--- |
 | v0.1 | 2026-12-21 | 初稿：执行流程、休息计时、RPE/疼痛反馈、打卡与完成度、历史与周/连续统计、双端差异、版本关联、安全边界、数据模型与 API 建议、错误与离线、验收与埋点 | 产品经理 |
 | v0.2 | 2026-12-21 | 按 `docs/security/R-TRACK-001-安全评审.md`（否决）修订：①B-01 端侧触发清单改为内置基线 + 只加严 + 未知即停 + 版本/checksum 校验，写入 `safetyTriggerVersion`/`safetyCopyVersion`；②B-02 L3 后 0–24h 硬阻断、24–72h 二次确认、>72h 恢复，新增 `SESSION_SAFETY_COOLDOWN`；③B-03 等级单向、L3 终态不可回退、`feedback` 独立事务、`finish` 遇 L3 拒绝；④B-04 替换按标签重验、同 pattern、器械不升档、强度不高于原动作、拒绝集 RP-01～RP-10；⑤B-05 离线仅落安全停止标记、S3 不落本地、补传复验矩阵 CK-01～CK-14；⑥红旗清单、疼痛分级、终止/就医文案按评审 §4–§7 落地；⑦新增 AC-26～AC-35、S-09～S-16、R-TRACK-001-17/18 | 产品经理 |
+| v0.3 | 2026-12-21 | 按安全复审 v1.1（有条件通过）修订：①N-01 端侧基线全量 `painRules`/`redFlags`/`symptomCodes`，checksum 改 SHA-256 + 服务端签名/版本/`keyId`，未知或校验失败即 L3（§9.7）；②N-02 冷却源改为最近 L3 事件的 `server_recorded_at`，事件以独立事务先提交，覆盖杀进程/abort 失败/auto_closed，删除会话状态冷却索引（§9.5.2、§15.1、§15.3）；③N-03 新增 `safetyStopAcknowledged`/`acknowledgedSafetyEventId`，24–72h 缺失 400、事件变化 409（§9.5.2、§16）；④N-04 `finish` 先过红旗判定器，命中 L3 返回 409 并置 aborted（§10.5）；⑤冷却期 `active_recovery` 白名单裁剪 AR-01～AR-08；⑥新增 AC-36～AC-47、S-17～S-24、R-TRACK-001-19～22 | 产品经理 |
 
 ---
 
@@ -1694,22 +1939,22 @@ GET /api/v1/training-stats/weekly?weeks=8
 
 ### 结论
 
-R-TRACK-001 v0.2 以「安全优先 + 服务端权威 + 端侧保底 + 只升不降」为核心：开始训练以服务端 `startAllowed` 为唯一门禁，并叠加 L3 后 0–24h 硬阻断、24–72h 二次确认；红旗触发采用端侧内置基线 + 服务端清单取并集、只加严、未知即停、checksum/版本校验，`safetyTriggerVersion`/`safetyCopyVersion` 全程快照；安全等级 `effectiveLevel=max(client,server)` 且 L3 终态不可回退，`feedback` 独立落库、存在 L3 时 `finish` 拒绝；L3 后冷却全路径一致并新增 `SESSION_SAFETY_COOLDOWN`；替换动作按服务端标签重验，同 pattern、器械不升档、强度不高于原动作，拒绝集 RP-01～RP-10；离线只允许持久化安全停止标记，S3 健康数据不落本地，补传必须通过 CK-01～CK-14 复验；红旗清单、疼痛分级与 11 条 L3/6 条 L2-L1 文案按评审 §4–§7 落地，全程不输出诊断。MVP 仍不做动态调优、实时同步、卡路里与任何诊断性输出。
+R-TRACK-001 v0.3 在 v0.2 安全骨架上封堵复审 v1.1 的 3 条 P0 绕过路径：**冷却只看最近一次 L3 安全事件**（`server_recorded_at`），L3 事件以独立事务先于会话状态提交，杀进程、`abort` 失败、`auto_closed` 均不能绕过；24–72h 开始必须携带 `safetyStopAcknowledged=true` 并绑定最近事件，缺失 400、事件变化 409；`finish` 的疼痛/症状先过红旗判定器，命中 L3 即 409 并置 `aborted`，不得计为 `completed`。端侧基线补全 `painRules`/`redFlags`/`symptomCodes`，校验升级为 SHA-256 + 服务端签名 + `version`/`keyId`，未知或校验失败即 L3；冷却期 `active_recovery` 仅允许服务端白名单裁剪后的低强度恢复动作。替换动作、离线仅安全停止标记、等级只升不降等 v0.2 约束继续有效。
 
 ### 依据
 
 - 团队规范 1.2 核心场景（多端执行与记录、动态调优边界）、1.3 合规与红线、2.2/2.3 阶段目标与指标、8 质量与安全红线。
 - 开工计划 v0.8：Sprint 4（W7）`T-TRACK-01/02/03`、Gate 4 退出条件、`T-QA-04` 双端一致性、训练完成率 ≥50%、双端首屏指标。
-- **安全评审 `docs/security/R-TRACK-001-安全评审.md`（`feature/R-TRACK-001-security-review@fe5e08d`，结论：否决）B-01～B-05、§4 红旗清单、§5 疼痛分级、§6 文案、§7 终止页、§8 离线、§10 冷却、§12 的 50 条用例**。
+- **安全复审 v1.1（有条件通过）N-01～N-04；安全评审 v1.0 的 B-01～B-05、§4 红旗清单、§5 疼痛分级、§6 文案、§7 终止页、§8 离线、§12 的 50 条用例**。
 - `main@d808329` 已实现计划契约 v1.4.0：`weeks/sessions/blocks/exercises`、`sets/reps/durationSec/intensity/restSec/alternatives/contraindicationFlags`、`startAllowed` / `startBlockReasons`（`MEDICAL_CLEARANCE_REQUIRED` / `PROFILE_CHANGED` / `RULESET_CHANGED`）、`executable` 与 `startAllowed` 语义分离。
-- 已核实实现缺口：`apps/api/src/modules` 无执行记录模块；Web `apps/web/src/api/plan.ts` 与小程序 `apps/mini/pages/plan/plan.js` 均未消费 `startAllowed`；`PlanSession` 无稳定 `sessionId`，`plans.version` 为行版本。
+- 已核实实现缺口：`apps/api/src/modules` 无执行记录模块；Web `apps/web/src/api/plan.ts` 与小程序 `apps/mini/pages/plan/plan.js` 均未消费 `startAllowed`；`PlanSession` 无稳定 `sessionId`，`plans.version` 为行版本；无安全事件表。
 - R-PLAN-001 PRD v0.1 第 9 节安全硬约束、第 12 节双端差异、第 14 节非功能要求；R-PROFILE-001 PRD v0.2 的画像版本与风险标记口径。
-- v0.2 的红旗清单、阈值、冷却窗口、离线边界与文案结构已按安全评审落地；剩余为产品/架构/法务可决项（见第 22 节），不再以"产品初值"代替安全结论。
+- v0.3 的冷却事件源、确认字段、finish 安全扫描、基线签名与恢复裁剪已按复审 v1.1 落地；剩余为产品/架构/法务可决项（见第 22 节），不再以"产品初值"代替安全结论。
 
 ### 待确认项
 
-见第 22 节，共 21 项。**已闭环 6 项**：TBD-01（红旗/疼痛）、TBD-02（端侧暂存）、TBD-07（冷却）、TBD-12（离线打卡）、TBD-13（端侧清单）、TBD-11（reopen 已采纳）。**部分闭环 1 项**：TBD-08（文案待法务逐条确认）。**仍待确认 14 项**：TBD-03（有效完成阈值）、TBD-04（不做连续天数）、TBD-05（补练/提前练）、TBD-06（保留与删除）、TBD-09（同周重生成统计）、TBD-10（稳定 `sessionId`）、TBD-14（多端接管）、TBD-15（自动关闭）、TBD-16（RPE 粒度）、TBD-17（Web 丢组提示）、TBD-18（明细保留与 30 天信号）、TBD-19（≥5 次 L3 暂停入口）、TBD-20（动作库标签/器械档位）、TBD-21（端侧基线更新机制）。**安全复审前必须闭环**：TBD-08、TBD-20、TBD-21；**Sprint 4 开工前**：TBD-06、TBD-09、TBD-10、TBD-11、TBD-14、TBD-15、TBD-18、TBD-19；**设计评审前**：TBD-03、TBD-04、TBD-05、TBD-16、TBD-17。
+见第 22 节，共 24 项。**已闭环 6 项**：TBD-01（红旗/疼痛）、TBD-02（端侧暂存）、TBD-07（冷却）、TBD-12（离线打卡）、TBD-13（端侧清单）、TBD-11（reopen 已采纳）。**部分闭环 1 项**：TBD-08（确认页与文案待法务确认）。**仍待确认 17 项**：TBD-03（有效完成阈值）、TBD-04（不做连续天数）、TBD-05（补练/提前练）、TBD-06（保留与删除）、TBD-09（同周重生成统计）、TBD-10（稳定 `sessionId`）、TBD-14（多端接管）、TBD-15（自动关闭）、TBD-16（RPE 粒度）、TBD-17（Web 丢组提示）、TBD-18（明细保留与 30 天信号）、TBD-19（≥5 次 L3 暂停入口）、TBD-20（动作库标签/器械档位）、TBD-21（端侧基线更新）、TBD-22（签名密钥托管/轮换）、TBD-23（历史 `red_flag` 回填）、TBD-24（24–72h 确认页文案）。**安全复审签字前必须闭环**：TBD-08、TBD-20、TBD-21、TBD-22、TBD-24；**Sprint 4 开工前**：TBD-06、TBD-09、TBD-10、TBD-11、TBD-14、TBD-15、TBD-18、TBD-19、TBD-23；**设计评审前**：TBD-03、TBD-04、TBD-05、TBD-16、TBD-17。
 
 ### 下一步
 
-见第 23 节。最近动作：安全工程师复审 v0.2（B-01～B-05）→ 前端补 `startAllowed` 与端侧基线/清单 → 训练契约 OpenAPI v1.0.0 定稿 → 法务确认 `safety-copy-v1` → 数据模型评审 → 双端设计 → Sprint 4 编码 → 50 条安全用例 + 双端一致性 → Gate 4 封板演示。
+见第 23 节。最近动作：安全工程师复审签字 v0.3（N-01～N-04）→ 后端建安全事件表并改造冷却源 → `safetyStopAcknowledged` 与 `finish` 红旗判定契约定稿 → 端侧全量基线 + 签名校验 → 恢复裁剪与法务文案 → 数据模型评审 → Sprint 4 编码 → 复审绕过用例 + 双端一致性 → Gate 4 封板演示。
