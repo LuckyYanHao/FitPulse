@@ -6,6 +6,11 @@ export interface StartGateContext {
   profileVersion: number | null;
   /** 当前生效的规则集版本 */
   rulesetVersion: string;
+  /**
+   * 当前画像（含近 90 天风险历史）是否仍需医疗许可。
+   * 计划生成后用户清空病史时，仅凭 plan.restrictionLevel 会漏判，故读取/开始训练时独立复算。
+   */
+  profileRequiresMedicalClearance?: boolean;
 }
 
 export interface StartGateResult {
@@ -37,7 +42,10 @@ export function resolveStartGate(
 ): StartGateResult {
   const reasons = new Set<StartBlockReason>();
 
-  if (plan.restrictionLevel === 'medical_clearance_required') {
+  if (
+    plan.restrictionLevel === 'medical_clearance_required' ||
+    context.profileRequiresMedicalClearance === true
+  ) {
     reasons.add('MEDICAL_CLEARANCE_REQUIRED');
   }
   if (context.profileVersion === null || context.profileVersion !== plan.profileVersion) {

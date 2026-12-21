@@ -35,6 +35,7 @@ function buildProfile(overrides: Partial<Profile> = {}): Profile {
       updatedAt: '2026-12-18T00:00:00.000Z',
     },
     riskFlags: [],
+    riskHistory: [],
     riskRulesetVersion: 'risk-rules-v1',
     riskEvaluatedAt: '2026-12-18T00:00:00.000Z',
     riskDigest: null,

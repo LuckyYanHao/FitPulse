@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { ApiError } from '../../../common/errors/api-error';
 import { maskId } from '../../../common/logging/redaction';
 import type { Profile, RiskFlag } from '../../profile/domain/profile.types';
+import { collectRiskCodes, recentRiskHistory } from '../../profile/domain/risk-history';
 import { hasSensitiveHealthData, hasSpecialCategoryData } from '../../profile/domain/sensitivity';
 import type {
   ContentRestriction,
@@ -59,7 +60,7 @@ export function evaluateConstraints(profile: Profile, ruleset: Ruleset): PlanCon
   const ageYears = resolveAge(profile.demographics.birthYear);
   const now = Date.now();
 
-  assertAdmission(profile, riskFlags, ageYears, ruleset, now);
+  assertAdmission(profile, ageYears, ruleset, now);
 
   const constraint = new MutableConstraints(ruleset);
 
@@ -146,6 +147,45 @@ export function evaluateConstraints(profile: Profile, ruleset: Ruleset): PlanCon
       continue;
     }
     constraint.applyRiskRule(rule, flag, profile, ageYears);
+  }
+
+  // P0-02：追加式风险历史重放。编辑只能加严，不能通过清空画像字段自行解除医疗许可；
+  // 近 90 天窗口内的历史风险码按当前规则集重新施加限制。
+  const currentRiskCodes = new Set(effectiveRiskFlags.map((flag) => flag.code));
+  const historicalEvents = recentRiskHistory(profile.riskHistory, now);
+  const historicalRiskCodes = collectRiskCodes([], profile.riskHistory, now).filter(
+    (code) => !isIgnoredRiskCode(code, profile),
+  );
+  for (const code of historicalRiskCodes) {
+    if (currentRiskCodes.has(code)) {
+      continue;
+    }
+    if (code === MEDICAL_RESTRICTION_CODE) {
+      throw ApiError.riskBlocked(
+        '近 90 天内记录过医生限制运动标记，暂不生成训练计划；请在获得医生许可并更新画像后重试',
+      );
+    }
+    const rule = ruleset.riskCodeRules.find((item) => item.code === code);
+    if (!rule) {
+      constraint.applyUnknownRiskCode('riskHistory.unknownCode');
+      continue;
+    }
+    constraint.applyRiskRule(
+      rule,
+      {
+        code,
+        severity: rule.contractSeverity,
+        message: rule.message,
+        requiresMedicalClearance: rule.contractRequiresMedicalClearance,
+        requiresGuardianConsent: false,
+        sourceFields: ['riskHistory'],
+      },
+      profile,
+      ageYears,
+    );
+  }
+  if (historicalEvents.length > 0) {
+    constraint.matchedRuleIds.add('risk_history:window');
   }
 
   if (ageYears !== null && ageYears < 18) {
@@ -340,7 +380,9 @@ export function evaluateConstraints(profile: Profile, ruleset: Ruleset): PlanCon
     planWeeks,
     planWeeksDefaulted: requestedWeeks === null || !allowedWeeks.includes(requestedWeeks),
     plannedSessionCount,
-    riskCodes: effectiveRiskFlags.map((flag) => flag.code),
+    riskCodes: [
+      ...new Set([...effectiveRiskFlags.map((flag) => flag.code), ...historicalRiskCodes]),
+    ].sort(),
     equipment: ruleset.globalLimits.equipmentDefaults.whenMissing as Equipment[],
   });
 
@@ -352,7 +394,6 @@ export function evaluateConstraints(profile: Profile, ruleset: Ruleset): PlanCon
 
 function assertAdmission(
   profile: Profile,
-  riskFlags: RiskFlag[],
   ageYears: number | null,
   ruleset: Ruleset,
   now: number,
@@ -387,15 +428,19 @@ function assertAdmission(
     throw ApiError.profileIncomplete(missingFields);
   }
 
-  const hasHealth = hasSensitiveHealthData(profile.health);
-  if (hasHealth && riskFlags.length === 0) {
-    throw ApiError.riskEvaluationMissing('画像存在敏感健康数据但风险标记为空');
-  }
+  // P0-01：riskFlags 为空是合法评估结果（正常体征/无风险命中），不得据此判定「未评估」；
+  // 已评估与否只看完整且未过期的评估元数据。
   if (profile.riskRulesetVersion === null) {
     throw ApiError.riskEvaluationMissing('缺少风险规则集版本');
   }
   if (profile.riskEvaluatedAt === null) {
     throw ApiError.riskEvaluationMissing('缺少风险评估时间');
+  }
+  if (profile.riskDigest === null) {
+    throw ApiError.riskEvaluationMissing('缺少风险评估摘要');
+  }
+  if (!/^[0-9a-f]{64}$/.test(profile.riskDigest)) {
+    throw ApiError.riskEvaluationMissing('风险评估摘要格式非法');
   }
 
   const evaluatedAt = Date.parse(profile.riskEvaluatedAt);
@@ -410,6 +455,31 @@ function assertAdmission(
   if (Number.isFinite(updatedAt) && evaluatedAt < updatedAt - RISK_CLOCK_TOLERANCE_MS) {
     throw ApiError.riskEvaluationMissing('风险标记早于画像更新时间，请重新评估');
   }
+}
+
+function isIgnoredRiskCode(code: string, profile: Profile): boolean {
+  return code === 'RISK_PREGNANCY_OR_POSTPARTUM' && profile.demographics.sex === 'male';
+}
+
+/**
+ * 执行准入的医疗许可判定：当前风险码 + 近 90 天历史风险码，按规则集 restrictionLevel 取最严。
+ * 未知风险码与 RISK_MEDICAL_RESTRICTION 一律按需要医疗许可处理（fail-closed）。
+ */
+export function requiresMedicalClearanceForProfile(profile: Profile, ruleset: Ruleset): boolean {
+  const codes = collectRiskCodes(profile.riskFlags ?? [], profile.riskHistory);
+  for (const code of codes) {
+    if (isIgnoredRiskCode(code, profile)) {
+      continue;
+    }
+    if (code === MEDICAL_RESTRICTION_CODE) {
+      return true;
+    }
+    const rule = ruleset.riskCodeRules.find((item) => item.code === code);
+    if (!rule || rule.restrictionLevel === 'medical_clearance_required') {
+      return true;
+    }
+  }
+  return false;
 }
 
 function applyInjuryConstraints(

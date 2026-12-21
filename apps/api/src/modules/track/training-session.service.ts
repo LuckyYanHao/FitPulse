@@ -2,7 +2,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { ApiError } from '../../common/errors/api-error';
 import type { GeneratedPlan, PlanConstraints } from '../plan/domain/plan.types';
-import { evaluateConstraints } from '../plan/domain/constraint.engine';
+import {
+  evaluateConstraints,
+  requiresMedicalClearanceForProfile,
+} from '../plan/domain/constraint.engine';
 import { resolveStartGate } from '../plan/domain/start-gate';
 import { PlanService } from '../plan/plan.service';
 import { RulesetService } from '../plan/rules/ruleset.service';
@@ -190,6 +193,9 @@ export class TrainingSessionService {
     const gate = resolveStartGate(plan, {
       profileVersion: profile?.version ?? null,
       rulesetVersion: ruleset.rulesetVersion,
+      profileRequiresMedicalClearance: profile
+        ? requiresMedicalClearanceForProfile(profile, ruleset)
+        : false,
     });
     if (!gate.startAllowed) {
       this.logger.warn(
@@ -567,6 +573,11 @@ export class TrainingSessionService {
       if (leaked.length > 0) {
         throw ApiError.clientPayloadInvalid(leaked);
       }
+    }
+
+    // P1-04：无疼痛、无 RPE、无症状视为空反馈，返回 400 而不是 recorded:false 假成功
+    if (!hasFeedbackContent(dto)) {
+      throw ApiError.emptyFeedback();
     }
 
     const profile = await this.profiles.findByUserId(userId);
@@ -1392,6 +1403,18 @@ function normalizeIdempotencyKey(value?: string): string | null {
     ]);
   }
   return trimmed;
+}
+
+/** 反馈内容判定：离线安全停止标记也算有效内容 */
+function hasFeedbackContent(dto: FeedbackInput): boolean {
+  return (
+    dto.symptomDetailLost === true ||
+    dto.painScore !== undefined ||
+    dto.painArea !== undefined ||
+    (dto.symptomCodes?.length ?? 0) > 0 ||
+    dto.sessionRpe !== undefined ||
+    dto.clientLevel !== undefined
+  );
 }
 
 function buildSafetyPopulation(riskFlags: Array<{ code: string }>): SafetyPopulation {

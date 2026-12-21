@@ -5,7 +5,12 @@ import type {
   ProfileWritableState,
   RiskEvaluationMetadata,
   RiskFlag,
+  RiskHistoryEvent,
 } from '../../src/modules/profile/domain/profile.types';
+import {
+  buildRiskHistoryEvent,
+  recentRiskHistory,
+} from '../../src/modules/profile/domain/risk-history';
 import type {
   ProfileAuditContext,
   ProfileErasureReceipt,
@@ -20,13 +25,14 @@ import { ERASURE_SCOPE, ProfileRepository } from '../../src/modules/profile/prof
  */
 export class InMemoryProfileRepository extends ProfileRepository {
   readonly profiles = new Map<string, Profile>();
+  readonly riskEvents = new Map<string, RiskHistoryEvent[]>();
   readonly accessLog: ProfileAccessEvent[] = [];
   readonly erasures = new Map<string, ProfileErasureReceipt>();
 
   async findByUserId(userId: string): Promise<Profile | null> {
     for (const profile of this.profiles.values()) {
       if (profile.userId === userId) {
-        return clone(profile);
+        return this.withHistory(profile);
       }
     }
     return null;
@@ -37,7 +43,7 @@ export class InMemoryProfileRepository extends ProfileRepository {
     if (!profile || profile.userId !== userId) {
       return null;
     }
-    return clone(profile);
+    return this.withHistory(profile);
   }
 
   async create(
@@ -54,6 +60,7 @@ export class InMemoryProfileRepository extends ProfileRepository {
       status: 'active',
       ...clone(state),
       riskFlags: clone(flags),
+      riskHistory: [],
       riskRulesetVersion: risk.riskRulesetVersion,
       riskEvaluatedAt: risk.riskEvaluatedAt,
       riskDigest: risk.riskDigest,
@@ -62,6 +69,17 @@ export class InMemoryProfileRepository extends ProfileRepository {
       updatedAt: now,
     };
     this.profiles.set(profile.id, profile);
+    this.riskEvents.set(profile.id, [
+      buildRiskHistoryEvent({
+        id: randomUUID(),
+        flags,
+        riskRulesetVersion: risk.riskRulesetVersion,
+        riskEvaluatedAt: risk.riskEvaluatedAt,
+        riskDigest: risk.riskDigest,
+        source: 'profile_created',
+        createdAt: now,
+      }),
+    ]);
     this.accessLog.push({
       profileId: profile.id,
       actorUserId: userId,
@@ -69,7 +87,7 @@ export class InMemoryProfileRepository extends ProfileRepository {
       changedFields: audit.changedFields,
       requestId: audit.requestId,
     });
-    return clone(profile);
+    return this.withHistory(profile);
   }
 
   async update(
@@ -100,6 +118,18 @@ export class InMemoryProfileRepository extends ProfileRepository {
       updatedAt: new Date().toISOString(),
     };
     this.profiles.set(profileId, next);
+    const events = this.riskEvents.get(profileId) ?? [];
+    events.push(
+      buildRiskHistoryEvent({
+        id: randomUUID(),
+        flags,
+        riskRulesetVersion: risk.riskRulesetVersion,
+        riskEvaluatedAt: risk.riskEvaluatedAt,
+        riskDigest: risk.riskDigest,
+        source: 'profile_updated',
+      }),
+    );
+    this.riskEvents.set(profileId, events);
     this.accessLog.push({
       profileId,
       actorUserId: userId,
@@ -107,11 +137,18 @@ export class InMemoryProfileRepository extends ProfileRepository {
       changedFields: audit.changedFields,
       requestId: audit.requestId,
     });
-    return { status: 'updated', profile: clone(next) };
+    return { status: 'updated', profile: this.withHistory(next) };
   }
 
   async recordAccess(event: ProfileAccessEvent): Promise<void> {
     this.accessLog.push(event);
+  }
+
+  private withHistory(profile: Profile): Profile {
+    return {
+      ...clone(profile),
+      riskHistory: clone(recentRiskHistory(this.riskEvents.get(profile.id) ?? [])),
+    };
   }
 
   /** 内存版硬删除：只清理画像本身；计划/训练级联由真实 PostgreSQL e2e 覆盖 */
@@ -142,6 +179,7 @@ export class InMemoryProfileRepository extends ProfileRepository {
     }
 
     this.profiles.delete(profile.id);
+    this.riskEvents.delete(profile.id);
     for (let index = this.accessLog.length - 1; index >= 0; index -= 1) {
       if (this.accessLog[index]?.profileId === profile.id) {
         this.accessLog.splice(index, 1);

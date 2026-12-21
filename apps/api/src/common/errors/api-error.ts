@@ -35,6 +35,7 @@ export type ApiErrorCode =
   | 'RECOVERY_PLAN_UNAVAILABLE'
   | 'REPLACEMENT_NOT_ALLOWED'
   | 'CLIENT_PAYLOAD_INVALID'
+  | 'EMPTY_FEEDBACK'
   | 'RECORDING_UNAVAILABLE'
   | 'INTERNAL_ERROR';
 
@@ -312,5 +313,16 @@ export class ApiError extends HttpException {
   /** 记录服务不可用（fail-closed，不伪造成功） */
   static recordingUnavailable(message = '训练记录服务暂不可用，请稍后重试'): ApiError {
     return new ApiError('RECORDING_UNAVAILABLE', message, 503);
+  }
+
+  /** 空反馈：无疼痛、无 RPE、无症状时不得返回 recorded:false 假成功 */
+  static emptyFeedback(): ApiError {
+    return new ApiError('EMPTY_FEEDBACK', '没有可记录的反馈内容', 400, [
+      {
+        field: 'feedback',
+        message: '至少提供 painScore、painArea、symptomCodes、sessionRpe 或 clientLevel 之一',
+        reason: 'EMPTY_FEEDBACK',
+      },
+    ]);
   }
 }

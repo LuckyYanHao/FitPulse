@@ -133,17 +133,24 @@ describe('evaluateConstraints（rules-v1 安全硬约束）', () => {
     ).toThrow(expect.objectContaining({ code: 'AGE_NOT_SUPPORTED' }));
   });
 
-  it('风险标记缺失/过期/早于更新时间一律 fail-closed（RISK_EVALUATION_MISSING）', () => {
-    const withHealth = buildProfile({
-      health: { ...createEmptyHealth(), cardiovascularSymptoms: ['palpitations'] },
+  it('风险评估元数据缺失/过期/早于更新时间一律 fail-closed（RISK_EVALUATION_MISSING）', () => {
+    // P0-01：正常体征 + riskFlags 为空是合法评估结果，元数据完整时应正常求解
+    const normalVitals = buildProfile({
+      health: {
+        ...createEmptyHealth(),
+        vitals: { systolicBp: 118, diastolicBp: 76, fastingGlucoseMmol: null },
+      },
       riskFlags: [],
     });
-    expect(() => evaluateConstraints(withHealth, ruleset)).toThrow(
-      expect.objectContaining({ code: 'RISK_EVALUATION_MISSING' }),
-    );
+    expect(() => evaluateConstraints(normalVitals, ruleset)).not.toThrow();
 
     const missingVersion = buildProfile({ riskRulesetVersion: null });
     expect(() => evaluateConstraints(missingVersion, ruleset)).toThrow(
+      expect.objectContaining({ code: 'RISK_EVALUATION_MISSING' }),
+    );
+
+    const missingDigest = buildProfile({ riskDigest: null });
+    expect(() => evaluateConstraints(missingDigest, ruleset)).toThrow(
       expect.objectContaining({ code: 'RISK_EVALUATION_MISSING' }),
     );
 
@@ -162,6 +169,30 @@ describe('evaluateConstraints（rules-v1 安全硬约束）', () => {
     expect(() => evaluateConstraints(beforeUpdate, ruleset)).toThrow(
       expect.objectContaining({ code: 'RISK_EVALUATION_MISSING' }),
     );
+  });
+
+  it('近 90 天风险历史：清空当前标记仍按历史最严等级阻断医疗许可', () => {
+    const cleared = buildProfile({
+      riskFlags: [],
+      riskHistory: [
+        {
+          id: '11111111-1111-4111-8111-111111111112',
+          riskRulesetVersion: 'risk-rules-v1',
+          riskEvaluatedAt: new Date().toISOString(),
+          riskDigest: 'a'.repeat(64),
+          maxSeverity: 'high',
+          requiresMedicalClearance: true,
+          riskCodes: ['RISK_CARDIOVASCULAR_HISTORY'],
+          source: 'profile_created',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+
+    const constraints = evaluateConstraints(cleared, ruleset);
+    expect(constraints.restrictionLevel).toBe('medical_clearance_required');
+    expect(constraints.maxRpe).toBeLessThanOrEqual(4);
+    expect(constraints.riskCodes).toContain('RISK_CARDIOVASCULAR_HISTORY');
   });
 
   it('医生限制运动：直接 409 RISK_BLOCKED，不生成计划', () => {

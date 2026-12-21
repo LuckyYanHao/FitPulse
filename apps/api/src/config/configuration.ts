@@ -30,6 +30,8 @@ export interface AppConfig {
   planDigestKey: string;
   /** 风险标记摘要 HMAC 密钥；未配置时回退到画像加密密钥 */
   riskDigestKey: string;
+  /** 允许写入的同意告知版本白名单（集中配置，默认仅 v1） */
+  consentAllowedVersions: string[];
 }
 
 const DEFAULTS = {
@@ -39,6 +41,7 @@ const DEFAULTS = {
   dependencyTimeoutMs: 1500,
   profileEncryptionKeyVersion: 1,
   planLlmTimeoutMs: 4000,
+  consentAllowedVersions: ['v1'],
 } as const;
 
 export default (): AppConfig => {
@@ -75,6 +78,7 @@ export default (): AppConfig => {
     // 摘要密钥用于 HMAC，不用于加解密；未配置时复用加密密钥，避免额外阻塞启动
     planDigestKey: process.env.PLAN_DIGEST_KEY?.trim() || profileEncryptionKey,
     riskDigestKey: process.env.RISK_DIGEST_KEY?.trim() || profileEncryptionKey,
+    consentAllowedVersions: readConsentVersions(),
   };
 };
 
@@ -118,6 +122,27 @@ function readOptionalSha256(key: string): string | null {
     throw new Error(`[config] ${key} 必须是 64 位十六进制 SHA-256`);
   }
   return raw;
+}
+
+/** 同意版本白名单：逗号分隔，形如 v1,v2；非法格式直接拒绝启动 */
+function readConsentVersions(): string[] {
+  const raw = process.env.CONSENT_ALLOWED_VERSIONS?.trim();
+  if (!raw) {
+    return [...DEFAULTS.consentAllowedVersions];
+  }
+  const versions = raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (versions.length === 0) {
+    throw new Error('[config] CONSENT_ALLOWED_VERSIONS 不能为空');
+  }
+  for (const version of versions) {
+    if (!/^v[0-9]{1,3}$/.test(version)) {
+      throw new Error(`[config] CONSENT_ALLOWED_VERSIONS 含非法版本号: ${version}`);
+    }
+  }
+  return [...new Set(versions)];
 }
 
 function readAuthMode(nodeEnv: string): AuthMode {
