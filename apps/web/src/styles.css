@@ -2544,3 +2544,186 @@ a.button--ghost:hover {
     flex: 1;
   }
 }
+
+/* ==========================================================================
+   训练历史（R-TRACK-003）：游标分页列表 / 只读详情 / 画像数据删除危险区
+   沿用 teal 主题变量与既有卡片、徽标、提示条语言。
+   ========================================================================== */
+
+.history-page,
+.history-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px;
+}
+
+.history-filters .field {
+  min-width: 200px;
+}
+
+.history-list__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.history-list__head h2,
+.history-detail .card h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.history-item {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 400;
+  text-align: left;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.history-item:hover {
+  border-color: rgba(15, 118, 110, 0.45);
+  box-shadow: 0 12px 24px -20px rgba(15, 118, 110, 0.9);
+}
+
+.history-item:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.history-item__main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+  flex: 1 1 320px;
+}
+
+.history-item__date {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-item__title {
+  font-size: 0.98rem;
+}
+
+.history-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.history-list__more {
+  display: flex;
+  justify-content: center;
+  margin-top: 16px;
+}
+
+.history-detail__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.history-detail__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.history-exercise__title {
+  margin: 0 0 4px;
+  font-size: 0.98rem;
+}
+
+.history-safety__stop {
+  margin: 0 0 12px;
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.danger-zone {
+  border-left: 5px solid var(--danger);
+  background: linear-gradient(135deg, #fff7f7, var(--surface));
+}
+
+.danger-zone__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.danger-zone__head h2 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+  color: var(--danger);
+}
+
+.danger-zone__scope {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.danger-zone__scope li {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--danger-soft);
+  color: #7f1d1d;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.danger-zone .alert {
+  margin-top: 14px;
+}
+
+@media (max-width: 560px) {
+  .history-filters .field,
+  .danger-zone__head .button {
+    width: 100%;
+    min-width: 0;
+  }
+}

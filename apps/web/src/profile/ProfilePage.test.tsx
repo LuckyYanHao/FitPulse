@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ProfileView } from '../api/profile';
+import type { ProfileErasureReceipt, ProfileView } from '../api/profile';
 import type * as ProfileApiModule from '../api/profile';
-import { ProfileApiError, fetchMyProfile, updateProfile } from '../api/profile';
+import { ProfileApiError, eraseMyProfile, fetchMyProfile, updateProfile } from '../api/profile';
+import { ERASURE_CONFIRM_PHRASE } from './DataDeletionCard';
 import { ProfilePage } from './ProfilePage';
 
 vi.mock('../api/profile', async () => {
@@ -13,11 +14,13 @@ vi.mock('../api/profile', async () => {
     fetchMyProfile: vi.fn(),
     createProfile: vi.fn(),
     updateProfile: vi.fn(),
+    eraseMyProfile: vi.fn(),
   };
 });
 
 const fetchMyProfileMock = vi.mocked(fetchMyProfile);
 const updateProfileMock = vi.mocked(updateProfile);
+const eraseMyProfileMock = vi.mocked(eraseMyProfile);
 
 const maskedProfile: ProfileView = {
   id: '6f1f0f4e-2d6a-4c0f-9a5e-1a2b3c4d5e6f',
@@ -87,8 +90,11 @@ const revealedProfile: ProfileView = {
 beforeEach(() => {
   window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
   window.localStorage.clear();
+  window.sessionStorage.clear();
+  window.location.hash = '';
   fetchMyProfileMock.mockReset();
   updateProfileMock.mockReset();
+  eraseMyProfileMock.mockReset();
 });
 
 afterEach(() => {
@@ -160,5 +166,46 @@ describe('ProfilePage 页面态', () => {
     expect(await screen.findByText(/409 VERSION_CONFLICT/)).toBeTruthy();
     expect(screen.getByText(/服务端当前版本为 v5/)).toBeTruthy();
     expect(screen.getByRole('button', { name: '重新加载最新画像' })).toBeTruthy();
+  });
+});
+
+describe('ProfilePage 删除健康数据', () => {
+  it('危险区二次确认后调用删除接口，清理本地状态并回首页', async () => {
+    fetchMyProfileMock.mockResolvedValue(maskedProfile);
+    window.sessionStorage.setItem('fitpulse.track.session.v1', 'session-to-clear');
+    const receipt: ProfileErasureReceipt = {
+      receiptId: '5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b',
+      profileId: maskedProfile.id,
+      erased: true,
+      alreadyErased: false,
+      requestedAt: '2026-12-21T08:00:00.000Z',
+      completedAt: '2026-12-21T08:00:00.120Z',
+      scope: ['profile', 'plans', 'workout_sessions'],
+      deleted: {
+        profiles: 1,
+        plans: 1,
+        workoutSessions: 12,
+        workoutSetLogs: 96,
+        workoutSafetyEvents: 1,
+      },
+    };
+    eraseMyProfileMock.mockResolvedValue(receipt);
+
+    render(<ProfilePage />);
+    expect(await screen.findByRole('button', { name: '编辑画像' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '删除我的健康数据' }));
+    fireEvent.change(screen.getByLabelText('删除确认文案'), {
+      target: { value: ERASURE_CONFIRM_PHRASE },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+
+    await waitFor(() => expect(window.location.hash).toBe('#/health'));
+    expect(eraseMyProfileMock).toHaveBeenCalledWith(expect.any(String));
+    expect(window.localStorage.getItem('fitpulse.web.devUserId')).toBeNull();
+    expect(window.sessionStorage.getItem('fitpulse.track.session.v1')).toBeNull();
+    expect(window.sessionStorage.getItem('fitpulse.web.flash.v1')).toContain(
+      '5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b',
+    );
   });
 });

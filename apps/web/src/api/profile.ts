@@ -288,6 +288,29 @@ export interface ValidationErrorDetail {
   currentVersion?: number;
 }
 
+/** 画像删除回执（PRD F-11 / AC-10）：只含删除范围与行数，不含任何健康字段值 */
+export interface ProfileErasureReceipt {
+  /** 从未建档且无历史回执时为 null */
+  receiptId: string | null;
+  /** 被删除的画像 ID；从未建档时为 null */
+  profileId: string | null;
+  /** 本次是否实际执行了物理删除 */
+  erased: boolean;
+  /** 幂等重放或从未建档（上次已删除） */
+  alreadyErased: boolean;
+  /** 首次删除申请时间；重放时为原回执时间 */
+  requestedAt: string;
+  completedAt: string;
+  scope: string[];
+  deleted: {
+    profiles: number;
+    plans: number;
+    workoutSessions: number;
+    workoutSetLogs: number;
+    workoutSafetyEvents: number;
+  };
+}
+
 export const API_ERROR_CODES = [
   'VALIDATION_ERROR',
   'CONSENT_REQUIRED',
@@ -338,7 +361,7 @@ interface ErrorBody {
 }
 
 interface RequestOptions {
-  method: 'GET' | 'POST' | 'PATCH';
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   userId: string;
   body?: unknown;
   timeoutMs?: number;
@@ -459,6 +482,17 @@ export async function updateProfile(
     userId,
     body: input,
   });
+}
+
+/**
+ * 撤回授权并删除当前用户画像数据（PRD F-11）。
+ *
+ * 服务端物理删除画像并级联删除风险标记、访问审计、计划、训练会话与安全事件；
+ * 幂等：重复调用返回同一 `receiptId`（`erased=false`、`alreadyErased=true`），
+ * 从未建档也返回 200，前端按回执字段区分「本次删除」与「此前已删除」。
+ */
+export async function eraseMyProfile(userId: string): Promise<ProfileErasureReceipt> {
+  return request<ProfileErasureReceipt>('/api/v1/profiles/me', { method: 'DELETE', userId });
 }
 
 /** S3 视图类型守卫：`includeSensitive=false` 时是掩码视图，不含明文 */

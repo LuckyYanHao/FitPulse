@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ProfileApiError,
   createProfile,
+  eraseMyProfile,
   fetchMyProfile,
   updateProfile,
   type ProfileView,
@@ -226,6 +227,61 @@ describe('fetchMyProfile', () => {
 
     expect(error).toBeInstanceOf(ProfileApiError);
     expect((error as ProfileApiError).code).toBe('UNAUTHENTICATED');
+  });
+});
+
+describe('eraseMyProfile', () => {
+  const receipt = {
+    receiptId: '5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b',
+    profileId: '6f1f0f4e-2d6a-4c0f-9a5e-1a2b3c4d5e6f',
+    erased: true,
+    alreadyErased: false,
+    requestedAt: '2026-12-21T08:00:00.000Z',
+    completedAt: '2026-12-21T08:00:00.120Z',
+    scope: ['profile', 'plans', 'workout_sessions'],
+    deleted: {
+      profiles: 1,
+      plans: 1,
+      workoutSessions: 12,
+      workoutSetLogs: 96,
+      workoutSafetyEvents: 1,
+    },
+  };
+
+  it('DELETE /profiles/me 携带身份头并返回删除回执', async () => {
+    const mock = fetchMock().mockResolvedValue(jsonResponse(200, receipt));
+
+    const result = await eraseMyProfile(USER_ID);
+
+    const [url, init] = mock.mock.calls[0] ?? [];
+    expect(url).toBe('/api/v1/profiles/me');
+    expect(init?.method).toBe('DELETE');
+    expect(init?.body).toBeUndefined();
+    expect(init?.cache).toBe('no-store');
+    expect((init?.headers as Record<string, string>)['X-User-Id']).toBe(USER_ID);
+    expect(result.erased).toBe(true);
+    expect(result.receiptId).toBe(receipt.receiptId);
+  });
+
+  it('幂等重放保留 alreadyErased 与同一回执 ID', async () => {
+    fetchMock().mockResolvedValue(
+      jsonResponse(200, { ...receipt, erased: false, alreadyErased: true }),
+    );
+
+    const result = await eraseMyProfile(USER_ID);
+
+    expect(result.erased).toBe(false);
+    expect(result.alreadyErased).toBe(true);
+    expect(result.receiptId).toBe(receipt.receiptId);
+  });
+
+  it('401 映射为 UNAUTHENTICATED，不伪造删除成功', async () => {
+    fetchMock().mockResolvedValue(errorResponse(401, 'UNAUTHENTICATED'));
+
+    await expect(eraseMyProfile(USER_ID)).rejects.toMatchObject({
+      code: 'UNAUTHENTICATED',
+      status: 401,
+    });
   });
 });
 

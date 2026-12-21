@@ -241,6 +241,59 @@ export interface FinishResult {
   disclaimer: string;
 }
 
+/** 历史列表允许的已结束状态（进行中会话不在历史列表） */
+export type TrainingHistoryStatus = 'completed' | 'aborted' | 'skipped' | 'auto_closed';
+
+/** 历史摘要：不含疼痛/症状明细，详情复用 GET /training-sessions/{id} */
+export interface TrainingHistoryItem {
+  id: string;
+  startedAt: string;
+  endedAt: string | null;
+  planId: string;
+  planVersion: number;
+  weekIndex: number;
+  dayOfWeek: number;
+  sessionTitle: string;
+  sessionType: SessionType;
+  status: TrainingHistoryStatus;
+  completionRate: number | null;
+  plannedSets: number;
+  completedSets: number;
+  durationSec: number | null;
+  sessionRpe: number | null;
+  hasSafetyEvent: boolean;
+  effectiveLevel: SafetyLevel | null;
+  /** 所属计划已被重新生成替代（PRD HI-04，展示「旧计划 vX」） */
+  planSuperseded: boolean;
+}
+
+export interface TrainingHistoryFilters {
+  from: string | null;
+  to: string | null;
+  status: TrainingHistoryStatus | null;
+}
+
+/** keyset 游标分页：倒序 startedAt DESC, id DESC，不使用 offset */
+export interface TrainingHistoryPage {
+  items: TrainingHistoryItem[];
+  limit: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+  filters: TrainingHistoryFilters;
+  disclaimer: string;
+}
+
+export interface TrainingHistoryQuery {
+  /** 上一页返回的 nextCursor（不透明字符串） */
+  cursor?: string;
+  limit?: number;
+  /** 起始时间（含），ISO 8601 */
+  from?: string;
+  /** 结束时间（不含），ISO 8601 */
+  to?: string;
+  status?: TrainingHistoryStatus;
+}
+
 export interface WeeklySessionStat {
   weekStart: string;
   weekEnd: string;
@@ -521,6 +574,34 @@ export async function finishTrainingSession(
   return request<FinishResult>(
     `/api/v1/training-sessions/${encodeURIComponent(sessionId)}/finish`,
     { method: 'POST', userId, body: input, idempotencyKey },
+  );
+}
+
+/** 训练历史列表：keyset 游标分页，筛选 from/to/status 原样回传服务端 */
+export async function fetchTrainingHistory(
+  query: TrainingHistoryQuery,
+  userId: string,
+): Promise<TrainingHistoryPage> {
+  const search = new URLSearchParams();
+  if (query.cursor) {
+    search.set('cursor', query.cursor);
+  }
+  if (query.limit !== undefined) {
+    search.set('limit', String(query.limit));
+  }
+  if (query.from) {
+    search.set('from', query.from);
+  }
+  if (query.to) {
+    search.set('to', query.to);
+  }
+  if (query.status) {
+    search.set('status', query.status);
+  }
+  const suffix = search.toString();
+  return request<TrainingHistoryPage>(
+    `/api/v1/training-sessions/history${suffix ? `?${suffix}` : ''}`,
+    { method: 'GET', userId },
   );
 }
 

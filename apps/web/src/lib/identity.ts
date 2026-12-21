@@ -47,3 +47,12 @@ export function persistUserId(userId: string): void {
     // 忽略写入失败，调用方仍可在当前会话使用该值
   }
 }
+
+/** 清除本地开发态身份（删除健康数据后一并清理本地身份状态） */
+export function clearUserId(): void {
+  try {
+    globalThis.localStorage?.removeItem(STORAGE_KEY);
+  } catch {
+    // 忽略清理失败
+  }
+}

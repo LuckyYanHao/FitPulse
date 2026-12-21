@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createIdempotencyKey,
   fetchCurrentTrainingSession,
+  fetchTrainingHistory,
   fetchWeeklyStats,
   finishTrainingSession,
   recordTrainingSet,
@@ -414,5 +415,91 @@ describe('createIdempotencyKey', () => {
     const key = createIdempotencyKey('finish');
     expect(key).toMatch(/^[A-Za-z0-9._:-]{8,128}$/);
     expect(key.startsWith('finish-')).toBe(true);
+  });
+});
+
+describe('fetchTrainingHistory', () => {
+  const historyItem = {
+    id: SESSION_ID,
+    startedAt: '2026-12-20T02:00:00.000Z',
+    endedAt: '2026-12-20T02:30:00.000Z',
+    planId: PLAN_ID,
+    planVersion: 1,
+    weekIndex: 2,
+    dayOfWeek: 3,
+    sessionTitle: '全身力量 A',
+    sessionType: 'training',
+    status: 'aborted',
+    completionRate: 0.5,
+    plannedSets: 10,
+    completedSets: 5,
+    durationSec: 1800,
+    sessionRpe: 6,
+    hasSafetyEvent: true,
+    effectiveLevel: 'L2',
+    planSuperseded: false,
+  };
+
+  it('keyset 游标分页并原样传递 from/status 筛选', async () => {
+    const mock = fetchMock().mockResolvedValue(
+      jsonResponse(200, {
+        items: [historyItem],
+        limit: 20,
+        hasMore: true,
+        nextCursor: 'cursor-2',
+        filters: { from: '2026-11-01T00:00:00.000Z', to: null, status: 'aborted' },
+        disclaimer: '训练历史由服务端计算，不构成医疗诊断。',
+      }),
+    );
+
+    const page = await fetchTrainingHistory(
+      {
+        cursor: 'cursor-1',
+        limit: 20,
+        from: '2026-11-01T00:00:00.000Z',
+        status: 'aborted',
+      },
+      USER_ID,
+    );
+
+    const [rawUrl, init] = mock.mock.calls[0] ?? [];
+    const url = new URL(String(rawUrl), 'http://localhost');
+    expect(url.pathname).toBe('/api/v1/training-sessions/history');
+    expect(url.searchParams.get('cursor')).toBe('cursor-1');
+    expect(url.searchParams.get('limit')).toBe('20');
+    expect(url.searchParams.get('from')).toBe('2026-11-01T00:00:00.000Z');
+    expect(url.searchParams.get('status')).toBe('aborted');
+    expect(url.searchParams.get('to')).toBeNull();
+    expect(init?.method).toBe('GET');
+    expect(init?.cache).toBe('no-store');
+    expect((init?.headers as Record<string, string>)['X-User-Id']).toBe(USER_ID);
+    expect(page.nextCursor).toBe('cursor-2');
+    expect(page.items[0]?.status).toBe('aborted');
+    expect(page.items[0]?.hasSafetyEvent).toBe(true);
+  });
+
+  it('无筛选时不带多余查询参数，400 校验错误按 code 抛出', async () => {
+    const mock = fetchMock().mockResolvedValueOnce(
+      jsonResponse(200, {
+        items: [],
+        limit: 20,
+        hasMore: false,
+        nextCursor: null,
+        filters: { from: null, to: null, status: null },
+        disclaimer: '训练历史由服务端计算，不构成医疗诊断。',
+      }),
+    );
+
+    await fetchTrainingHistory({}, USER_ID);
+    expect(mock.mock.calls[0]?.[0]).toBe('/api/v1/training-sessions/history');
+
+    mock.mockResolvedValueOnce(
+      errorResponse(400, 'VALIDATION_ERROR', [{ field: 'cursor', message: '非法游标' }]),
+    );
+
+    await expect(fetchTrainingHistory({ cursor: 'bad' }, USER_ID)).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      status: 400,
+    });
   });
 });

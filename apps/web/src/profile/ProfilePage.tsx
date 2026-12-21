@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { ProfileView, RiskFlag } from '../api/profile';
+import type { ProfileErasureReceipt, ProfileView, RiskFlag } from '../api/profile';
 import { ProfileApiError, createProfile, fetchMyProfile, updateProfile } from '../api/profile';
-import { loadUserId, persistUserId } from '../lib/identity';
+import { setFlash } from '../lib/flash';
+import { formatDateTime } from '../lib/format';
+import { clearUserId, loadUserId, persistUserId } from '../lib/identity';
+import { clearStoredSessionId } from '../track/session-storage';
+import { DataDeletionCard } from './DataDeletionCard';
 import { ProfileForm } from './ProfileForm';
 import { ProfileSummary } from './ProfileSummary';
 import { IdentityBar, RiskNoticeDialog } from './ui';
@@ -263,6 +267,29 @@ export function ProfilePage() {
     setUserId(nextUserId);
   };
 
+  /**
+   * 删除成功：清理本地身份与画像状态、训练会话提示后回首页。
+   * 页面级画像数据、表单草稿与风险弹层在此一并清除；再次进入会按新身份重新建档，
+   * 重复删除仍由服务端幂等回执兜底。
+   */
+  const handleErased = (receipt: ProfileErasureReceipt) => {
+    clearStoredSessionId();
+    clearUserId();
+    setProfile(null);
+    setFormValues(null);
+    setServerErrors({});
+    setConflictVersion(null);
+    setRiskFlags(null);
+    setBanner(null);
+    setMode('loading');
+    setFlash(
+      `回执 ID：${receipt.receiptId ?? '—'} · 完成时间：${formatDateTime(receipt.completedAt)} · ` +
+        `已删除画像 ${receipt.deleted.profiles} 条、计划 ${receipt.deleted.plans} 条、` +
+        `训练会话 ${receipt.deleted.workoutSessions} 条。本地身份与画像状态已清理。`,
+    );
+    window.location.hash = '#/health';
+  };
+
   const summaryCompleteness = useMemo(
     () => (profile ? completenessFromProfile(profile) : null),
     [profile],
@@ -376,6 +403,8 @@ export function ProfilePage() {
           }}
         />
       ) : null}
+
+      {mode !== 'loading' ? <DataDeletionCard userId={userId} onErased={handleErased} /> : null}
 
       {riskFlags ? (
         <RiskNoticeDialog flags={riskFlags} onAcknowledge={() => setRiskFlags(null)} />
