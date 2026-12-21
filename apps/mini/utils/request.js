@@ -142,6 +142,62 @@ function getPlanById(planId) {
   return request('/api/v1/plans/' + encodeURIComponent(planId));
 }
 
+/**
+ * 训练执行与记录（R-TRACK-001，契约 2.1.0）。
+ * - 开始/结束带 Idempotency-Key；组记录与不适上报不带。
+ * - 训练记录属健康数据：响应禁止缓存，页面侧不持久化明文。
+ */
+function startTrainingSession(payload, idempotencyKey) {
+  const headers = {};
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
+  return request('/api/v1/training-sessions', {
+    method: 'POST',
+    data: payload,
+    headers: headers,
+    timeout: 8000,
+  });
+}
+
+/** 当前进行中的会话；无则 404（用于跨端续训与断点恢复） */
+function getCurrentTrainingSession() {
+  return request('/api/v1/training-sessions/current');
+}
+
+function getTrainingSession(sessionId) {
+  return request('/api/v1/training-sessions/' + encodeURIComponent(sessionId));
+}
+
+function recordTrainingSet(sessionId, payload) {
+  return request('/api/v1/training-sessions/' + encodeURIComponent(sessionId) + '/sets', {
+    method: 'POST',
+    data: payload,
+  });
+}
+
+function submitTrainingFeedback(sessionId, payload) {
+  return request('/api/v1/training-sessions/' + encodeURIComponent(sessionId) + '/feedback', {
+    method: 'POST',
+    data: payload,
+  });
+}
+
+function finishTrainingSession(sessionId, payload, idempotencyKey) {
+  return request('/api/v1/training-sessions/' + encodeURIComponent(sessionId) + '/finish', {
+    method: 'POST',
+    data: payload,
+    headers: { 'Idempotency-Key': idempotencyKey },
+    timeout: 8000,
+  });
+}
+
+/** 周训练统计（服务端按 Asia/Shanghai 自然周计算，端侧不做周切分） */
+function getWeeklyTrainingStats(weeks) {
+  const query = typeof weeks === 'number' ? '?weeks=' + weeks : '';
+  return request('/api/v1/training-stats/weekly' + query);
+}
+
 module.exports = {
   request: request,
   getHealth: getHealth,
@@ -154,4 +210,11 @@ module.exports = {
   generatePlan: generatePlan,
   getCurrentPlan: getCurrentPlan,
   getPlanById: getPlanById,
+  startTrainingSession: startTrainingSession,
+  getCurrentTrainingSession: getCurrentTrainingSession,
+  getTrainingSession: getTrainingSession,
+  recordTrainingSet: recordTrainingSet,
+  submitTrainingFeedback: submitTrainingFeedback,
+  finishTrainingSession: finishTrainingSession,
+  getWeeklyTrainingStats: getWeeklyTrainingStats,
 };

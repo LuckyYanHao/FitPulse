@@ -1,0 +1,355 @@
+<view class="container">
+  <!-- 读取中 -->
+  <block wx:if="{{status === 'loading'}}">
+    <view class="card">
+      <view class="title">正在读取训练会话…</view>
+      <text class="muted">训练记录禁止缓存；本次页面只展示服务端返回的最新状态。</text>
+    </view>
+  </block>
+
+  <!-- 读取失败 -->
+  <block wx:elif="{{status === 'error'}}">
+    <view class="card error-card">
+      <view class="title">{{errorTitle}}</view>
+      <text class="error-text">{{errorMessage}}</text>
+      <text wx:if="{{errorHint}}" class="muted error-hint">{{errorHint}}</text>
+      <button
+        wx:for="{{errorActions}}"
+        wx:key="key"
+        class="action-button action-button--{{item.kind}}"
+        data-action="{{item.key}}"
+        bindtap="onErrorAction"
+      >
+        {{item.label}}
+      </button>
+    </view>
+    <view class="disclaimer">
+      <text class="disclaimer__title">非医疗诊断提示</text>
+      <text class="disclaimer__text">{{disclaimer}}</text>
+    </view>
+  </block>
+
+  <!-- 训练执行 -->
+  <block wx:elif="{{status === 'ready'}}">
+    <view class="card session-hero">
+      <view class="session-hero__head">
+        <text class="session-hero__title">{{summary.title}}</text>
+        <text class="session-hero__type">{{summary.sessionTypeLabel}}</text>
+      </view>
+      <text class="muted">{{summary.weekText}} · 开始于 {{summary.startedAtText}}</text>
+
+      <view class="progress">
+        <view class="progress__bar">
+          <view class="progress__fill" style="width: {{progressPercent}}%"></view>
+        </view>
+        <view class="progress__meta">
+          <text class="progress__text">{{progressText}}</text>
+          <text class="progress__rate">{{progressPercent}}%</text>
+        </view>
+      </view>
+
+      <text wx:if="{{summary.staleNotice}}" class="stale-note">{{summary.staleNotice}}</text>
+      <text wx:if="{{summary.cooldownNotice}}" class="stale-note">{{summary.cooldownNotice}}</text>
+      <text wx:if="{{summary.recoveryNotice}}" class="stale-note">{{summary.recoveryNotice}}</text>
+    </view>
+
+    <!-- 提示条（L1 / 网络重试 / 替换被拒） -->
+    <view wx:if="{{notice.visible}}" class="notice notice--{{notice.kind}}">
+      <text class="notice__text">{{notice.text}}</text>
+      <text class="notice__close" bindtap="dismissNotice">知道了</text>
+    </view>
+
+    <!-- 组间休息倒计时（TM-02/TM-06/TM-08） -->
+    <view wx:if="{{rest.active}}" class="card rest-card">
+      <view class="rest-card__head">
+        <text class="rest-card__title">{{rest.ended ? '休息结束，请确认开始下一组' : '组间休息'}}</text>
+        <text class="rest-card__total">共 {{rest.totalText}}</text>
+      </view>
+      <view class="rest-card__time {{rest.ended ? 'rest-card__time--done' : ''}}">
+        {{rest.remainText}}
+      </view>
+      <view class="rest-card__actions">
+        <button class="rest-button" bindtap="skipRest">跳过休息</button>
+        <button class="rest-button" bindtap="extendRest">+15 秒</button>
+      </view>
+      <text class="muted rest-card__hint">
+        到点只提示、不自动开始下一组；切后台返回会按时间戳重算剩余。
+      </text>
+    </view>
+
+    <!-- 当前组 -->
+    <view wx:if="{{current}}" class="card current-card">
+      <view class="current-card__head">
+        <text class="current-card__set">{{current.setText}}</text>
+        <text wx:if="{{current.replaced}}" class="current-card__badge">已替换</text>
+      </view>
+      <view class="current-card__name">{{current.name}}</view>
+      <text wx:if="{{current.replaced}}" class="muted current-card__original">
+        原计划动作：{{current.originalName}}
+      </text>
+      <view class="chips">
+        <text class="chip">{{current.equipmentLabel}}</text>
+        <text class="chip">{{current.volumeText}}</text>
+        <text class="chip chip--brand">{{current.intensityText}}</text>
+        <text class="chip">{{current.restText}}</text>
+      </view>
+
+      <view wx:if="{{showLoadInput}}" class="field">
+        <text class="field__label">实际负荷（kg，选填）</text>
+        <input
+          class="field__input"
+          type="digit"
+          placeholder="如 12.5，徒手动作可不填"
+          value="{{loadValue}}"
+          bindinput="onLoadInput"
+        />
+      </view>
+
+      <view class="field">
+        <text class="field__label">本组 RPE（选填，1–10）</text>
+        <view class="rpe-chips">
+          <text
+            wx:for="{{rpeChips}}"
+            wx:key="value"
+            class="rpe-chip {{item.active ? 'rpe-chip--active' : ''}}"
+            data-value="{{item.value}}"
+            bindtap="selectSetRpe"
+          >
+            {{item.value}}
+          </text>
+        </view>
+        <text class="muted field__hint">RPE 6 ≈ 还能再做 4 次；10 = 力竭。</text>
+      </view>
+
+      <button class="primary-button complete-button" bindtap="completeSet">完成本组</button>
+      <view class="current-card__secondary">
+        <button class="ghost-button" bindtap="skipSet">跳过本组</button>
+        <button class="ghost-button" bindtap="skipExercise">跳过该动作</button>
+        <button
+          wx:if="{{current.hasAlternatives}}"
+          class="ghost-button"
+          bindtap="replaceExercise"
+        >
+          替换动作
+        </button>
+      </view>
+      <button wx:if="{{current.replaced}}" class="ghost-button" bindtap="cancelReplacement">
+        取消替换，恢复原动作
+      </button>
+      <text wx:if="{{current.hasAlternatives}}" class="muted current-card__hint">
+        替换只允许计划内替代动作，且由服务端按规则复核（同动作模式、器械不升档、强度不高于原动作）。
+      </text>
+    </view>
+
+    <!-- 全部组已记录 -->
+    <view wx:if="{{allDone}}" class="card done-card">
+      <view class="title">所有计划组已记录</view>
+      <text class="muted">请结束训练并打卡；未记录组会在结束后按「跳过」保存。</text>
+      <button class="primary-button" bindtap="onFinishEntry">结束训练并打卡</button>
+    </view>
+
+    <!-- 动作与组状态总览 -->
+    <view class="card">
+      <view class="section-title">动作与组状态</view>
+      <view wx:for="{{exercises}}" wx:key="key" class="exercise {{item.active ? 'exercise--active' : ''}}">
+        <view class="exercise__head">
+          <text class="exercise__name">{{item.name}}</text>
+          <text class="exercise__equipment">{{item.equipmentLabel}}</text>
+        </view>
+        <view class="chips">
+          <text class="chip">{{item.setsText}}</text>
+          <text class="chip">{{item.volumeText}}</text>
+          <text class="chip chip--brand">{{item.intensityText}}</text>
+          <text class="chip">{{item.restText}}</text>
+        </view>
+        <text wx:if="{{item.replacedName}}" class="exercise__replaced">
+          未开始组将按「{{item.replacedName}}」记录
+        </text>
+        <view class="set-chips">
+          <text
+            wx:for="{{item.chips}}"
+            wx:for-item="setChip"
+            wx:key="setIndex"
+            class="set-chip set-chip--{{setChip.state}}"
+          >
+            {{setChip.label}}{{setChip.mark ? ' ' + setChip.mark : ''}}
+          </text>
+        </view>
+      </view>
+    </view>
+
+    <view class="disclaimer">
+      <text class="disclaimer__title">非医疗诊断提示</text>
+      <text class="disclaimer__text">{{disclaimer}}</text>
+    </view>
+    <text class="muted copy-version">安全文案版本：{{safetyCopyVersion}}</text>
+    <view class="footer-space"></view>
+  </block>
+</view>
+
+<!-- 底部固定操作栏：不适入口常驻（FB-10） -->
+<view wx:if="{{status === 'ready'}}" class="footer">
+  <button class="footer-button footer-button--warn" bindtap="openFeedback">我不舒服</button>
+  <button class="footer-button footer-button--primary" bindtap="onFinishEntry">结束训练</button>
+</view>
+
+<!-- 不适上报表单 -->
+<view wx:if="{{feedback.visible}}" class="sheet-mask">
+  <view class="sheet">
+    <view class="sheet__title">上报不适</view>
+    <text class="muted sheet__hint">
+      请选择疼痛程度与部位，或勾选症状。系统会立即按安全规则处置，必要时停止本次训练。
+    </text>
+
+    <view class="field">
+      <text class="field__label">疼痛程度（0 = 无痛，10 = 最重）</text>
+      <view class="rpe-chips">
+        <text
+          wx:for="{{feedback.painChips}}"
+          wx:key="value"
+          class="rpe-chip {{item.active ? 'rpe-chip--active' : ''}}"
+          data-value="{{item.value}}"
+          bindtap="selectFeedbackPain"
+        >
+          {{item.label}}
+        </text>
+      </view>
+    </view>
+
+    <view class="field">
+      <text class="field__label">疼痛部位（选填）</text>
+      <view class="rpe-chips">
+        <text
+          wx:for="{{feedback.areaChips}}"
+          wx:key="value"
+          class="rpe-chip {{item.active ? 'rpe-chip--active' : ''}}"
+          data-value="{{item.value}}"
+          bindtap="selectFeedbackArea"
+        >
+          {{item.label}}
+        </text>
+      </view>
+    </view>
+
+    <view class="field">
+      <text class="field__label">不适症状（可多选）</text>
+      <view class="symptom-list">
+        <text
+          wx:for="{{feedback.symptomChips}}"
+          wx:key="value"
+          class="symptom-chip {{item.active ? 'symptom-chip--active' : ''}}"
+          data-value="{{item.value}}"
+          bindtap="toggleFeedbackSymptom"
+        >
+          {{item.label}}
+        </text>
+      </view>
+    </view>
+
+    <text wx:if="{{feedback.error}}" class="sheet__error">{{feedback.error}}</text>
+
+    <button class="primary-button" bindtap="submitFeedback" loading="{{feedback.submitting}}">
+      提交
+    </button>
+    <button class="ghost-button" bindtap="closeFeedback">取消</button>
+  </view>
+</view>
+
+<!-- 结束打卡表单（在线必填整体 RPE 与疼痛询问） -->
+<view wx:if="{{finish.visible}}" class="sheet-mask">
+  <view class="sheet sheet--tall">
+    <view class="sheet__title">结束训练并打卡</view>
+    <text wx:if="{{finish.missingHint}}" class="sheet__warn">{{finish.missingHint}}</text>
+
+    <view class="field">
+      <text class="field__label">整体 RPE（必填，1–10）</text>
+      <view class="rpe-chips">
+        <text
+          wx:for="{{finish.rpeChips}}"
+          wx:key="value"
+          class="rpe-chip {{item.active ? 'rpe-chip--active' : ''}}"
+          data-value="{{item.value}}"
+          bindtap="selectFinishRpe"
+        >
+          {{item.label}}
+        </text>
+      </view>
+    </view>
+
+    <view class="field">
+      <text class="field__label">本次疼痛（0 = 无痛）</text>
+      <view class="rpe-chips">
+        <text
+          wx:for="{{finish.painChips}}"
+          wx:key="value"
+          class="rpe-chip {{item.active ? 'rpe-chip--active' : ''}}"
+          data-value="{{item.value}}"
+          bindtap="selectFinishPain"
+        >
+          {{item.label}}
+        </text>
+      </view>
+    </view>
+
+    <view class="field">
+      <text class="field__label">疼痛部位（选填）</text>
+      <view class="rpe-chips">
+        <text
+          wx:for="{{finish.areaChips}}"
+          wx:key="value"
+          class="rpe-chip {{item.active ? 'rpe-chip--active' : ''}}"
+          data-value="{{item.value}}"
+          bindtap="selectFinishArea"
+        >
+          {{item.label}}
+        </text>
+      </view>
+    </view>
+
+    <view class="field">
+      <text class="field__label">异常症状（选填，可多选）</text>
+      <view class="symptom-list">
+        <text
+          wx:for="{{finish.symptomChips}}"
+          wx:key="value"
+          class="symptom-chip {{item.active ? 'symptom-chip--active' : ''}}"
+          data-value="{{item.value}}"
+          bindtap="toggleFinishSymptom"
+        >
+          {{item.label}}
+        </text>
+      </view>
+    </view>
+
+    <text wx:if="{{finish.error}}" class="sheet__error">{{finish.error}}</text>
+
+    <button class="primary-button" bindtap="submitFinish" loading="{{finish.submitting}}">
+      提交打卡
+    </button>
+    <button class="ghost-button" bindtap="closeFinish">继续训练</button>
+    <text class="muted sheet__hint">
+      提交后由服务端判定安全等级并计算完成度；命中红旗时不会生成打卡成功。
+    </text>
+  </view>
+</view>
+
+<!-- L3 全屏终止：不可关闭、无继续入口（PRD §9.6.1） -->
+<view wx:if="{{l3.visible}}" class="l3-mask">
+  <view class="l3-panel">
+    <view class="l3-title">{{l3.title}}</view>
+    <text class="l3-message">{{l3.message}}</text>
+    <text wx:if="{{l3.syncText}}" class="l3-sync">{{l3.syncText}}</text>
+    <view class="l3-actions">
+      <button
+        wx:if="{{l3.pendingSync}}"
+        class="l3-button l3-button--ghost"
+        bindtap="retrySafetySync"
+      >
+        重试同步安全事件
+      </button>
+      <button class="l3-button l3-button--primary" bindtap="viewStoppedResult">结束并查看记录</button>
+      <button class="l3-button l3-button--ghost" bindtap="exitToPlan">返回计划页</button>
+    </view>
+    <text class="l3-disclaimer">{{disclaimer}}</text>
+  </view>
+</view>

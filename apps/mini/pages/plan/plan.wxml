@@ -96,6 +96,87 @@
       </button>
     </view>
 
+    <!-- 开始训练：可开始与否只以服务端 startAllowed 为准（PRD VR-10） -->
+    <view wx:if="{{start.visible}}" class="card start-card">
+      <view class="start-head">
+        <text class="start-head__title">开始训练</text>
+        <text class="start-head__week">第 {{start.weekIndex}} 周</text>
+      </view>
+      <text wx:if="{{start.restHint}}" class="muted start-rest">{{start.restHint}}</text>
+
+      <scroll-view class="day-tabs" scroll-x>
+        <view
+          wx:for="{{start.dayOptions}}"
+          wx:key="key"
+          class="day-tab {{item.active ? 'day-tab--active' : ''}}"
+          data-day="{{item.dayOfWeek}}"
+          bindtap="selectStartDay"
+        >
+          <text class="day-tab__label">{{item.label}}</text>
+          <text class="day-tab__flag">{{item.flag}}</text>
+        </view>
+      </scroll-view>
+
+      <view class="start-selected">
+        <view class="start-selected__title">{{start.selectedTitle}}</view>
+        <view class="chips">
+          <text class="chip chip--brand">{{start.selectedTypeLabel}}</text>
+          <text class="chip">{{start.isToday ? '今天' : '非今日（按实际时间记录）'}}</text>
+          <text wx:if="{{start.selectedIsRecovery}}" class="chip">恢复训练（服务端裁剪）</text>
+        </view>
+      </view>
+
+      <!-- START_BLOCKED：按固定顺序展示全部阻断原因，端侧无绕过入口 -->
+      <view wx:if="{{start.blockItems.length > 0}}" class="block-list">
+        <view wx:for="{{start.blockItems}}" wx:key="code" class="block-item">
+          <text class="block-item__label">{{item.label}}</text>
+          <text class="block-item__text">{{item.message}}</text>
+          <text class="block-item__hint">{{item.hint}}</text>
+          <button
+            class="ghost-button"
+            data-action="{{item.action}}"
+            bindtap="onStartNoticeAction"
+          >
+            {{item.actionLabel}}
+          </button>
+        </view>
+      </view>
+
+      <!-- 服务端错误/冷却/进行中会话提示 -->
+      <view
+        wx:if="{{start.notice.visible}}"
+        class="start-notice start-notice--{{start.notice.kind}}"
+      >
+        <text class="start-notice__title">{{start.notice.title}}</text>
+        <text class="start-notice__text">{{start.notice.message}}</text>
+        <text wx:if="{{start.notice.hint}}" class="start-notice__hint">{{start.notice.hint}}</text>
+        <button
+          wx:for="{{start.notice.actions}}"
+          wx:key="key"
+          class="action-button action-button--{{item.kind}}"
+          data-action="{{item.key}}"
+          bindtap="onStartNoticeAction"
+        >
+          {{item.label}}
+        </button>
+      </view>
+
+      <button
+        class="primary-button start-button"
+        bindtap="startTraining"
+        loading="{{start.starting}}"
+        disabled="{{start.disabled}}"
+      >
+        {{start.startText}}
+      </button>
+      <text wx:if="{{start.disabled && start.disabledReason}}" class="start-disabled">
+        已禁用：{{start.disabledReason}}
+      </text>
+      <text class="muted start-hint">
+        训练中可逐组记录并随时上报不适；安全等级、冷却窗口与完成度全部由服务端判定。
+      </text>
+    </view>
+
     <view class="card hero">
       <view class="hero__badge">{{plan.badgeText}}</view>
       <view class="title">{{plan.goalLabel}} · {{plan.cycleText}}</view>
@@ -285,4 +366,31 @@
 <view wx:if="{{status === 'plan'}}" class="footer">
   <button class="footer-button" bindtap="loadCurrentPlan" loading="{{generating}}">刷新计划</button>
   <button class="footer-button footer-button--primary" bindtap="goProfileResult">查看我的画像</button>
+</view>
+
+<!-- 24–72h 安全确认（N-03）：全屏、默认不勾选，取消不发请求 -->
+<view wx:if="{{start.ack.required}}" class="ack-mask">
+  <view class="ack-panel">
+    <view class="ack-title">安全确认</view>
+    <text class="ack-text">{{start.ack.text}}</text>
+    <text wx:if="{{start.ack.eventAt}}" class="ack-meta">
+      最近一次安全事件时间：{{start.ack.eventAt}}
+    </text>
+    <view
+      class="ack-check {{start.ack.checked ? 'ack-check--on' : ''}}"
+      bindtap="toggleSafetyAck"
+    >
+      <view class="ack-check__box">{{start.ack.checked ? '✓' : ''}}</view>
+      <text class="ack-check__text">我已了解风险，确认开始低强度训练</text>
+    </view>
+    <button
+      class="primary-button ack-confirm"
+      bindtap="startTraining"
+      disabled="{{!start.ack.checked}}"
+      loading="{{start.starting}}"
+    >
+      确认并开始训练
+    </button>
+    <button class="ghost-button" bindtap="cancelSafetyAck">取消</button>
+  </view>
 </view>
