@@ -4,9 +4,11 @@
  *
  * - 端侧只上报执行事实：组记录、不适反馈、打卡；完成度、安全等级由服务端计算，端侧不复算。
  * - 错误统一按 `error.code` 分支，不解析 message；`details` 里的原因码用于安全引导。
+ * - 身份统一由客户端附加 `Authorization: Bearer`，401 自动续期一次。
  * - 训练记录含健康数据，请求固定 `cache: 'no-store'`，响应不落地缓存。
  */
 
+import { ApiRequestError, apiRequest } from './client';
 import type { Equipment, ExercisePattern, PlanIntensity } from './plan';
 import type { Goal, ValidationErrorDetail } from './profile';
 
@@ -387,17 +389,7 @@ export class TrackApiError extends Error {
   }
 }
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
 const DEFAULT_TIMEOUT_MS = 10_000;
-
-interface ErrorBody {
-  error?: {
-    code?: string;
-    message?: string;
-    details?: TrackErrorDetail[];
-    requestId?: string;
-  };
-}
 
 interface RequestOptions {
   method: 'GET' | 'POST';
@@ -411,10 +403,6 @@ function isTrackApiErrorCode(value: string): value is TrackApiErrorCode {
   return (TRACK_ERROR_CODES as readonly string[]).includes(value);
 }
 
-function createRequestId(): string {
-  return `web-track-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
 const STATUS_FALLBACK_CODE: Record<number, TrackApiErrorCode> = {
   400: 'VALIDATION_ERROR',
   401: 'UNAUTHENTICATED',
@@ -425,79 +413,42 @@ const STATUS_FALLBACK_CODE: Record<number, TrackApiErrorCode> = {
   500: 'INTERNAL_ERROR',
 };
 
-function toApiError(
-  status: number,
-  payload: unknown,
-  headerRequestId: string | null,
-): TrackApiError {
-  const body = (payload ?? {}) as ErrorBody;
-  const rawCode = body.error?.code ?? '';
-  const code: TrackErrorCode = isTrackApiErrorCode(rawCode)
-    ? rawCode
-    : (STATUS_FALLBACK_CODE[status] ?? 'UNKNOWN_ERROR');
-  return new TrackApiError(code, body.error?.message ?? '训练记录服务返回错误', {
-    status,
-    details: body.error?.details ?? [],
-    requestId: body.error?.requestId ?? headerRequestId,
+function toTrackApiError(error: unknown): TrackApiError {
+  if (!(error instanceof ApiRequestError)) {
+    return new TrackApiError('UNKNOWN_ERROR', '发生未知错误，请稍后重试');
+  }
+  if (error.code === 'TIMEOUT') {
+    return new TrackApiError('TIMEOUT', '训练记录请求超时，请检查网络后重试', {
+      requestId: error.requestId,
+    });
+  }
+  if (error.code === 'NETWORK_ERROR') {
+    return new TrackApiError('NETWORK_ERROR', `无法访问训练记录服务：${error.message}`, {
+      requestId: error.requestId,
+    });
+  }
+  const code: TrackErrorCode = isTrackApiErrorCode(error.code)
+    ? error.code
+    : (STATUS_FALLBACK_CODE[error.status] ?? 'UNKNOWN_ERROR');
+  return new TrackApiError(code, error.message || '训练记录服务返回错误', {
+    status: error.status,
+    details: error.details,
+    requestId: error.requestId,
   });
 }
 
 async function request<T>(path: string, options: RequestOptions): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-User-Id': options.userId,
-    'X-Request-Id': createRequestId(),
-  };
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json; charset=utf-8';
-  }
-  if (options.idempotencyKey) {
-    headers['Idempotency-Key'] = options.idempotencyKey;
-  }
-
   try {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
+    return await apiRequest<T>(path, {
       method: options.method,
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      cache: 'no-store',
-      signal: controller.signal,
+      body: options.body,
+      timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      requestIdPrefix: 'web-track',
+      devUserId: options.userId,
+      headers: options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : undefined,
     });
-
-    const raw = await response.text();
-    let payload: unknown = null;
-    if (raw) {
-      try {
-        payload = JSON.parse(raw) as unknown;
-      } catch {
-        payload = null;
-      }
-    }
-
-    if (!response.ok) {
-      throw toApiError(response.status, payload, response.headers.get('x-request-id'));
-    }
-    if (payload === null) {
-      throw new TrackApiError('UNKNOWN_ERROR', '服务响应为空或不是合法 JSON', {
-        status: response.status,
-      });
-    }
-    return payload as T;
   } catch (error) {
-    if (error instanceof TrackApiError) {
-      throw error;
-    }
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new TrackApiError('TIMEOUT', '训练记录请求超时，请检查网络后重试');
-    }
-    throw new TrackApiError(
-      'NETWORK_ERROR',
-      `无法访问训练记录服务：${error instanceof Error ? error.message : '未知网络错误'}`,
-    );
-  } finally {
-    clearTimeout(timer);
+    throw toTrackApiError(error);
   }
 }
 
@@ -536,10 +487,10 @@ export async function fetchTrainingSession(
   sessionId: string,
   userId: string,
 ): Promise<TrainingSession> {
-  return request<TrainingSession>(
-    `/api/v1/training-sessions/${encodeURIComponent(sessionId)}`,
-    { method: 'GET', userId },
-  );
+  return request<TrainingSession>(`/api/v1/training-sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'GET',
+    userId,
+  });
 }
 
 /** 记录一组：按 exerciseIndex + setIndex 幂等覆盖 */

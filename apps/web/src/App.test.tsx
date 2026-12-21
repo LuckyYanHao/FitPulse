@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as HealthApiModule from './api/health';
 import { fetchHealthSnapshot } from './api/health';
 import App from './App';
+import { AuthProvider } from './auth/AuthProvider';
 
 vi.mock('./api/health', async () => {
   const actual = await vi.importActual<typeof HealthApiModule>('./api/health');
@@ -19,6 +20,7 @@ afterEach(() => {
   cleanup();
   fetchHealthMock.mockReset();
   window.location.hash = '';
+  window.localStorage.clear();
 });
 
 describe('App 页面骨架', () => {
@@ -48,7 +50,11 @@ describe('App 页面骨架', () => {
       fetchedAt: '2026-12-21T08:00:00.000Z',
     });
 
-    render(<App />);
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>,
+    );
 
     const headings = await screen.findAllByRole('heading', { level: 1 });
     expect(headings).toHaveLength(1);
@@ -64,7 +70,11 @@ describe('App 页面骨架', () => {
       fetchedAt: '2026-12-21T08:00:00.000Z',
     });
 
-    render(<App />);
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>,
+    );
 
     const nav = screen.getByRole('navigation', { name: '主导航' });
     expect(nav.className).toContain('tabs');

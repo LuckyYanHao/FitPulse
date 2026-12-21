@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchCurrentPlan, fetchPlanById, generatePlan, type GeneratedPlan } from './plan';
 
 const USER_ID = '22222222-2222-4222-8222-222222222222';
@@ -66,6 +66,18 @@ function fetchMock() {
   return mock;
 }
 
+beforeEach(() => {
+  const store = new Map<string, string>([
+    ['fitpulse:auth:access-token', 'test-access-token'],
+    ['fitpulse:auth:refresh-token', 'test-refresh-token'],
+  ]);
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  });
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -85,7 +97,7 @@ describe('generatePlan', () => {
     expect(JSON.parse(String(init?.body))).toEqual({ profileVersion: 3 });
 
     const headers = init?.headers as Record<string, string>;
-    expect(headers['X-User-Id']).toBe(USER_ID);
+    expect(headers.Authorization).toBe('Bearer test-access-token');
     expect(headers['X-Request-Id']).toMatch(/^web-plan-[a-z0-9-]+$/);
     expect(headers['Content-Type']).toContain('application/json');
   });
@@ -115,7 +127,7 @@ describe('generatePlan', () => {
 });
 
 describe('fetchCurrentPlan', () => {
-  it('GET 当前计划并携带 X-User-Id / X-Request-Id', async () => {
+  it('GET 当前计划并携带 Authorization / X-Request-Id', async () => {
     const mock = fetchMock().mockResolvedValue(jsonResponse(200, planFixture()));
 
     await fetchCurrentPlan(USER_ID);
@@ -126,7 +138,7 @@ describe('fetchCurrentPlan', () => {
     expect(init?.body).toBeUndefined();
     expect(init?.cache).toBe('no-store');
     const headers = init?.headers as Record<string, string>;
-    expect(headers['X-User-Id']).toBe(USER_ID);
+    expect(headers.Authorization).toBe('Bearer test-access-token');
     expect(headers['X-Request-Id']).toMatch(/^web-plan-/);
   });
 
@@ -158,6 +170,8 @@ describe('fetchPlanById', () => {
     const [url, init] = mock.mock.calls[0] ?? [];
     expect(url).toBe(`/api/v1/plans/${PLAN_ID}`);
     expect(init?.method).toBe('GET');
-    expect((init?.headers as Record<string, string>)['X-User-Id']).toBe(USER_ID);
+    expect((init?.headers as Record<string, string>).Authorization).toBe(
+      'Bearer test-access-token',
+    );
   });
 });

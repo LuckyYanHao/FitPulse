@@ -1,12 +1,20 @@
 /**
- * 开发态身份（ADR-001 D4 过渡方案）。
+ * 开发态身份（ADR-001 D4 过渡方案，R-USER-001 起仅作本地联调兜底）。
  *
- * 账户体系尚未落地，画像接口以 `X-User-Id` 请求头识别用户。Web 端把开发身份
- * 保存在 localStorage，仅用于本地联调；接入真实登录后由登录态替换本模块。
- * 注意：这里只生成随机 UUID，不关联任何真实身份或健康数据。
+ * - 登录后 `loadUserId` 优先返回当前账号 ID，页面无需感知身份来源；
+ * - 仅在 DEV 且显式设置 `VITE_ENABLE_DEV_IDENTITY=true` 时渲染开发态身份栏并发送 `X-User-Id`；
+ * - 生产构建只使用 `Authorization: Bearer`，不再依赖 `X-User-Id`。
  */
 
+import { getStoredUser } from '../auth/token-storage';
+
 const STORAGE_KEY = 'fitpulse.web.devUserId';
+
+/** 开发态身份必须同时满足「DEV 构建」与「显式开关」，避免误带到生产 */
+export function isDevIdentityEnabled(): boolean {
+  return Boolean(import.meta.env.DEV) && import.meta.env.VITE_ENABLE_DEV_IDENTITY === 'true';
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isValidUserId(value: string): boolean {
@@ -27,6 +35,10 @@ export function generateUserId(): string {
 }
 
 export function loadUserId(): string {
+  const sessionUser = getStoredUser();
+  if (sessionUser?.id) {
+    return sessionUser.id.toLowerCase();
+  }
   try {
     const stored = globalThis.localStorage?.getItem(STORAGE_KEY) ?? '';
     if (isValidUserId(stored)) {

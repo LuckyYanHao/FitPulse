@@ -2,10 +2,12 @@
  * 健康画像 API 客户端。
  * 契约：docs/tech/R-PROFILE-001-profile-api.openapi.yaml（前端不修改契约，仅按 code 分支）。
  *
- * - 身份：开发态通过 `X-User-Id` 请求头传递（ADR-001 D4），登录态落地后替换。
+ * - 身份：统一客户端附加 `Authorization: Bearer`，401 自动单飞刷新并续传一次。
  * - 错误：统一 `ErrorResponse`，前端只消费 `error.code` / `error.details`，不解析 message 文案。
  * - 健康数据禁止缓存，请求固定 `cache: 'no-store'`。
  */
+
+import { ApiRequestError, apiRequest } from './client';
 
 export const GOALS = [
   'fat_loss',
@@ -348,18 +350,6 @@ export class ProfileApiError extends Error {
   }
 }
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
-const DEFAULT_TIMEOUT_MS = 10_000;
-
-interface ErrorBody {
-  error?: {
-    code?: string;
-    message?: string;
-    details?: ValidationErrorDetail[];
-    requestId?: string;
-  };
-}
-
 interface RequestOptions {
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   userId: string;
@@ -371,10 +361,6 @@ function isApiErrorCode(value: string): value is ApiErrorCode {
   return (API_ERROR_CODES as readonly string[]).includes(value);
 }
 
-function createRequestId(): string {
-  return `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
 const STATUS_FALLBACK_CODE: Record<number, ApiErrorCode> = {
   400: 'VALIDATION_ERROR',
   401: 'UNAUTHENTICATED',
@@ -384,77 +370,42 @@ const STATUS_FALLBACK_CODE: Record<number, ApiErrorCode> = {
   500: 'INTERNAL_ERROR',
 };
 
-async function request<T>(path: string, options: RequestOptions): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-User-Id': options.userId,
-    'X-Request-Id': createRequestId(),
-  };
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json; charset=utf-8';
+function toProfileApiError(error: unknown): ProfileApiError {
+  if (!(error instanceof ApiRequestError)) {
+    return new ProfileApiError('UNKNOWN_ERROR', '发生未知错误，请稍后重试');
   }
-
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      method: options.method,
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      cache: 'no-store',
-      signal: controller.signal,
+  if (error.code === 'TIMEOUT') {
+    return new ProfileApiError('TIMEOUT', '请求超时，请检查网络后重试', {
+      requestId: error.requestId,
     });
-
-    const raw = await response.text();
-    let payload: unknown = null;
-    if (raw) {
-      try {
-        payload = JSON.parse(raw) as unknown;
-      } catch {
-        payload = null;
-      }
-    }
-
-    if (!response.ok) {
-      throw toApiError(response.status, payload, response.headers.get('x-request-id'));
-    }
-    if (payload === null) {
-      throw new ProfileApiError('UNKNOWN_ERROR', '服务响应为空或不是合法 JSON', {
-        status: response.status,
-      });
-    }
-    return payload as T;
-  } catch (error) {
-    if (error instanceof ProfileApiError) {
-      throw error;
-    }
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new ProfileApiError('TIMEOUT', '请求超时，请检查网络后重试');
-    }
-    throw new ProfileApiError(
-      'NETWORK_ERROR',
-      `无法访问画像服务：${error instanceof Error ? error.message : '未知网络错误'}`,
-    );
-  } finally {
-    clearTimeout(timer);
   }
+  if (error.code === 'NETWORK_ERROR') {
+    return new ProfileApiError('NETWORK_ERROR', `无法访问画像服务：${error.message}`, {
+      requestId: error.requestId,
+    });
+  }
+  const code: ProfileErrorCode = isApiErrorCode(error.code)
+    ? error.code
+    : (STATUS_FALLBACK_CODE[error.status] ?? 'UNKNOWN_ERROR');
+  return new ProfileApiError(code, error.message || '画像服务返回错误', {
+    status: error.status,
+    details: error.details,
+    requestId: error.requestId,
+  });
 }
 
-function toApiError(
-  status: number,
-  payload: unknown,
-  headerRequestId: string | null,
-): ProfileApiError {
-  const body = (payload ?? {}) as ErrorBody;
-  const rawCode = body.error?.code ?? '';
-  const code: ProfileErrorCode = isApiErrorCode(rawCode)
-    ? rawCode
-    : (STATUS_FALLBACK_CODE[status] ?? 'UNKNOWN_ERROR');
-  return new ProfileApiError(code, body.error?.message ?? '画像服务返回错误', {
-    status,
-    details: body.error?.details ?? [],
-    requestId: body.error?.requestId ?? headerRequestId,
-  });
+async function request<T>(path: string, options: RequestOptions): Promise<T> {
+  try {
+    return await apiRequest<T>(path, {
+      method: options.method,
+      body: options.body,
+      timeoutMs: options.timeoutMs,
+      requestIdPrefix: 'web',
+      devUserId: options.userId,
+    });
+  } catch (error) {
+    throw toProfileApiError(error);
+  }
 }
 
 export async function createProfile(

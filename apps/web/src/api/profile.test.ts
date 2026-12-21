@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ProfileApiError,
   createProfile,
@@ -90,12 +90,24 @@ function fetchMock() {
   return mock;
 }
 
+beforeEach(() => {
+  const store = new Map<string, string>([
+    ['fitpulse:auth:access-token', 'test-access-token'],
+    ['fitpulse:auth:refresh-token', 'test-refresh-token'],
+  ]);
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  });
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('createProfile', () => {
-  it('携带 X-User-Id 提交 POST，并返回画像', async () => {
+  it('携带 Authorization 提交 POST，并返回画像', async () => {
     const mock = fetchMock().mockResolvedValue(jsonResponse(201, profileFixture()));
 
     const input = {
@@ -114,7 +126,9 @@ describe('createProfile', () => {
     const [url, init] = mock.mock.calls[0] ?? [];
     expect(url).toBe('/api/v1/profiles');
     expect(init?.method).toBe('POST');
-    expect((init?.headers as Record<string, string>)['X-User-Id']).toBe(USER_ID);
+    expect((init?.headers as Record<string, string>).Authorization).toBe(
+      'Bearer test-access-token',
+    );
     expect(JSON.parse(String(init?.body))).toMatchObject({
       goal: 'fat_loss',
       goalCycleWeeks: 8,
@@ -258,7 +272,9 @@ describe('eraseMyProfile', () => {
     expect(init?.method).toBe('DELETE');
     expect(init?.body).toBeUndefined();
     expect(init?.cache).toBe('no-store');
-    expect((init?.headers as Record<string, string>)['X-User-Id']).toBe(USER_ID);
+    expect((init?.headers as Record<string, string>).Authorization).toBe(
+      'Bearer test-access-token',
+    );
     expect(result.erased).toBe(true);
     expect(result.receiptId).toBe(receipt.receiptId);
   });

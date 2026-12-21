@@ -1,4 +1,14 @@
 import { useEffect, useState } from 'react';
+import { useAuth } from './auth/AuthProvider';
+import { LoginPage } from './auth/LoginPage';
+import {
+  hashPath,
+  isProtectedPath,
+  navigateAfterLogin,
+  navigateToLogin,
+  readRedirectFromHash,
+  redirectToLogin,
+} from './auth/navigation';
 import { HealthDashboard } from './health/HealthDashboard';
 import { takeFlash } from './lib/flash';
 import { PlanPage } from './plan/PlanPage';
@@ -6,7 +16,7 @@ import { ProfilePage } from './profile/ProfilePage';
 import { HistoryPage } from './track/HistoryPage';
 import { TrainingPage } from './track/TrainingPage';
 
-type Route = 'health' | 'profile' | 'plan' | 'training' | 'history';
+type Route = 'health' | 'login' | 'profile' | 'plan' | 'training' | 'history';
 
 interface NavItem {
   route: Route;
@@ -25,27 +35,36 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 function resolveRoute(hash: string): Route {
-  const path = hash.replace(/^#\/?/, '').toLowerCase();
-  if (path.startsWith('profile')) {
+  const path = hashPath(hash);
+  if (path === '/login') {
+    return 'login';
+  }
+  if (path.startsWith('/profile')) {
     return 'profile';
   }
-  if (path.startsWith('plan')) {
+  if (path.startsWith('/plan')) {
     return 'plan';
   }
-  if (path.startsWith('history')) {
+  if (path.startsWith('/history')) {
     return 'history';
   }
-  if (path.startsWith('training')) {
+  if (path.startsWith('/training')) {
     return 'training';
   }
   return 'health';
 }
 
+function routePath(route: Route): string {
+  return route === 'health' ? '/health' : `/${route}`;
+}
+
 export default function App() {
+  const { user, authenticated, logout } = useAuth();
   const [route, setRoute] = useState<Route>(() =>
     resolveRoute(typeof window === 'undefined' ? '' : window.location.hash),
   );
   const [flash, setFlash] = useState<string | null>(() => takeFlash());
+  const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
     const handleHashChange = () => {
@@ -55,6 +74,55 @@ export default function App() {
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
+
+  const guarded = isProtectedPath(routePath(route));
+
+  // 未登录访问受保护页面：跳登录并携带站内回跳路径（主动退出时不保留回跳）
+  useEffect(() => {
+    if (guarded && !authenticated && !loggingOut) {
+      redirectToLogin(routePath(route));
+    }
+  }, [guarded, authenticated, loggingOut, route]);
+
+  // 已登录仍停留在登录页：直接回跳（redirect 仅接受站内白名单路径）
+  useEffect(() => {
+    if (route !== 'login' || !authenticated) {
+      return;
+    }
+    // 登录成功后 LoginPage 已改写 hash 时不要覆盖其回跳目标
+    const hash = window.location.hash;
+    if (hashPath(hash) !== '/login') {
+      return;
+    }
+    navigateAfterLogin(readRedirectFromHash(hash));
+  }, [route, authenticated]);
+
+  const handleLogout = async () => {
+    if (loggingOut) {
+      return;
+    }
+    setLoggingOut(true);
+    try {
+      await logout();
+    } catch {
+      // 登出接口失败时本地令牌已在 finally 中清理，不阻塞回到登录页
+    } finally {
+      navigateToLogin();
+      setLoggingOut(false);
+    }
+  };
+
+  if (guarded && !authenticated) {
+    return (
+      <div className="page">
+        <main className="content" aria-live="polite">
+          <section className="card">
+            <p className="muted">登录状态已失效，正在跳转到登录页…</p>
+          </section>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="page">
@@ -70,7 +138,24 @@ export default function App() {
               <p className="brand__tagline">个性化健康画像 · 智能训练计划</p>
             </div>
           </div>
-          <span className="stage-tag">阶段 1 · MVP</span>
+          <div className="masthead__actions">
+            {authenticated ? (
+              <div className="account">
+                <span className="account__email" title={user?.email ?? '当前账号'}>
+                  {user?.email ?? '当前账号'}
+                </span>
+                <button
+                  type="button"
+                  className="button button--ghost account__logout"
+                  onClick={() => void handleLogout()}
+                  disabled={loggingOut}
+                >
+                  {loggingOut ? '正在退出…' : '退出'}
+                </button>
+              </div>
+            ) : null}
+            <span className="stage-tag">阶段 1 · MVP</span>
+          </div>
         </div>
 
         <nav className="tabs" aria-label="主导航">
@@ -105,6 +190,7 @@ export default function App() {
             </div>
           </div>
         ) : null}
+        {route === 'login' ? <LoginPage /> : null}
         {route === 'profile' ? <ProfilePage /> : null}
         {route === 'plan' ? <PlanPage /> : null}
         {route === 'training' ? <TrainingPage /> : null}

@@ -1,3 +1,5 @@
+import { getAccessToken } from '../auth/token-storage';
+
 export type DependencyStatus = 'up' | 'down';
 
 export interface DependencyCheck {
@@ -38,9 +40,14 @@ interface JsonResponse<T> {
 async function getJson<T>(path: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<JsonResponse<T>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const accessToken = getAccessToken();
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
   try {
     const response = await fetch(`${API_BASE_URL}${path}`, {
-      headers: { Accept: 'application/json' },
+      headers,
       signal: controller.signal,
     });
     const data = (await response.json()) as T;

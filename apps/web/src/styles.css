@@ -3020,10 +3020,153 @@ a.button--ghost:hover {
   margin-top: 14px;
 }
 
+/* ------------------------------------------------------- 登录态与账号（R-USER-001） */
+
+.masthead__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 4px 5px 4px 14px;
+  border: 1px solid rgba(15, 118, 110, 0.22);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.account__email {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--brand);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account__logout {
+  padding: 6px 13px;
+  font-size: 0.8rem;
+}
+
+.auth-shell {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 32px;
+}
+
+.auth-card {
+  width: min(440px, 100%);
+  padding: 30px 28px 26px;
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--brand);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.auth-eyebrow {
+  margin: 0 0 6px;
+  color: var(--brand);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.auth-card h1 {
+  margin: 0 0 8px;
+  font-size: 1.5rem;
+  letter-spacing: -0.01em;
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 18px 0 20px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+}
+
+.auth-tab {
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--brand);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.auth-tab.is-active {
+  background: var(--brand);
+  color: #f0fdfa;
+  box-shadow: 0 10px 20px -14px rgba(15, 118, 110, 0.95);
+}
+
+.auth-tab:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.auth-error {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+  color: #7f1d1d;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.auth-submit {
+  width: 100%;
+  margin-top: 2px;
+  padding: 12px 16px;
+}
+
+.auth-footnote {
+  margin: 14px 0 0;
+  text-align: center;
+  font-size: 0.8rem;
+}
+
 @media (max-width: 560px) {
   .history-filters .field,
   .danger-zone__head .button {
     width: 100%;
     min-width: 0;
+  }
+
+  .masthead__actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .account__email {
+    max-width: 148px;
+  }
+
+  .auth-card {
+    padding: 24px 18px 22px;
   }
 }

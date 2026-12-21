@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { RiskFlag } from '../api/profile';
-import { generateUserId, isValidUserId } from '../lib/identity';
+import { generateUserId, isDevIdentityEnabled, isValidUserId } from '../lib/identity';
 import { DISCLAIMER_TEXT, RISK_SEVERITY_LABELS, SENSITIVE_CONSENT_POINTS } from './constants';
 
 /** 通用弹层：不响应点击遮罩关闭，避免高危告知被误关 */
@@ -141,11 +141,11 @@ export function Disclaimer({ text = DISCLAIMER_TEXT }: { text?: string }) {
 }
 
 /**
- * 开发态身份输入（过渡方案）：画像接口依赖 `X-User-Id`。
+ * 开发态身份输入（过渡方案）：仅本地联调时用 `X-User-Id` 切换身份。
  *
- * - 仅开发构建渲染（生产构建不出现，避免占用首屏）；
+ * - 仅 `DEV` 且显式设置 `VITE_ENABLE_DEV_IDENTITY=true` 时渲染；
  * - 默认折叠，只在需要切换身份时展开；
- * - 接入真实登录后移除本组件，改为读取登录态中的 userId。
+ * - 真实登录态下由 `Authorization: Bearer` 识别用户，本组件仅本地联调使用。
  */
 export function IdentityBar({
   userId,
@@ -161,7 +161,7 @@ export function IdentityBar({
     setDraft(userId);
   }, [userId]);
 
-  if (!import.meta.env.DEV) {
+  if (!isDevIdentityEnabled()) {
     return null;
   }
 
@@ -186,13 +186,12 @@ export function IdentityBar({
     <details className="identity" aria-label="开发态身份">
       <summary className="identity__summary">
         <strong>开发态身份</strong>
-        <span className="muted">
-          仅开发环境可见 · 当前 {userId.slice(0, 8)}…
-        </span>
+        <span className="muted">仅开发环境可见 · 当前 {userId.slice(0, 8)}…</span>
       </summary>
       <div className="identity__body">
         <p className="muted">
-          通过 <code>X-User-Id</code> 请求头识别用户；接入登录后将由登录态替换。
+          真实登录态使用 <code>Authorization: Bearer</code>；此处仅在开发环境切换
+          <code>X-User-Id</code> 以便本地联调。
         </p>
         <div className="identity__row">
           <input

@@ -5,18 +5,16 @@
  * - 生成：POST /api/v1/plans，请求体仅 `{ profileVersion }`；健康/风险/同意字段由服务端读取画像。
  * - 当前计划：GET /api/v1/plans/current（无 active 计划返回 404 NOT_FOUND）。
  * - 计划详情：GET /api/v1/plans/{planId}（owner 校验，非本人同样 404）。
- * - 身份与追踪：`X-User-Id`（ADR-001 D4 过渡方案）与 `X-Request-Id`。
+ * - 身份与追踪：统一客户端附加 `Authorization: Bearer` 与 `X-Request-Id`，401 自动续期一次。
  * - 健康相关响应禁止缓存，请求固定 `cache: 'no-store'`。
  */
 
+import { ApiRequestError, apiRequest } from './client';
 import type { Goal, ValidationErrorDetail } from './profile';
 
 export type PlanStatus = 'active' | 'superseded';
 /** 执行准入阻断码（R-PLAN-001 v1.4）：端侧只按码引导，不解析文案 */
-export type StartBlockReason =
-  | 'MEDICAL_CLEARANCE_REQUIRED'
-  | 'PROFILE_CHANGED'
-  | 'RULESET_CHANGED';
+export type StartBlockReason = 'MEDICAL_CLEARANCE_REQUIRED' | 'PROFILE_CHANGED' | 'RULESET_CHANGED';
 export type PlanGenerator = 'llm' | 'rule_baseline';
 export type PlanPhase = 'adaptation' | 'accumulation' | 'deload';
 export type SessionType = 'training' | 'active_recovery';
@@ -171,19 +169,9 @@ export class PlanApiError extends Error {
   }
 }
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
 const READ_TIMEOUT_MS = 10_000;
 /** 生成包含规则校验与持久化，契约目标 P95 < 5s，这里留出重试余量 */
 const GENERATE_TIMEOUT_MS = 15_000;
-
-interface ErrorBody {
-  error?: {
-    code?: string;
-    message?: string;
-    details?: ValidationErrorDetail[];
-    requestId?: string;
-  };
-}
 
 interface RequestOptions {
   method: 'GET' | 'POST';
@@ -196,10 +184,6 @@ function isPlanApiErrorCode(value: string): value is PlanApiErrorCode {
   return (PLAN_ERROR_CODES as readonly string[]).includes(value);
 }
 
-function createRequestId(): string {
-  return `web-plan-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
 const STATUS_FALLBACK_CODE: Record<number, PlanApiErrorCode> = {
   400: 'VALIDATION_ERROR',
   401: 'UNAUTHENTICATED',
@@ -208,76 +192,41 @@ const STATUS_FALLBACK_CODE: Record<number, PlanApiErrorCode> = {
   500: 'INTERNAL_ERROR',
 };
 
-function toApiError(
-  status: number,
-  payload: unknown,
-  headerRequestId: string | null,
-): PlanApiError {
-  const body = (payload ?? {}) as ErrorBody;
-  const rawCode = body.error?.code ?? '';
-  const code: PlanErrorCode = isPlanApiErrorCode(rawCode)
-    ? rawCode
-    : (STATUS_FALLBACK_CODE[status] ?? 'UNKNOWN_ERROR');
-  return new PlanApiError(code, body.error?.message ?? '训练计划服务返回错误', {
-    status,
-    details: body.error?.details ?? [],
-    requestId: body.error?.requestId ?? headerRequestId,
+function toPlanApiError(error: unknown): PlanApiError {
+  if (!(error instanceof ApiRequestError)) {
+    return new PlanApiError('UNKNOWN_ERROR', '发生未知错误，请稍后重试');
+  }
+  if (error.code === 'TIMEOUT') {
+    return new PlanApiError('TIMEOUT', '计划请求超时，请检查网络后重试', {
+      requestId: error.requestId,
+    });
+  }
+  if (error.code === 'NETWORK_ERROR') {
+    return new PlanApiError('NETWORK_ERROR', `无法访问计划服务：${error.message}`, {
+      requestId: error.requestId,
+    });
+  }
+  const code: PlanErrorCode = isPlanApiErrorCode(error.code)
+    ? error.code
+    : (STATUS_FALLBACK_CODE[error.status] ?? 'UNKNOWN_ERROR');
+  return new PlanApiError(code, error.message || '训练计划服务返回错误', {
+    status: error.status,
+    details: error.details,
+    requestId: error.requestId,
   });
 }
 
 async function request<T>(path: string, options: RequestOptions): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? READ_TIMEOUT_MS);
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-User-Id': options.userId,
-    'X-Request-Id': createRequestId(),
-  };
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json; charset=utf-8';
-  }
-
   try {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
+    return await apiRequest<T>(path, {
       method: options.method,
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      cache: 'no-store',
-      signal: controller.signal,
+      body: options.body,
+      timeoutMs: options.timeoutMs ?? READ_TIMEOUT_MS,
+      requestIdPrefix: 'web-plan',
+      devUserId: options.userId,
     });
-
-    const raw = await response.text();
-    let payload: unknown = null;
-    if (raw) {
-      try {
-        payload = JSON.parse(raw) as unknown;
-      } catch {
-        payload = null;
-      }
-    }
-
-    if (!response.ok) {
-      throw toApiError(response.status, payload, response.headers.get('x-request-id'));
-    }
-    if (payload === null) {
-      throw new PlanApiError('UNKNOWN_ERROR', '服务响应为空或不是合法 JSON', {
-        status: response.status,
-      });
-    }
-    return payload as T;
   } catch (error) {
-    if (error instanceof PlanApiError) {
-      throw error;
-    }
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new PlanApiError('TIMEOUT', '计划请求超时，请检查网络后重试');
-    }
-    throw new PlanApiError(
-      'NETWORK_ERROR',
-      `无法访问计划服务：${error instanceof Error ? error.message : '未知网络错误'}`,
-    );
-  } finally {
-    clearTimeout(timer);
+    throw toPlanApiError(error);
   }
 }
 

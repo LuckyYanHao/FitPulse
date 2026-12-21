@@ -285,7 +285,7 @@ export function ProfilePage() {
     setFlash(
       `回执 ID：${receipt.receiptId ?? '—'} · 完成时间：${formatDateTime(receipt.completedAt)} · ` +
         `已删除画像 ${receipt.deleted.profiles} 条、计划 ${receipt.deleted.plans} 条、` +
-        `训练会话 ${receipt.deleted.workoutSessions} 条。本地身份与画像状态已清理。`,
+        `训练会话 ${receipt.deleted.workoutSessions} 条。本地画像状态已清理（登录状态保留）。`,
     );
     window.location.hash = '#/health';
   };

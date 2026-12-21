@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createIdempotencyKey,
   fetchCurrentTrainingSession,
@@ -16,7 +16,11 @@ const SESSION_ID = '0f1b6a3e-2a4a-4a5b-9a5a-0f1b6a3e2a4a';
 const PLAN_ID = '8a1f0f4e-2d6a-4c0f-9a5e-1a2b3c4d5e6f';
 const EVENT_ID = '5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d';
 
-function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+function jsonResponse(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json', ...headers },
@@ -94,6 +98,18 @@ function fetchMock() {
   return mock;
 }
 
+beforeEach(() => {
+  const store = new Map<string, string>([
+    ['fitpulse:auth:access-token', 'test-access-token'],
+    ['fitpulse:auth:refresh-token', 'test-refresh-token'],
+  ]);
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  });
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -130,7 +146,7 @@ describe('startTrainingSession', () => {
       acknowledgedSafetyEventId: EVENT_ID,
     });
     const headers = init?.headers as Record<string, string>;
-    expect(headers['X-User-Id']).toBe(USER_ID);
+    expect(headers.Authorization).toBe('Bearer test-access-token');
     expect(headers['X-Request-Id']).toMatch(/^web-track-/);
     expect(headers['Idempotency-Key']).toBe('start-abc-123');
   });
@@ -395,7 +411,9 @@ describe('会话读取与周统计', () => {
 
     const [url, init] = mock.mock.calls[0] ?? [];
     expect(url).toBe('/api/v1/training-sessions/current');
-    expect((init?.headers as Record<string, string>)['X-User-Id']).toBe(USER_ID);
+    expect((init?.headers as Record<string, string>).Authorization).toBe(
+      'Bearer test-access-token',
+    );
   });
 
   it('fetchWeeklyStats 默认 8 周，可指定周数', async () => {
@@ -489,7 +507,9 @@ describe('fetchTrainingHistory', () => {
     expect(url.searchParams.get('to')).toBeNull();
     expect(init?.method).toBe('GET');
     expect(init?.cache).toBe('no-store');
-    expect((init?.headers as Record<string, string>)['X-User-Id']).toBe(USER_ID);
+    expect((init?.headers as Record<string, string>).Authorization).toBe(
+      'Bearer test-access-token',
+    );
     expect(page.nextCursor).toBe('cursor-2');
     expect(page.items[0]?.status).toBe('aborted');
     expect(page.items[0]?.hasSafetyEvent).toBe(true);
