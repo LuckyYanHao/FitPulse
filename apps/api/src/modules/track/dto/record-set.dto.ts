@@ -70,4 +70,22 @@ export class RecordSetDto {
   @IsOptional()
   @IsISO8601({ strict: true }, { message: 'recordedAt 必须是 ISO 8601 时间' })
   recordedAt?: string;
+
+  /** 端侧补传序号（CK-14） */
+  @IsOptional()
+  @Matches(CODE_PATTERN, { message: 'clientSeq 必须是受控序号' })
+  clientSeq?: string;
+
+  /**
+   * 以下字段仅用于识别端侧越权上传（CK-08 / RP-10）：
+   * 强度、组数、安全等级必须由服务端按计划/画像计算，出现即整条拒绝。
+   */
+  @IsOptional()
+  intensity?: unknown;
+
+  @IsOptional()
+  sets?: unknown;
+
+  @IsOptional()
+  safetyLevel?: unknown;
 }

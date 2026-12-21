@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FitPulse 训练执行与记录 API（R-TRACK-001）
-  version: 1.0.0
+  version: 2.0.0
   description: |
     训练执行与记录服务端契约：开始训练、组记录、不适上报、结束打卡、会话查询与周统计。
 
@@ -15,10 +15,23 @@ info:
     - 开始训练时服务端**独立复算** `startAllowed`（不信任端侧），为 false 返回 `409 START_BLOCKED`，
       `details[].reason` 为稳定阻断码（`MEDICAL_CLEARANCE_REQUIRED` / `PROFILE_CHANGED` / `RULESET_CHANGED`）。
 
+    **v0.2 安全闭环（安全评审 B-01～B-05）**
+    - 红旗触发：端侧内置基线 `safety-trigger-baseline-v1` 与服务端清单取并集、只加严；
+      会话返回 `safetyTriggerVersion`、`safetyCopyVersion` 与 `safetyTriggerManifest`（含 `checksum`）；
+      清单缺失/checksum 校验失败/未知症状码一律按 L3（fail-safe）。
+    - L3 终态不可下调：`effectiveLevel=max(clientLevel, serverLevel)` 只升不降；
+      存在未处理 L3 时 `finish` 返回 `409 SESSION_STATE_CONFLICT`（`details.effectiveLevel=L3`）。
+    - L3 后冷却：0–24h 硬阻断 `409 SESSION_SAFETY_COOLDOWN`（带 `retryAfterSec`），
+      24–72h 允许开始但 `safetyCooldownNotice=true`、`continuedAfterSafetyStop=true`，>72h 恢复；
+      窗口基准为服务端 `endedAt`，缺失按 0h 起算。仅 `active_recovery` 不受硬阻断限制。
+    - 替换动作：仅计划内 `alternatives`，按动作库标签、同 pattern、器械不升档、强度不高于原动作复核，
+      拒绝集 RP-01～RP-10；计划外动作 `409 REPLACEMENT_NOT_ALLOWED`（details.reason=RP-xx），
+      端侧上传强度/组数/等级 `400 CLIENT_PAYLOAD_INVALID`（details.reason=RP-10）。
+    - 离线：服务端只接受「安全停止标记」补传（`symptomDetailLost=true`，不得携带 S3 明细），
+      补传按 CK-01～CK-14 复验；S3 明文字段不落客户端、不接受端侧回传。
+
     **默认值（PRD 未决项，已按此实现）**
-    - 有效完成阈值 80%（TBD-03）；红旗症状 = 胸痛/晕厥/明显呼吸困难，疼痛 ≥7 或胸部疼痛 ≥4 触发终止（TBD-01，待安全评审）。
-    - 截图/替换动作仅允许计划 `alternatives` 或服务端白名单（TBD-08）。
-    - 结束打卡未记录组按 `skipped` 落库，不默认完成（AC-10）。
+    - 有效完成阈值 80%（TBD-03）；结束打卡未记录组按 `skipped` 落库，不默认完成（AC-10）。
     - 周统计按 Asia/Shanghai 自然周（周一为起点），计划第 1 周锚定计划创建时间所在周（TBD-09）。
 servers:
   - url: /api/v1
@@ -39,6 +52,9 @@ paths:
       description: |
         基于计划 `weekIndex`/`dayOfWeek` 创建训练会话，写入 plan/profile/ruleset 版本快照。
         - 服务端复算执行准入，`startAllowed=false` → `409 START_BLOCKED`；
+        - L3 后 0–24h 创建 `training` 会话 → `409 SESSION_SAFETY_COOLDOWN`（details 带 `retryAfterSec`）；
+          24–72h 允许创建并返回 `safetyCooldownNotice=true`、`continuedAfterSafetyStop=true`；
+        - 服务端自校验触发清单 checksum，失败 → `503 RECORDING_UNAVAILABLE`（fail-closed）；
         - 同一用户同时只允许一场 `in_progress` 会话，重复开始 → `409 SESSION_IN_PROGRESS`（details 带 sessionId）；
         - 可选 `Idempotency-Key`：同键重放返回同一会话（200）。
       parameters:
@@ -175,7 +191,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: 会话已结束或替换动作不被允许
+          description: 会话已结束、L3 安全终止（CK-03/CK-04）或替换动作被拒（RP-01～RP-09）
           content:
             application/json:
               schema:
@@ -187,10 +203,14 @@ paths:
       operationId: submitTrainingFeedback
       summary: 不适上报（疼痛/症状/RPE），红旗或疼痛≥7 触发终止
       description: |
-        分级（产品初值，待安全评审）：
-        - L3：红旗症状（胸痛/晕厥/明显呼吸困难）、疼痛 ≥7、胸部疼痛 ≥4 → 会话置 `aborted`；
-        - L2：疼痛 4–6（非胸部）或心悸/恶心/麻木 → 建议停止当前动作，会话继续；
-        - L1：疼痛 1–3 → 继续但提示降负荷。
+        分级（PRD v0.2 §9.4，服务端权威口径）：
+        - 未知症状码 / 解析失败 → L3（fail-safe）；
+        - L3：急症红旗、人群特异红旗、结构性判据、组合规则、疼痛 ≥7、
+          胸部疼痛（心血管 ≥1；其他人群 ≥4）→ 会话置 `aborted`，终态不可回退；
+        - L2：疼痛 4–6（非胸部）、胸部 1–3、心悸/恶心/麻木/other；同一会话第 2 次 L2 升 L3；
+        - L1：疼痛 1–3（非胸部）→ 继续但提示降负荷。
+        `effectiveLevel=max(clientLevel, serverLevel)`，只升不降；
+        离线只接受 `symptomDetailLost=true` 的安全停止标记，携带 S3 明细 → 400 CLIENT_PAYLOAD_INVALID。
       parameters:
         - $ref: '#/components/parameters/SessionId'
       requestBody:
@@ -227,6 +247,8 @@ paths:
       description: |
         - `Idempotency-Key` 必填；同键重放返回同一打卡结果；
         - `version` 必须与当前会话版本一致，否则 `409 VERSION_CONFLICT`（details 带 currentVersion）；
+        - 存在未处理 L3 事件 → `409 SESSION_STATE_CONFLICT`，details 含 `effectiveLevel=L3`、`safetyEventId`；
+        - 本次上报命中 L3（含未知症状码）时先落安全事件并终止，再返回 409，不产出 completed；
         - 未记录组按 `skipped` 落库；完成度 = 完成组 ÷ 计划组（恢复日完成打卡记 1）。
       parameters:
         - $ref: '#/components/parameters/SessionId'
@@ -402,6 +424,18 @@ components:
         recordedAt:
           type: string
           format: date-time
+        clientSeq:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{1,63}$'
+        intensity:
+          description: 仅用于识别端侧越权字段；出现即 400 CLIENT_PAYLOAD_INVALID（RP-10）
+          type: object
+        sets:
+          description: 仅用于识别端侧越权字段；出现即 400 CLIENT_PAYLOAD_INVALID（RP-10）
+          type: integer
+        safetyLevel:
+          description: 仅用于识别端侧越权字段；出现即 400 CLIENT_PAYLOAD_INVALID（RP-10）
+          type: string
 
     FeedbackRequest:
       type: object
@@ -416,13 +450,46 @@ components:
           maximum: 10
         painArea:
           type: string
-          enum: [chest, head, neck, shoulder, lower_back, elbow, wrist, hip, knee, ankle, abdomen, other]
+          enum:
+            [
+              chest,
+              head,
+              neck,
+              shoulder,
+              lower_back,
+              elbow,
+              wrist,
+              hip,
+              knee,
+              ankle,
+              abdomen,
+              other,
+            ]
         symptomCodes:
           type: array
-          maxItems: 7
+          maxItems: 14
+          description: 允许未知症状码；服务端按 L3 处理（PRD §9.4.3）
           items:
             type: string
-            enum: [chest_pain, syncope, severe_dyspnea, palpitations, nausea, numbness, other]
+            enum:
+              - chest_pain
+              - syncope
+              - severe_dyspnea
+              - palpitations
+              - stroke_signs
+              - severe_headache
+              - vision_change
+              - severe_bleeding
+              - anaphylaxis
+              - nausea
+              - numbness
+              - pregnancy_red_flag
+              - wound_red_flag
+              - other
+        clientLevel:
+          type: string
+          enum: [none, L1, L2, L3]
+          description: 端侧求值等级；服务端只用于取最大值（effectiveLevel=max）
         sessionRpe:
           type: integer
           minimum: 1
@@ -432,6 +499,19 @@ components:
         occurredAt:
           type: string
           format: date-time
+        eventId:
+          type: string
+          format: uuid
+          description: 事件去重键，重复上报返回既有结果
+        symptomDetailLost:
+          type: boolean
+          description: 离线安全停止标记；为 true 时不得携带 painScore/painArea/symptomCodes/sessionRpe
+        reasonCategory:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{1,63}$'
+        clientSeq:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{1,63}$'
 
     FinishSessionRequest:
       type: object
@@ -448,13 +528,42 @@ components:
           maximum: 10
         painArea:
           type: string
-          enum: [chest, head, neck, shoulder, lower_back, elbow, wrist, hip, knee, ankle, abdomen, other]
+          enum:
+            [
+              chest,
+              head,
+              neck,
+              shoulder,
+              lower_back,
+              elbow,
+              wrist,
+              hip,
+              knee,
+              ankle,
+              abdomen,
+              other,
+            ]
         symptomCodes:
           type: array
-          maxItems: 7
+          maxItems: 14
+          description: 允许未知症状码；服务端按 L3 处理
           items:
             type: string
-            enum: [chest_pain, syncope, severe_dyspnea, palpitations, nausea, numbness, other]
+            enum:
+              - chest_pain
+              - syncope
+              - severe_dyspnea
+              - palpitations
+              - stroke_signs
+              - severe_headache
+              - vision_change
+              - severe_bleeding
+              - anaphylaxis
+              - nausea
+              - numbness
+              - pregnancy_red_flag
+              - wound_red_flag
+              - other
         client:
           type: string
           enum: [web, mini, unknown]
@@ -481,10 +590,22 @@ components:
           type: [string, 'null']
           enum: [too_hard, equipment_unavailable, pain, no_time, other, null]
         recordedAt: { type: string, format: date-time }
+        timestampCorrected: { type: boolean, description: CK-11：端侧时间异常已按服务端时间落库 }
 
     SessionExercise:
       type: object
-      required: [exerciseIndex, exerciseId, name, sets, restSec, equipment, alternatives, contraindicationFlags]
+      required:
+        [
+          exerciseIndex,
+          exerciseId,
+          name,
+          sets,
+          restSec,
+          equipment,
+          pattern,
+          alternatives,
+          contraindicationFlags,
+        ]
       properties:
         exerciseIndex: { type: integer }
         exerciseId: { type: string }
@@ -497,7 +618,18 @@ components:
             max: { type: integer }
         durationSec: { type: [integer, 'null'] }
         restSec: { type: integer }
-        equipment: { type: string }
+        equipment:
+          type: string
+          enum: [bodyweight, band, dumbbell, machine, barbell, kettlebell, cardio_machine]
+        pattern:
+          type: string
+          enum: [squat, hinge, push, pull, core, aerobic, mobility]
+        intensity:
+          type: object
+          properties:
+            type: { type: string, enum: [rpe, percent_1rm, hr_zone] }
+            min: { type: number }
+            max: { type: number }
         alternatives:
           type: array
           items:
@@ -534,6 +666,9 @@ components:
         - disclaimer
         - disclaimerVersion
         - safetyTriggerVersion
+        - safetyCopyVersion
+        - safetyTriggerManifest
+        - sessionCompleted
         - version
         - exercises
       properties:
@@ -565,7 +700,22 @@ components:
         painScore: { type: [integer, 'null'] }
         painArea:
           type: [string, 'null']
-          enum: [chest, head, neck, shoulder, lower_back, elbow, wrist, hip, knee, ankle, abdomen, other, null]
+          enum:
+            [
+              chest,
+              head,
+              neck,
+              shoulder,
+              lower_back,
+              elbow,
+              wrist,
+              hip,
+              knee,
+              ankle,
+              abdomen,
+              other,
+              null,
+            ]
         symptomCodes:
           type: array
           items:
@@ -582,6 +732,18 @@ components:
         disclaimer: { type: string }
         disclaimerVersion: { type: string }
         safetyTriggerVersion: { type: string }
+        safetyCopyVersion: { type: string }
+        safetyTriggerManifest:
+          $ref: '#/components/schemas/SafetyTriggerManifest'
+        sessionCompleted: { type: boolean, description: 会话维度打卡结果，与 completionRate 解耦 }
+        effectiveLevel:
+          type: [string, 'null']
+          enum: [L1, L2, L3, null]
+        levelSource:
+          type: [string, 'null']
+          enum: [client, server, max, null]
+        continuedAfterSafetyStop: { type: boolean }
+        safetyCooldownNotice: { type: boolean }
         version: { type: integer }
         exercises:
           type: array
@@ -610,18 +772,39 @@ components:
 
     FeedbackResponse:
       type: object
-      required: [level, action, emergencyAdvice, sessionStatus, recordedAt]
+      required:
+        - eventId
+        - serverLevel
+        - effectiveLevel
+        - action
+        - emergencyAdvice
+        - safetyTriggerVersion
+        - safetyCopyVersion
+        - sessionStatus
+        - recorded
+        - recordedAt
       properties:
-        level: { type: string, enum: [none, L1, L2, L3] }
+        eventId: { type: string, format: uuid }
+        clientLevel:
+          type: [string, 'null']
+          enum: [L1, L2, L3, null]
+        serverLevel: { type: string, enum: [none, L1, L2, L3] }
+        effectiveLevel: { type: string, enum: [L1, L2, L3] }
+        levelSource:
+          type: [string, 'null']
+          enum: [client, server, max, null]
         action: { type: string, enum: [continued, stopped_exercise, aborted_session] }
         messageCode:
           type: [string, 'null']
           example: SAFETY_STOP_CHEST_PAIN
         message: { type: [string, 'null'] }
         emergencyAdvice: { type: boolean }
+        safetyTriggerVersion: { type: string }
+        safetyCopyVersion: { type: string }
         sessionStatus:
           type: string
           enum: [in_progress, completed, aborted, skipped, auto_closed]
+        recorded: { type: boolean }
         recordedAt: { type: string, format: date-time }
 
     FinishResult:
@@ -637,11 +820,16 @@ components:
         - durationSec
         - sessionRpe
         - endedAt
+        - sessionCompleted
+        - effectiveLevel
         - safetyTriggered
+        - safetyTriggerVersion
+        - safetyCopyVersion
         - disclaimer
       properties:
         sessionId: { type: string, format: uuid }
-        status: { type: string, enum: [completed, aborted] }
+        status: { type: string, enum: [completed] }
+        sessionCompleted: { type: boolean }
         plannedSets: { type: integer }
         completedSets: { type: integer }
         skippedSets: { type: integer }
@@ -650,11 +838,103 @@ components:
         durationSec: { type: integer }
         sessionRpe: { type: integer }
         endedAt: { type: string, format: date-time }
+        effectiveLevel:
+          type: [string, 'null']
+          enum: [L1, L2, L3, null]
         safetyTriggered: { type: boolean }
         stopReason:
           type: [string, 'null']
           enum: [red_flag, user_quit, timeout, plan_stale, null]
+        safetyTriggerVersion: { type: string }
+        safetyCopyVersion: { type: string }
         disclaimer: { type: string }
+
+    SafetyTriggerManifest:
+      type: object
+      description: 服务端只读触发清单；端侧与内置基线 safety-trigger-baseline-v1 取并集、只加严
+      required:
+        - version
+        - baselineVersion
+        - checksum
+        - symptomCodes
+        - painRules
+        - copyRefs
+        - cooldownPolicy
+      properties:
+        version: { type: string, example: safety-trigger-v1 }
+        baselineVersion: { type: string, example: safety-trigger-baseline-v1 }
+        checksum:
+          type: string
+          pattern: '^sha256:[0-9a-f]{64}$'
+          description: 规范化内容 SHA-256；校验失败时服务端拒绝开始
+        symptomCodes:
+          type: array
+          items: { type: string }
+        symptomRules:
+          type: array
+          items:
+            type: object
+            properties:
+              code: { type: string }
+              level: { type: string, enum: [L1, L2, L3] }
+        painRules:
+          type: array
+          items:
+            type: object
+            properties:
+              min: { type: integer }
+              max: { type: integer }
+              level: { type: string, enum: [L1, L2, L3] }
+        areaRules:
+          type: array
+          items:
+            type: object
+            properties:
+              area: { type: string }
+              population: { type: string, enum: [cardiovascular, general] }
+              minPain: { type: integer }
+              maxPain: { type: [integer, 'null'] }
+              level: { type: string, enum: [L1, L2, L3] }
+        combinationRules:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              codes:
+                type: array
+                items: { type: string }
+              level: { type: string, enum: [L1, L2, L3] }
+        populationRules:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              riskCode: { type: string }
+              codes:
+                type: array
+                items: { type: string }
+              level: { type: string, enum: [L1, L2, L3] }
+        structuralRules:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              level: { type: string, enum: [L1, L2, L3] }
+        copyRefs:
+          type: object
+          properties:
+            L1: { type: string }
+            L2: { type: string }
+            L3: { type: string }
+        cooldownPolicy:
+          type: object
+          properties:
+            hardBlockHours: { type: integer, example: 24 }
+            confirmUntilHours: { type: integer, example: 72 }
+            allowActiveRecovery: { type: boolean }
 
     WeeklyStats:
       type: object
@@ -723,7 +1003,10 @@ components:
                 - START_BLOCKED
                 - SESSION_IN_PROGRESS
                 - SESSION_STATE_CONFLICT
+                - SESSION_SAFETY_COOLDOWN
                 - REPLACEMENT_NOT_ALLOWED
+                - CLIENT_PAYLOAD_INVALID
+                - RECORDING_UNAVAILABLE
                 - RULESET_CHANGED
                 - PLAN_GENERATION_UNAVAILABLE
                 - INTERNAL_ERROR
@@ -739,6 +1022,22 @@ components:
                   currentVersion: { type: integer }
                   reason:
                     type: string
-                    enum: [MEDICAL_CLEARANCE_REQUIRED, PROFILE_CHANGED, RULESET_CHANGED]
+                    description: |
+                      稳定原因码：START_BLOCKED 的 MEDICAL_CLEARANCE_REQUIRED/PROFILE_CHANGED/RULESET_CHANGED；
+                      SESSION_SAFETY_COOLDOWN 的 RECENT_SAFETY_STOP；替换拒绝 RP-01～RP-10；
+                      补传复验 CK-01～CK-14。
                   sessionId: { type: string, format: uuid }
+                  retryAfterSec:
+                    type: integer
+                    description: 冷却剩余秒数（0–24h 硬阻断）
+                  lastSafetyStopAt:
+                    type: [string, 'null']
+                    format: date-time
+                  effectiveLevel:
+                    type: [string, 'null']
+                    enum: [L1, L2, L3, null]
+                  sessionStatus:
+                    type: string
+                    enum: [in_progress, completed, aborted, skipped, auto_closed]
+                  safetyEventId: { type: string, format: uuid }
             requestId: { type: string }

@@ -29,7 +29,10 @@ export type ApiErrorCode =
   | 'START_BLOCKED'
   | 'SESSION_IN_PROGRESS'
   | 'SESSION_STATE_CONFLICT'
+  | 'SESSION_SAFETY_COOLDOWN'
   | 'REPLACEMENT_NOT_ALLOWED'
+  | 'CLIENT_PAYLOAD_INVALID'
+  | 'RECORDING_UNAVAILABLE'
   | 'INTERNAL_ERROR';
 
 export interface ApiErrorDetail {
@@ -42,6 +45,14 @@ export interface ApiErrorDetail {
   reason?: string;
   /** 仅 SESSION_IN_PROGRESS 返回未结束会话 ID，便于端侧续训 */
   sessionId?: string;
+  /** SESSION_SAFETY_COOLDOWN：冷却剩余秒数（0–24h 硬阻断） */
+  retryAfterSec?: number;
+  /** SESSION_SAFETY_COOLDOWN：最近一次 L3 终止的服务端时间 */
+  lastSafetyStopAt?: string | null;
+  /** 安全类冲突：会话当前等级与会话状态 */
+  effectiveLevel?: string | null;
+  sessionStatus?: string;
+  safetyEventId?: string;
 }
 
 /**
@@ -162,13 +173,67 @@ export class ApiError extends HttpException {
     ]);
   }
 
-  static sessionStateConflict(message = '当前会话状态不允许该操作'): ApiError {
-    return new ApiError('SESSION_STATE_CONFLICT', message, 409);
+  static sessionStateConflict(
+    message = '当前会话状态不允许该操作',
+    details?: ApiErrorDetail[],
+  ): ApiError {
+    return new ApiError('SESSION_STATE_CONFLICT', message, 409, details);
   }
 
-  static replacementNotAllowed(): ApiError {
-    return new ApiError('REPLACEMENT_NOT_ALLOWED', '替换动作不在计划替代项或服务端白名单内', 409, [
-      { field: 'performedExerciseId', message: '仅允许计划 alternatives 或服务端白名单动作' },
-    ]);
+  /** L3 后 0–24h：硬阻断 training 会话（PRD §9.5.2） */
+  static safetyCooldown(input: {
+    retryAfterSec: number;
+    lastSafetyStopAt: string | null;
+    effectiveLevel?: string | null;
+  }): ApiError {
+    return new ApiError(
+      'SESSION_SAFETY_COOLDOWN',
+      '你最近一次训练因不适终止，建议先休息；24 小时内不能开始训练',
+      409,
+      [
+        { field: 'sessionSafetyCooldown', message: '冷却期内不可开始训练', reason: 'RECENT_SAFETY_STOP' },
+        {
+          field: 'retryAfterSec',
+          message: '冷却剩余秒数',
+          retryAfterSec: input.retryAfterSec,
+          lastSafetyStopAt: input.lastSafetyStopAt,
+          effectiveLevel: input.effectiveLevel ?? 'L3',
+        },
+      ],
+    );
+  }
+
+  /** 端侧上传强度/组数/安全等级/画像字段等越权字段（CK-08 / RP-10） */
+  static clientPayloadInvalid(fields: string[]): ApiError {
+    return new ApiError(
+      'CLIENT_PAYLOAD_INVALID',
+      '请求包含端侧不可上传的字段',
+      400,
+      (fields.length > 0 ? fields : ['body']).map((field) => ({
+        field,
+        message: '该字段只允许服务端根据画像/计划计算',
+        reason: 'RP-10',
+      })),
+    );
+  }
+
+  static replacementNotAllowed(reason?: string, message?: string): ApiError {
+    return new ApiError(
+      'REPLACEMENT_NOT_ALLOWED',
+      message ?? '替换动作未通过服务端安全复核',
+      409,
+      [
+        {
+          field: 'performedExerciseId',
+          message: '仅允许计划内 alternatives，且需同 pattern、器械不升档、强度不高于原动作',
+          reason,
+        },
+      ],
+    );
+  }
+
+  /** 记录服务不可用（fail-closed，不伪造成功） */
+  static recordingUnavailable(message = '训练记录服务暂不可用，请稍后重试'): ApiError {
+    return new ApiError('RECORDING_UNAVAILABLE', message, 503);
   }
 }

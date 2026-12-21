@@ -9,6 +9,7 @@ import type {
   FinishOutcome,
   RecordSetInput,
   RecordSetOutcome,
+  SafetyStopRow,
   SessionStatsRow,
   SessionTerminalPatch,
 } from '../../src/modules/track/training-session.repository';
@@ -30,8 +31,7 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
     if (
       session.idempotencyKey &&
       [...this.sessions.values()].some(
-        (item) =>
-          item.userId === session.userId && item.idempotencyKey === session.idempotencyKey,
+        (item) => item.userId === session.userId && item.idempotencyKey === session.idempotencyKey,
       )
     ) {
       return { status: 'idempotency_conflict' };
@@ -42,10 +42,7 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
     return { status: 'ok', session: structuredClone(stored) };
   }
 
-  async findByIdForOwner(
-    sessionId: string,
-    userId: string,
-  ): Promise<WorkoutSessionRecord | null> {
+  async findByIdForOwner(sessionId: string, userId: string): Promise<WorkoutSessionRecord | null> {
     const session = this.sessions.get(sessionId);
     return session && session.userId === userId ? structuredClone(session) : null;
   }
@@ -73,7 +70,9 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
       return [];
     }
     return [...bucket.values()]
-      .sort((left, right) => left.exerciseIndex - right.exerciseIndex || left.setIndex - right.setIndex)
+      .sort(
+        (left, right) => left.exerciseIndex - right.exerciseIndex || left.setIndex - right.setIndex,
+      )
       .map((item) => structuredClone(item));
   }
 
@@ -185,6 +184,55 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
     this.events.push(structuredClone(event));
   }
 
+  async findSafetyEventById(
+    sessionId: string,
+    eventId: string,
+  ): Promise<WorkoutSafetyEventRecord | null> {
+    const found = this.events.find(
+      (event) => event.sessionId === sessionId && event.id === eventId,
+    );
+    return found ? structuredClone(found) : null;
+  }
+
+  async findLastSafetyStop(userId: string): Promise<SafetyStopRow | null> {
+    const stopped = [...this.sessions.values()]
+      .filter(
+        (session) =>
+          session.userId === userId &&
+          session.status === 'aborted' &&
+          session.stopReason === 'red_flag',
+      )
+      .sort((left, right) =>
+        (right.endedAt ?? right.startedAt).localeCompare(left.endedAt ?? left.startedAt),
+      )[0];
+    if (!stopped) {
+      return null;
+    }
+    return {
+      sessionId: stopped.id,
+      endedAt: stopped.endedAt,
+      effectiveLevel: stopped.effectiveLevel,
+    };
+  }
+
+  async escalateSafetyLevel(input: {
+    sessionId: string;
+    userId: string;
+    level: WorkoutSessionRecord['effectiveLevel'];
+    source: WorkoutSessionRecord['levelSource'];
+  }): Promise<void> {
+    const session = this.sessions.get(input.sessionId);
+    if (!session || session.userId !== input.userId || !input.level || input.level === 'none') {
+      return;
+    }
+    const rank = { none: 0, L1: 1, L2: 2, L3: 3 } as const;
+    if (session.effectiveLevel === null || rank[input.level] > rank[session.effectiveLevel]) {
+      session.effectiveLevel = input.level;
+      session.levelSource = input.source;
+      this.sessions.set(session.id, session);
+    }
+  }
+
   async listForStats(
     userId: string,
     planId: string,
@@ -197,10 +245,7 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
       .filter((session) => {
         const started = Date.parse(session.startedAt);
         return (
-          session.userId === userId &&
-          session.planId === planId &&
-          started >= from &&
-          started < to
+          session.userId === userId && session.planId === planId && started >= from && started < to
         );
       })
       .sort((left, right) => left.startedAt.localeCompare(right.startedAt))

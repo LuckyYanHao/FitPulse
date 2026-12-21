@@ -1,14 +1,8 @@
-import {
-  ArrayMaxSize,
-  IsArray,
-  IsIn,
-  IsInt,
-  IsOptional,
-  Max,
-  Min,
-} from 'class-validator';
-import { CLIENTS, PAIN_AREAS, SYMPTOM_CODES } from '../domain/track.types';
-import type { PainArea, SymptomCode, TrackClient } from '../domain/track.types';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, Matches, Max, Min } from 'class-validator';
+import { CLIENTS, PAIN_AREAS } from '../domain/track.types';
+import type { PainArea, TrackClient } from '../domain/track.types';
+
+const CODE_PATTERN = /^[a-z][a-z0-9_]{1,63}$/;
 
 /** 结束打卡（POST /training-sessions/{id}/finish），Idempotency-Key 必填 */
 export class FinishSessionDto {
@@ -28,9 +22,9 @@ export class FinishSessionDto {
 
   @IsOptional()
   @IsArray({ message: 'symptomCodes 必须是数组' })
-  @ArrayMaxSize(7, { message: 'symptomCodes 最多 7 项' })
-  @IsIn(SYMPTOM_CODES, { each: true, message: 'symptomCodes 含非法症状码' })
-  symptomCodes?: SymptomCode[];
+  @ArrayMaxSize(14, { message: 'symptomCodes 最多 14 项' })
+  @Matches(CODE_PATTERN, { each: true, message: 'symptomCodes 含非法症状码' })
+  symptomCodes?: string[];
 
   @IsOptional()
   @IsIn(CLIENTS, { message: 'client 必须是 web/mini/unknown 之一' })

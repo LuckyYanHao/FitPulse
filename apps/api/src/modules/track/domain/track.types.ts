@@ -1,4 +1,6 @@
-import type { PlanSession } from '../../plan/domain/plan.types';
+import type { PlanIntensity, PlanSession } from '../../plan/domain/plan.types';
+import type { Equipment, ExercisePattern } from '../../plan/rules/ruleset.types';
+import type { SafetyTriggerManifest } from './safety-manifest';
 
 /** 会话状态机（PRD 7.2）；终态不可回到 in_progress */
 export const SESSION_STATUSES = [
@@ -48,25 +50,48 @@ export const PAIN_AREAS = [
 ] as const;
 export type PainArea = (typeof PAIN_AREAS)[number];
 
-/** 异常症状枚举（PRD FB-13） */
+/**
+ * 异常症状枚举（PRD v0.2 §9.2 / FB-13）。
+ * 与端侧内置基线 `safety-trigger-baseline-v1`、契约 `SymptomCode` 三处同源。
+ */
 export const SYMPTOM_CODES = [
   'chest_pain',
   'syncope',
   'severe_dyspnea',
   'palpitations',
+  'stroke_signs',
+  'severe_headache',
+  'vision_change',
+  'severe_bleeding',
+  'anaphylaxis',
   'nausea',
   'numbness',
+  'pregnancy_red_flag',
+  'wound_red_flag',
   'other',
 ] as const;
-export type SymptomCode = (typeof SYMPTOM_CODES)[number];
+export type KnownSymptomCode = (typeof SYMPTOM_CODES)[number];
+/**
+ * 运行期允许出现未知症状码：服务端按 L3 处理（PRD §9.4.3 / TR-06），
+ * 因此入参与存储类型放宽为 string，已知码集合用于校验与清单生成。
+ */
+export type SymptomCode = string;
 
 /** 固定免责声明与版本（TBD-08 默认：v1，待法务/安全确认） */
 export const TRACK_DISCLAIMER_VERSION = 'disclaimer-v1';
 export const TRACK_DISCLAIMER =
   '本训练记录仅用于健身参考，不构成医疗诊断、治疗建议或用药指导。如有不适，请立即停止并咨询专业医生。';
 
-/** 端侧离线触发清单版本（TBD-13 默认） */
+/** 服务端触发清单版本（PRD v0.2 §9.7 TR-02） */
 export const SAFETY_TRIGGER_VERSION = 'safety-trigger-v1';
+/** 端侧内置冻结基线版本（PRD v0.2 §9.7 TR-01） */
+export const SAFETY_TRIGGER_BASELINE_VERSION = 'safety-trigger-baseline-v1';
+/** 安全文案版本（PRD v0.2 §9.6，随会话快照） */
+export const SAFETY_COPY_VERSION = 'safety-copy-v1';
+
+/** 等级来源：客户端 / 服务端 / 两端取最大值（PRD §9.4.4） */
+export const SAFETY_LEVEL_SOURCES = ['client', 'server', 'max'] as const;
+export type SafetyLevelSource = (typeof SAFETY_LEVEL_SOURCES)[number];
 
 /** 会话快照：防止计划重新生成后历史无法还原（PRD VR-03） */
 export interface SessionExerciseSnapshot {
@@ -78,7 +103,11 @@ export interface SessionExerciseSnapshot {
   reps: { min: number; max: number } | null;
   durationSec: number | null;
   restSec: number;
-  equipment: string;
+  equipment: Equipment;
+  /** 动作模式：替换动作必须同 pattern（PRD §7.5 EX-32） */
+  pattern: ExercisePattern;
+  /** 处方强度：替换动作强度不得高于原动作（PRD §7.5 EX-34） */
+  intensity: PlanIntensity;
   alternatives: Array<{ exerciseId: string; name: string }>;
   contraindicationFlags: string[];
 }
@@ -126,6 +155,14 @@ export interface WorkoutSessionRecord {
   client: TrackClient;
   disclaimerVersion: string;
   safetyTriggerVersion: string;
+  safetyCopyVersion: string;
+  /** 会话内最高安全等级（只升不降，PRD §9.4.4） */
+  effectiveLevel: SafetyLevel | null;
+  levelSource: SafetyLevelSource | null;
+  /** L3 后 24–72h 二次确认开始（PRD §9.5.2） */
+  continuedAfterSafetyStop: boolean;
+  /** 本次开始是否处于 L3 后 24–72h 窗口 */
+  safetyCooldownNotice: boolean;
   version: number;
   idempotencyKey: string | null;
 }
@@ -145,6 +182,8 @@ export interface WorkoutSetRecord {
   replacedFromExerciseId: string | null;
   skipReason: SkipReason | null;
   recordedAt: string;
+  /** CK-11：端侧时间异常时以服务端时间落库并标记 */
+  timestampCorrected: boolean;
 }
 
 export const SAFETY_LEVELS = ['none', 'L1', 'L2', 'L3'] as const;
@@ -159,11 +198,19 @@ export interface WorkoutSafetyEventRecord {
   userId: string;
   eventType: 'pain' | 'symptom';
   level: SafetyLevel;
+  clientLevel: SafetyLevel | null;
+  serverLevel: SafetyLevel;
+  levelSource: SafetyLevelSource | null;
+  messageCode: string | null;
   painScore: number | null;
   painAreaEnc: string | null;
   symptomCodesEnc: string | null;
   action: SafetyAction;
   continuedAfterWarning: boolean;
+  /** CK-12：离线安全停止标记，症状明细已丢失 */
+  symptomDetailLost: boolean;
+  reasonCategory: string | null;
+  clientSeq: string | null;
   occurredAt: string;
 }
 
@@ -181,6 +228,8 @@ export interface TrainingSetView {
   replacedFromExerciseId: string | null;
   skipReason: SkipReason | null;
   recordedAt: string;
+  /** CK-11：端侧时间异常时以服务端时间落库并标记 */
+  timestampCorrected: boolean;
 }
 
 export interface TrainingProgress {
@@ -220,6 +269,15 @@ export interface TrainingSessionView extends TrainingProgress {
   disclaimer: string;
   disclaimerVersion: string;
   safetyTriggerVersion: string;
+  safetyCopyVersion: string;
+  /** 服务端下发的只读触发清单（端侧与内置基线取并集，PRD TR-02） */
+  safetyTriggerManifest: SafetyTriggerManifest;
+  /** 会话维度打卡结果，与组完成度解耦（PRD 10.1） */
+  sessionCompleted: boolean;
+  effectiveLevel: SafetyLevel | null;
+  levelSource: SafetyLevelSource | null;
+  continuedAfterSafetyStop: boolean;
+  safetyCooldownNotice: boolean;
   version: number;
   exercises: SessionExerciseSnapshot[];
   sets?: TrainingSetView[];
@@ -228,6 +286,8 @@ export interface TrainingSessionView extends TrainingProgress {
 export interface FinishResult {
   sessionId: string;
   status: SessionStatus;
+  /** 是否完成打卡（PRD 10.1）；L3 终止与整次跳过均为 false */
+  sessionCompleted: boolean;
   plannedSets: number;
   completedSets: number;
   skippedSets: number;
@@ -236,8 +296,11 @@ export interface FinishResult {
   durationSec: number;
   sessionRpe: number;
   endedAt: string;
+  effectiveLevel: SafetyLevel | null;
   safetyTriggered: boolean;
   stopReason: StopReason | null;
+  safetyTriggerVersion: string;
+  safetyCopyVersion: string;
   disclaimer: string;
 }
 
@@ -253,6 +316,8 @@ export function buildSessionSnapshot(session: PlanSession): SessionSnapshot {
     durationSec: exercise.durationSec ?? null,
     restSec: exercise.restSec,
     equipment: exercise.equipment,
+    pattern: exercise.pattern,
+    intensity: exercise.intensity,
     alternatives: exercise.alternatives.map((item) => ({
       exerciseId: item.exerciseId,
       name: item.name,

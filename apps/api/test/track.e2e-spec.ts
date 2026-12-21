@@ -233,9 +233,7 @@ describe('训练执行与记录 HTTP 契约 (e2e)', () => {
     expect(response.status).toBe(409);
     expect(response.body.error.code).toBe('START_BLOCKED');
     expect(response.body.error.details).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ reason: 'MEDICAL_CLEARANCE_REQUIRED' }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ reason: 'MEDICAL_CLEARANCE_REQUIRED' })]),
     );
   });
 
@@ -315,10 +313,13 @@ describe('训练执行与记录 HTTP 契约 (e2e)', () => {
       .set('X-User-Id', USER_ID)
       .send({ painScore: 8, painArea: 'chest', symptomCodes: ['chest_pain'] });
     expect(feedback.status).toBe(201);
-    expect(feedback.body.level).toBe('L3');
+    expect(feedback.body.effectiveLevel).toBe('L3');
+    expect(feedback.body.serverLevel).toBe('L3');
     expect(feedback.body.action).toBe('aborted_session');
     expect(feedback.body.sessionStatus).toBe('aborted');
     expect(feedback.body.emergencyAdvice).toBe(true);
+    expect(feedback.body.safetyTriggerVersion).toBe('safety-trigger-v1');
+    expect(feedback.body.safetyCopyVersion).toBe('safety-copy-v1');
 
     const current = await request(context.app.getHttpServer())
       .get('/api/v1/training-sessions/current')
@@ -341,7 +342,7 @@ describe('训练执行与记录 HTTP 契约 (e2e)', () => {
       .set('X-User-Id', USER_ID)
       .send({ painScore: 7, painArea: 'knee' });
     expect(feedback.status).toBe(201);
-    expect(feedback.body.level).toBe('L3');
+    expect(feedback.body.effectiveLevel).toBe('L3');
     expect(feedback.body.sessionStatus).toBe('aborted');
   });
 
@@ -411,7 +412,7 @@ describe('训练执行与记录 HTTP 契约 (e2e)', () => {
       .set('X-User-Id', USER_ID)
       .send({ painScore: 5, painArea: 'lower_back', sessionRpe: 7 });
     expect(feedback.status).toBe(201);
-    expect(feedback.body.level).toBe('L2');
+    expect(feedback.body.effectiveLevel).toBe('L2');
     expect(feedback.body.action).toBe('stopped_exercise');
     expect(feedback.body.sessionStatus).toBe('in_progress');
 
@@ -492,5 +493,145 @@ describe('训练执行与记录 HTTP 契约 (e2e)', () => {
       .set('X-User-Id', USER_ID);
     expect(detail.body.staleDuringSession).toBe(true);
     expect(detail.body.profileChangedDuring).toBe(true);
+  });
+
+  it('开始训练：返回触发清单/文案版本与会话打卡字段', async () => {
+    const ref = await bootstrapPlan();
+    const response = await startSession(context, ref);
+    expect(response.status).toBe(201);
+    expect(response.body).toMatchObject({
+      safetyTriggerVersion: 'safety-trigger-v1',
+      safetyCopyVersion: 'safety-copy-v1',
+      sessionCompleted: false,
+      effectiveLevel: null,
+      levelSource: null,
+      continuedAfterSafetyStop: false,
+      safetyCooldownNotice: false,
+    });
+    expect(response.body.safetyTriggerManifest.baselineVersion).toBe('safety-trigger-baseline-v1');
+    expect(response.body.safetyTriggerManifest.checksum).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(response.body.safetyTriggerManifest.symptomCodes).toEqual(
+      expect.arrayContaining(['stroke_signs', 'pregnancy_red_flag', 'other']),
+    );
+  });
+
+  it('L3 终态不可下调：finish 409，组记录 409，未知症状码按 L3', async () => {
+    const ref = await bootstrapPlan();
+    const started = await startSession(context, ref);
+    const sessionId = started.body.id as string;
+
+    const feedback = await request(context.app.getHttpServer())
+      .post(`/api/v1/training-sessions/${sessionId}/feedback`)
+      .set('X-User-Id', USER_ID)
+      .send({ symptomCodes: ['mystery_symptom'], painScore: 0 });
+    expect(feedback.status).toBe(201);
+    expect(feedback.body.effectiveLevel).toBe('L3');
+    expect(feedback.body.messageCode).toBe('SAFETY_STOP_UNKNOWN_SYMPTOM');
+
+    const finish = await finishSession(context, sessionId, 2, 'finish-l3-0001');
+    expect(finish.status).toBe(409);
+    expect(finish.body.error.code).toBe('SESSION_STATE_CONFLICT');
+    expect(finish.body.error.details[0].effectiveLevel).toBe('L3');
+    expect(finish.body.error.details[0].sessionStatus).toBe('aborted');
+    expect(finish.body.error.details[0].safetyEventId).toBeDefined();
+
+    const setAfterL3 = await request(context.app.getHttpServer())
+      .post(`/api/v1/training-sessions/${sessionId}/sets`)
+      .set('X-User-Id', USER_ID)
+      .send({ exerciseIndex: ref.exerciseIndex, setIndex: 1, status: 'completed', actualReps: 8 });
+    expect(setAfterL3.status).toBe(409);
+    expect(setAfterL3.body.error.details[0].reason).toBe('CK-04');
+
+    const detail = await request(context.app.getHttpServer())
+      .get(`/api/v1/training-sessions/${sessionId}`)
+      .set('X-User-Id', USER_ID);
+    expect(detail.body.status).toBe('aborted');
+    expect(detail.body.effectiveLevel).toBe('L3');
+    expect(detail.body.sessionCompleted).toBe(false);
+  });
+
+  it('L3 后冷却：0–24h 硬阻断，24–72h 二次确认，>72h 恢复', async () => {
+    const ref = await bootstrapPlan();
+    const first = await startSession(context, ref);
+    const sessionId = first.body.id as string;
+    await request(context.app.getHttpServer())
+      .post(`/api/v1/training-sessions/${sessionId}/feedback`)
+      .set('X-User-Id', USER_ID)
+      .send({ symptomCodes: ['chest_pain'], painScore: 3 });
+
+    const blocked = await startSession(context, ref);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.code).toBe('SESSION_SAFETY_COOLDOWN');
+    expect(blocked.body.error.details[0].reason).toBe('RECENT_SAFETY_STOP');
+    expect(blocked.body.error.details[1].retryAfterSec).toBeGreaterThan(0);
+
+    const stored = context.sessions.sessions.get(sessionId);
+    expect(stored).toBeDefined();
+    stored!.endedAt = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
+
+    const confirm = await startSession(context, ref);
+    expect(confirm.status).toBe(201);
+    expect(confirm.body.safetyCooldownNotice).toBe(true);
+    expect(confirm.body.continuedAfterSafetyStop).toBe(true);
+  });
+
+  it('离线安全停止标记：只接受标记，夹带 S3 明文字段返回 400', async () => {
+    const ref = await bootstrapPlan();
+    const started = await startSession(context, ref);
+
+    const leaked = await request(context.app.getHttpServer())
+      .post(`/api/v1/training-sessions/${started.body.id}/feedback`)
+      .set('X-User-Id', USER_ID)
+      .send({ symptomDetailLost: true, painScore: 5, reasonCategory: 'chest_symptom' });
+    expect(leaked.status).toBe(400);
+    expect(leaked.body.error.code).toBe('CLIENT_PAYLOAD_INVALID');
+
+    const marker = await request(context.app.getHttpServer())
+      .post(`/api/v1/training-sessions/${started.body.id}/feedback`)
+      .set('X-User-Id', USER_ID)
+      .send({ symptomDetailLost: true, reasonCategory: 'chest_symptom' });
+    expect(marker.status).toBe(201);
+    expect(marker.body.effectiveLevel).toBe('L3');
+    expect(marker.body.messageCode).toBe('SAFETY_STOP_UNKNOWN_SYMPTOM');
+
+    const detail = await request(context.app.getHttpServer())
+      .get(`/api/v1/training-sessions/${started.body.id}`)
+      .set('X-User-Id', USER_ID);
+    expect(detail.body.status).toBe('aborted');
+    expect(detail.body.symptomCodes).toEqual([]);
+  });
+
+  it('替换动作与越权字段：计划外 RP-01、强度字段 400 CLIENT_PAYLOAD_INVALID', async () => {
+    const ref = await bootstrapPlan();
+    const started = await startSession(context, ref);
+    const sessionId = started.body.id as string;
+
+    const rp01 = await request(context.app.getHttpServer())
+      .post(`/api/v1/training-sessions/${sessionId}/sets`)
+      .set('X-User-Id', USER_ID)
+      .send({
+        exerciseIndex: ref.exerciseIndex,
+        setIndex: 1,
+        status: 'completed',
+        actualReps: 8,
+        performedExerciseId: 'ex_sprint',
+      });
+    expect(rp01.status).toBe(409);
+    expect(rp01.body.error.code).toBe('REPLACEMENT_NOT_ALLOWED');
+    expect(rp01.body.error.details[0].reason).toBe('RP-01');
+
+    const overreach = await request(context.app.getHttpServer())
+      .post(`/api/v1/training-sessions/${sessionId}/sets`)
+      .set('X-User-Id', USER_ID)
+      .send({
+        exerciseIndex: ref.exerciseIndex,
+        setIndex: 1,
+        status: 'completed',
+        actualReps: 8,
+        intensity: { type: 'rpe', min: 8, max: 10 },
+      });
+    expect(overreach.status).toBe(400);
+    expect(overreach.body.error.code).toBe('CLIENT_PAYLOAD_INVALID');
+    expect(overreach.body.error.details[0].reason).toBe('RP-10');
   });
 });

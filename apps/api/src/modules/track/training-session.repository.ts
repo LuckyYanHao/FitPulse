@@ -1,4 +1,6 @@
 import type {
+  SafetyLevel,
+  SafetyLevelSource,
   StopReason,
   WorkoutSafetyEventRecord,
   WorkoutSessionRecord,
@@ -48,6 +50,15 @@ export interface AbortPatch {
   painScore: number | null;
   painAreaEnc: string | null;
   symptomCodesEnc: string | null;
+  effectiveLevel?: SafetyLevel | null;
+  levelSource?: SafetyLevelSource | null;
+}
+
+export interface SafetyStopRow {
+  sessionId: string;
+  /** 服务端 endedAt；缺失时回退 abortedAt（PRD §9.5.2 窗口基准） */
+  endedAt: string | null;
+  effectiveLevel: string | null;
 }
 
 export interface SessionStatsRow {
@@ -120,6 +131,23 @@ export abstract class TrainingSessionRepository {
   }): Promise<FinishOutcome>;
 
   abstract appendSafetyEvent(event: WorkoutSafetyEventRecord): Promise<void>;
+
+  /** 事件去重（feedback eventId 重放返回既有结果） */
+  abstract findSafetyEventById(
+    sessionId: string,
+    eventId: string,
+  ): Promise<WorkoutSafetyEventRecord | null>;
+
+  /** 最近一次 L3 安全终止（冷却窗口基准，服务端时间） */
+  abstract findLastSafetyStop(userId: string): Promise<SafetyStopRow | null>;
+
+  /** 会话安全等级只升不降（PRD §9.4.4） */
+  abstract escalateSafetyLevel(input: {
+    sessionId: string;
+    userId: string;
+    level: SafetyLevel;
+    source: SafetyLevelSource | null;
+  }): Promise<void>;
 
   abstract listForStats(
     userId: string,

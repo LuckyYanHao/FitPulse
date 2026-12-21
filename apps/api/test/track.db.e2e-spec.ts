@@ -11,10 +11,11 @@ import { PG_POOL } from '../src/database/database.module';
  *
  * 前置：
  *   1) RUN_DB_TESTS=1；
- *   2) DATABASE_URL 指向已执行迁移（0008）的 PostgreSQL。
+ *   2) DATABASE_URL 指向已执行迁移（0008、0009）的 PostgreSQL。
  *
  * 覆盖：会话落库与版本快照、组记录幂等、S3 加密列、红旗终止、
- * 结束打卡完成度与 skipped 补齐、周统计 SQL 聚合、会话期间画像变更标记。
+ * L3 冷却与终态、离线安全停止标记、结束打卡完成度与 skipped 补齐、
+ * 周统计 SQL 聚合、会话期间画像变更标记。
  */
 const describeDb = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip;
 
@@ -22,7 +23,9 @@ const USER_SESSION = '99999999-9999-4999-8999-999999999991';
 const USER_FINISH = '99999999-9999-4999-8999-999999999992';
 const USER_HIGH_RISK = '99999999-9999-4999-8999-999999999993';
 const USER_STALE = '99999999-9999-4999-8999-999999999994';
-const USERS = [USER_SESSION, USER_FINISH, USER_HIGH_RISK, USER_STALE];
+const USER_COOLDOWN = '99999999-9999-4999-8999-999999999995';
+const USER_OFFLINE = '99999999-9999-4999-8999-999999999996';
+const USERS = [USER_SESSION, USER_FINISH, USER_HIGH_RISK, USER_STALE, USER_COOLDOWN, USER_OFFLINE];
 
 interface PlanSessionRef {
   planId: string;
@@ -135,10 +138,7 @@ describeDb('训练执行与记录真库 e2e（需要 PostgreSQL + 0008 迁移）
     return findTrainingSession(plan);
   }
 
-  async function start(
-    userId: string,
-    ref: PlanSessionRef,
-  ): Promise<request.Response> {
+  async function start(userId: string, ref: PlanSessionRef): Promise<request.Response> {
     return request(app.getHttpServer())
       .post('/api/v1/training-sessions')
       .set('X-User-Id', userId)
@@ -242,7 +242,8 @@ describeDb('训练执行与记录真库 e2e（需要 PostgreSQL + 0008 迁移）
       .set('X-User-Id', USER_SESSION)
       .send({ painScore: 8, painArea: 'chest', symptomCodes: ['chest_pain'] });
     expect(feedback.status).toBe(201);
-    expect(feedback.body.level).toBe('L3');
+    expect(feedback.body.effectiveLevel).toBe('L3');
+    expect(feedback.body.serverLevel).toBe('L3');
     expect(feedback.body.sessionStatus).toBe('aborted');
 
     const sessionRow = await pool.query<{
@@ -268,6 +269,105 @@ describeDb('训练执行与记录真库 e2e（需要 PostgreSQL + 0008 迁移）
     );
     expect(events.rowCount).toBe(1);
     expect(events.rows[0]).toMatchObject({ level: 'L3', action: 'aborted_session' });
+  });
+
+  it('L3 冷却与终态：0–24h 硬阻断、finish 409、等级/文案版本落库', async () => {
+    const ref = await bootstrapUser(USER_COOLDOWN);
+    const started = await start(USER_COOLDOWN, ref);
+    expect(started.status).toBe(201);
+    const sessionId = started.body.id as string;
+
+    const feedback = await request(app.getHttpServer())
+      .post(`/api/v1/training-sessions/${sessionId}/feedback`)
+      .set('X-User-Id', USER_COOLDOWN)
+      .send({ symptomCodes: ['chest_pain'], painScore: 2 });
+    expect(feedback.status).toBe(201);
+    expect(feedback.body.effectiveLevel).toBe('L3');
+
+    const row = await pool.query<{
+      status: string;
+      effective_level: string | null;
+      level_source: string | null;
+      safety_copy_version: string;
+      ended_at: Date | null;
+    }>(
+      `SELECT status, effective_level, level_source, safety_copy_version, ended_at
+         FROM workout_sessions WHERE id = $1`,
+      [sessionId],
+    );
+    expect(row.rows[0]).toMatchObject({
+      status: 'aborted',
+      effective_level: 'L3',
+      level_source: 'max',
+      safety_copy_version: 'safety-copy-v1',
+    });
+    expect(row.rows[0]?.ended_at).not.toBeNull();
+
+    const blocked = await start(USER_COOLDOWN, ref);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.code).toBe('SESSION_SAFETY_COOLDOWN');
+    expect(blocked.body.error.details[1].retryAfterSec).toBeGreaterThan(0);
+
+    const finish = await request(app.getHttpServer())
+      .post(`/api/v1/training-sessions/${sessionId}/finish`)
+      .set('X-User-Id', USER_COOLDOWN)
+      .set('Idempotency-Key', 'db-finish-l3-0001')
+      .send({ sessionRpe: 6, painScore: 0, version: 2 });
+    expect(finish.status).toBe(409);
+    expect(finish.body.error.code).toBe('SESSION_STATE_CONFLICT');
+    expect(finish.body.error.details[0].effectiveLevel).toBe('L3');
+    expect(finish.body.error.details[0].safetyEventId).toBeDefined();
+
+    // 24–72h：服务端时间回拨 30h，允许开始但强制提示
+    await pool.query(
+      `UPDATE workout_sessions SET ended_at = now() - interval '30 hours' WHERE id = $1`,
+      [sessionId],
+    );
+    const confirm = await start(USER_COOLDOWN, ref);
+    expect(confirm.status).toBe(201);
+    expect(confirm.body.safetyCooldownNotice).toBe(true);
+    expect(confirm.body.continuedAfterSafetyStop).toBe(true);
+  });
+
+  it('离线安全停止标记：只落标记与原因分类，不接受 S3 明文', async () => {
+    const ref = await bootstrapUser(USER_OFFLINE);
+    const started = await start(USER_OFFLINE, ref);
+    expect(started.status).toBe(201);
+    const sessionId = started.body.id as string;
+
+    const leaked = await request(app.getHttpServer())
+      .post(`/api/v1/training-sessions/${sessionId}/feedback`)
+      .set('X-User-Id', USER_OFFLINE)
+      .send({ symptomDetailLost: true, painScore: 5, reasonCategory: 'chest_symptom' });
+    expect(leaked.status).toBe(400);
+    expect(leaked.body.error.code).toBe('CLIENT_PAYLOAD_INVALID');
+
+    const marker = await request(app.getHttpServer())
+      .post(`/api/v1/training-sessions/${sessionId}/feedback`)
+      .set('X-User-Id', USER_OFFLINE)
+      .send({ symptomDetailLost: true, reasonCategory: 'chest_symptom' });
+    expect(marker.status).toBe(201);
+    expect(marker.body.effectiveLevel).toBe('L3');
+    expect(marker.body.messageCode).toBe('SAFETY_STOP_UNKNOWN_SYMPTOM');
+
+    const event = await pool.query<{
+      level: string;
+      symptom_detail_lost: boolean;
+      reason_category: string | null;
+      pain_score: number | null;
+      symptom_codes_enc: string | null;
+    }>(
+      `SELECT level, symptom_detail_lost, reason_category, pain_score, symptom_codes_enc
+         FROM workout_safety_events WHERE session_id = $1`,
+      [sessionId],
+    );
+    expect(event.rows[0]).toMatchObject({
+      level: 'L3',
+      symptom_detail_lost: true,
+      reason_category: 'chest_symptom',
+      pain_score: null,
+      symptom_codes_enc: null,
+    });
   });
 
   it('高危画像：开始训练被 409 START_BLOCKED 拦截', async () => {
@@ -325,9 +425,7 @@ describeDb('训练执行与记录真库 e2e（需要 PostgreSQL + 0008 迁移）
       [sessionId],
     );
     expect(sets.rowCount).toBe(ref.plannedSets);
-    expect(sets.rows.filter((row) => row.status === 'skipped')).toHaveLength(
-      ref.plannedSets - 1,
-    );
+    expect(sets.rows.filter((row) => row.status === 'skipped')).toHaveLength(ref.plannedSets - 1);
   });
 
   it('周统计：当前周聚合计划场次、完成场次与完成组', async () => {

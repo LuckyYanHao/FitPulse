@@ -20,6 +20,7 @@ import type {
   FinishOutcome,
   RecordSetInput,
   RecordSetOutcome,
+  SafetyStopRow,
   SessionStatsRow,
   SessionTerminalPatch,
 } from '../training-session.repository';
@@ -31,7 +32,8 @@ const SESSION_COLUMNS = `
   planned_sets, completed_sets, skipped_sets, completion_rate, status, started_at, ended_at,
   duration_sec, session_rpe, pain_score, pain_area_enc, symptom_codes_enc, stop_reason,
   stale_during_session, profile_changed_during, ruleset_changed_during, plan_superseded,
-  client, disclaimer_version, safety_trigger_version, version, idempotency_key
+  client, disclaimer_version, safety_trigger_version, safety_copy_version, effective_level,
+  level_source, continued_after_safety_stop, safety_cooldown_notice, version, idempotency_key
 `;
 
 interface SessionRow {
@@ -68,6 +70,11 @@ interface SessionRow {
   client: TrackClient;
   disclaimer_version: string;
   safety_trigger_version: string;
+  safety_copy_version: string;
+  effective_level: WorkoutSessionRecord['effectiveLevel'];
+  level_source: WorkoutSessionRecord['levelSource'];
+  continued_after_safety_stop: boolean;
+  safety_cooldown_notice: boolean;
   version: number;
   idempotency_key: string | null;
 }
@@ -87,6 +94,7 @@ interface SetRow {
   replaced_from_exercise_id: string | null;
   skip_reason: SkipReason | null;
   recorded_at: Date;
+  timestamp_corrected: boolean;
 }
 
 interface EventRow {
@@ -95,18 +103,31 @@ interface EventRow {
   user_id: string;
   event_type: 'pain' | 'symptom';
   level: WorkoutSafetyEventRecord['level'];
+  client_level: WorkoutSafetyEventRecord['clientLevel'];
+  server_level: WorkoutSafetyEventRecord['serverLevel'];
+  level_source: WorkoutSafetyEventRecord['levelSource'];
+  message_code: string | null;
   pain_score: number | null;
   pain_area_enc: string | null;
   symptom_codes_enc: string | null;
   action: WorkoutSafetyEventRecord['action'];
   continued_after_warning: boolean;
+  symptom_detail_lost: boolean;
+  reason_category: string | null;
+  client_seq: string | null;
   occurred_at: Date;
 }
 
 const SET_COLUMNS = `
   session_id, exercise_index, exercise_id, exercise_name, set_index, status,
   actual_reps, actual_duration_sec, actual_load_kg, rpe, performed_exercise_id,
-  replaced_from_exercise_id, skip_reason, recorded_at
+  replaced_from_exercise_id, skip_reason, recorded_at, timestamp_corrected
+`;
+
+const EVENT_COLUMNS = `
+  id, session_id, user_id, event_type, level, client_level, server_level, level_source,
+  message_code, pain_score, pain_area_enc, symptom_codes_enc, action, continued_after_warning,
+  symptom_detail_lost, reason_category, client_seq, occurred_at
 `;
 
 /** 唯一索引冲突码 */
@@ -126,13 +147,17 @@ export class PgTrainingSessionRepository extends TrainingSessionRepository {
            week_index, day_of_week, session_key, session_type, session_title, session_snapshot,
            planned_sets, completed_sets, skipped_sets, completion_rate, status, started_at,
            stale_during_session, profile_changed_during, ruleset_changed_during, plan_superseded,
-           client, disclaimer_version, safety_trigger_version, version, idempotency_key
+           client, disclaimer_version, safety_trigger_version, safety_copy_version,
+           effective_level, level_source, continued_after_safety_stop, safety_cooldown_notice,
+           version, idempotency_key
          ) VALUES (
            $1, $2, $3, $4, $5, $6, $7,
            $8, $9, $10, $11, $12, $13,
            $14, 0, 0, 0, 'in_progress', $15,
            false, false, false, false,
-           $16, $17, $18, 1, $19
+           $16, $17, $18, $19,
+           NULL, NULL, $20, $21,
+           1, $22
          )
          RETURNING ${SESSION_COLUMNS}`,
         [
@@ -153,6 +178,9 @@ export class PgTrainingSessionRepository extends TrainingSessionRepository {
           session.client,
           session.disclaimerVersion,
           session.safetyTriggerVersion,
+          session.safetyCopyVersion,
+          session.continuedAfterSafetyStop,
+          session.safetyCooldownNotice,
           session.idempotencyKey,
         ],
       );
@@ -176,10 +204,7 @@ export class PgTrainingSessionRepository extends TrainingSessionRepository {
     }
   }
 
-  async findByIdForOwner(
-    sessionId: string,
-    userId: string,
-  ): Promise<WorkoutSessionRecord | null> {
+  async findByIdForOwner(sessionId: string, userId: string): Promise<WorkoutSessionRecord | null> {
     const result = await this.pool.query<SessionRow>(
       `SELECT ${SESSION_COLUMNS} FROM workout_sessions
         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
@@ -225,13 +250,78 @@ export class PgTrainingSessionRepository extends TrainingSessionRepository {
 
   async listSafetyEvents(sessionId: string): Promise<WorkoutSafetyEventRecord[]> {
     const result = await this.pool.query<EventRow>(
-      `SELECT id, session_id, user_id, event_type, level, pain_score, pain_area_enc,
-              symptom_codes_enc, action, continued_after_warning, occurred_at
+      `SELECT ${EVENT_COLUMNS}
          FROM workout_safety_events
         WHERE session_id = $1 ORDER BY occurred_at`,
       [sessionId],
     );
     return result.rows.map(mapEvent);
+  }
+
+  async findSafetyEventById(
+    sessionId: string,
+    eventId: string,
+  ): Promise<WorkoutSafetyEventRecord | null> {
+    const result = await this.pool.query<EventRow>(
+      `SELECT ${EVENT_COLUMNS}
+         FROM workout_safety_events
+        WHERE session_id = $1 AND id = $2`,
+      [sessionId, eventId],
+    );
+    const row = result.rows[0];
+    return row ? mapEvent(row) : null;
+  }
+
+  async findLastSafetyStop(userId: string): Promise<SafetyStopRow | null> {
+    const result = await this.pool.query<{
+      id: string;
+      ended_at: Date | null;
+      effective_level: string | null;
+    }>(
+      `SELECT id, ended_at, effective_level
+         FROM workout_sessions
+        WHERE user_id = $1 AND status = 'aborted' AND stop_reason = 'red_flag'
+          AND deleted_at IS NULL
+        ORDER BY COALESCE(ended_at, updated_at) DESC
+        LIMIT 1`,
+      [userId],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      return null;
+    }
+    return {
+      sessionId: row.id,
+      endedAt: row.ended_at ? row.ended_at.toISOString() : null,
+      effectiveLevel: row.effective_level,
+    };
+  }
+
+  async escalateSafetyLevel(input: {
+    sessionId: string;
+    userId: string;
+    level: WorkoutSessionRecord['effectiveLevel'];
+    source: WorkoutSessionRecord['levelSource'];
+  }): Promise<void> {
+    if (!input.level || input.level === 'none') {
+      return;
+    }
+    await this.pool.query(
+      `UPDATE workout_sessions SET
+         level_source = CASE
+           WHEN effective_level IS NULL
+             OR (effective_level = 'L1' AND $3 IN ('L2', 'L3'))
+             OR (effective_level = 'L2' AND $3 = 'L3')
+           THEN $4 ELSE level_source END,
+         effective_level = CASE
+           WHEN effective_level IS NULL THEN $3
+           WHEN effective_level = 'L1' AND $3 IN ('L2', 'L3') THEN $3
+           WHEN effective_level = 'L2' AND $3 = 'L3' THEN $3
+           ELSE effective_level END,
+         updated_at = now()
+       WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+      [input.sessionId, input.userId, input.level, input.source],
+    );
   }
 
   async recordSet(input: RecordSetInput): Promise<RecordSetOutcome> {
@@ -258,8 +348,8 @@ export class PgTrainingSessionRepository extends TrainingSessionRepository {
         `INSERT INTO workout_set_logs (
            id, session_id, user_id, exercise_index, exercise_id, exercise_name, set_index, status,
            actual_reps, actual_duration_sec, actual_load_kg, rpe, performed_exercise_id,
-           replaced_from_exercise_id, skip_reason, recorded_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+           replaced_from_exercise_id, skip_reason, recorded_at, timestamp_corrected
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
          ON CONFLICT (session_id, exercise_id, set_index) DO UPDATE SET
            exercise_index = EXCLUDED.exercise_index,
            exercise_name = EXCLUDED.exercise_name,
@@ -272,6 +362,7 @@ export class PgTrainingSessionRepository extends TrainingSessionRepository {
            replaced_from_exercise_id = EXCLUDED.replaced_from_exercise_id,
            skip_reason = EXCLUDED.skip_reason,
            recorded_at = EXCLUDED.recorded_at,
+           timestamp_corrected = EXCLUDED.timestamp_corrected,
            updated_at = now()
          RETURNING ${SET_COLUMNS}`,
         [
@@ -291,6 +382,7 @@ export class PgTrainingSessionRepository extends TrainingSessionRepository {
           set.replacedFromExerciseId,
           set.skipReason,
           set.recordedAt,
+          set.timestampCorrected,
         ],
       );
 
@@ -489,8 +581,8 @@ export class PgTrainingSessionRepository extends TrainingSessionRepository {
       `INSERT INTO workout_set_logs (
          id, session_id, user_id, exercise_index, exercise_id, exercise_name, set_index, status,
          actual_reps, actual_duration_sec, actual_load_kg, rpe, performed_exercise_id,
-         replaced_from_exercise_id, skip_reason, recorded_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,'skipped',NULL,NULL,NULL,NULL,NULL,NULL,NULL,$8)
+         replaced_from_exercise_id, skip_reason, recorded_at, timestamp_corrected
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,'skipped',NULL,NULL,NULL,NULL,NULL,NULL,NULL,$8,false)
        ON CONFLICT (session_id, exercise_id, set_index) DO NOTHING`,
       [
         randomUUID(),
@@ -508,20 +600,28 @@ export class PgTrainingSessionRepository extends TrainingSessionRepository {
   async appendSafetyEvent(event: WorkoutSafetyEventRecord): Promise<void> {
     await this.pool.query(
       `INSERT INTO workout_safety_events (
-         id, session_id, user_id, event_type, level, pain_score, pain_area_enc,
-         symptom_codes_enc, action, continued_after_warning, occurred_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+         id, session_id, user_id, event_type, level, client_level, server_level, level_source,
+         message_code, pain_score, pain_area_enc, symptom_codes_enc, action,
+         continued_after_warning, symptom_detail_lost, reason_category, client_seq, occurred_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
       [
         event.id,
         event.sessionId,
         event.userId,
         event.eventType,
         event.level,
+        event.clientLevel,
+        event.serverLevel,
+        event.levelSource,
+        event.messageCode,
         event.painScore,
         event.painAreaEnc,
         event.symptomCodesEnc,
         event.action,
         event.continuedAfterWarning,
+        event.symptomDetailLost,
+        event.reasonCategory,
+        event.clientSeq,
         event.occurredAt,
       ],
     );
@@ -626,6 +726,11 @@ function mapSession(row: SessionRow): WorkoutSessionRecord {
     client: row.client,
     disclaimerVersion: row.disclaimer_version,
     safetyTriggerVersion: row.safety_trigger_version,
+    safetyCopyVersion: row.safety_copy_version,
+    effectiveLevel: row.effective_level,
+    levelSource: row.level_source,
+    continuedAfterSafetyStop: row.continued_after_safety_stop,
+    safetyCooldownNotice: row.safety_cooldown_notice,
     version: row.version,
     idempotencyKey: row.idempotency_key,
   };
@@ -647,6 +752,7 @@ function mapSet(row: SetRow): WorkoutSetRecord {
     replacedFromExerciseId: row.replaced_from_exercise_id,
     skipReason: row.skip_reason,
     recordedAt: row.recorded_at.toISOString(),
+    timestampCorrected: row.timestamp_corrected,
   };
 }
 
@@ -657,11 +763,18 @@ function mapEvent(row: EventRow): WorkoutSafetyEventRecord {
     userId: row.user_id,
     eventType: row.event_type,
     level: row.level,
+    clientLevel: row.client_level,
+    serverLevel: row.server_level,
+    levelSource: row.level_source,
+    messageCode: row.message_code,
     painScore: row.pain_score,
     painAreaEnc: row.pain_area_enc,
     symptomCodesEnc: row.symptom_codes_enc,
     action: row.action,
     continuedAfterWarning: row.continued_after_warning,
+    symptomDetailLost: row.symptom_detail_lost,
+    reasonCategory: row.reason_category,
+    clientSeq: row.client_seq,
     occurredAt: row.occurred_at.toISOString(),
   };
 }
