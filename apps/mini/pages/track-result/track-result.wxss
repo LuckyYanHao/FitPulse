@@ -1,0 +1,258 @@
+/* 打卡结果页：完成度 + 周统计（数值由服务端计算，端侧只呈现） */
+
+.section-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  margin-bottom: 16rpx;
+}
+
+.error-card {
+  border: 1rpx solid #fecaca;
+  background: #fef2f2;
+}
+
+.error-text {
+  display: block;
+  margin-top: 8rpx;
+  color: #b91c1c;
+  font-size: 26rpx;
+  line-height: 1.7;
+}
+
+.action-button {
+  margin-top: 20rpx;
+  border-radius: 14rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.action-button::after {
+  border: none;
+}
+
+.action-button--primary {
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.result-hero--ok {
+  border: 1rpx solid #86efac;
+  background: #f0fdf4;
+}
+
+.result-hero--stop {
+  border: 1rpx solid #fecaca;
+  background: #fef2f2;
+}
+
+.result-hero__headline {
+  display: inline-block;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  background: #dcfce7;
+  color: #15803d;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.result-hero--stop .result-hero__headline {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.result-hero--neutral .result-hero__headline {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.result-hero__title {
+  display: block;
+  margin-top: 14rpx;
+  font-size: 34rpx;
+  font-weight: 600;
+}
+
+.result-hero__rate {
+  display: flex;
+  align-items: baseline;
+  gap: 16rpx;
+  margin-top: 20rpx;
+}
+
+.result-hero__rate-label {
+  font-size: 24rpx;
+  color: var(--muted);
+}
+
+.result-hero__rate-value {
+  font-size: 56rpx;
+  font-weight: 700;
+  color: var(--brand);
+}
+
+.result-hero--stop .result-hero__rate-value {
+  color: #b91c1c;
+}
+
+.result-hero__grid,
+.week-grid {
+  display: flex;
+  gap: 14rpx;
+  margin-top: 20rpx;
+}
+
+.grid-cell {
+  flex: 1;
+  padding: 18rpx 12rpx;
+  border-radius: 14rpx;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1rpx solid var(--line);
+  text-align: center;
+}
+
+.grid-cell__value {
+  display: block;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.grid-cell__label {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 20rpx;
+  color: var(--muted);
+}
+
+.safety-card {
+  border: 1rpx solid #fecaca;
+  background: #fff7f7;
+}
+
+.safety-card__title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #b91c1c;
+  margin-bottom: 10rpx;
+}
+
+.safety-card__text {
+  display: block;
+  font-size: 26rpx;
+  line-height: 1.8;
+  color: #7f1d1d;
+}
+
+.safety-card__level {
+  font-weight: 600;
+  color: #b91c1c;
+}
+
+.safety-card__foot {
+  display: block;
+  margin-top: 14rpx;
+}
+
+.symptom-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 14rpx;
+}
+
+.symptom-tag {
+  padding: 6rpx 16rpx;
+  border-radius: 8rpx;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 22rpx;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18rpx 0;
+  border-top: 1rpx solid var(--line);
+}
+
+.week-range {
+  display: block;
+  margin-bottom: 4rpx;
+}
+
+.week-foot {
+  display: block;
+  margin-top: 12rpx;
+}
+
+.week-safety {
+  display: block;
+  margin-top: 10rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 12rpx;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 22rpx;
+  line-height: 1.6;
+}
+
+.disclaimer {
+  margin-top: 24rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: #fff7ed;
+  border: 1rpx solid #fed7aa;
+}
+
+.disclaimer__title {
+  display: block;
+  margin-bottom: 8rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #9a3412;
+}
+
+.disclaimer__text {
+  display: block;
+  font-size: 22rpx;
+  line-height: 1.7;
+  color: #7c2d12;
+}
+
+.footer-space {
+  height: 150rpx;
+}
+
+.footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  gap: 16rpx;
+  padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
+  background: rgba(255, 255, 255, 0.97);
+  border-top: 1rpx solid var(--line);
+  box-sizing: border-box;
+  z-index: 10;
+}
+
+.footer-button {
+  flex: 1;
+  margin: 0;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.footer-button::after {
+  border: none;
+}
+
+.footer-button--primary {
+  background: var(--brand);
+  color: #ffffff;
+}

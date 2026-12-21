@@ -1,5 +1,6 @@
 const api = require('../../utils/request');
 const planView = require('../../utils/plan-view');
+const trackView = require('../../utils/track-view');
 
 /** 生成超过该时长时给出「可稍后查看」提示（PRD 11.3） */
 const SLOW_HINT_DELAY = 8000;
@@ -8,6 +9,43 @@ const HOME_ACTION = { key: 'home', label: '返回首页', kind: 'ghost' };
 
 function createIdempotencyKey() {
   return 'mini-plan-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+}
+
+function createStartIdempotencyKey() {
+  return 'mini-track-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+}
+
+/** 开始训练卡片初始态：无计划/错误态时使用，避免残留上一次的确认与阻断信息 */
+function emptyStartState() {
+  return {
+    visible: false,
+    weekIndex: 0,
+    dayOptions: [],
+    selectedDay: 0,
+    selectedTitle: '',
+    selectedTypeLabel: '',
+    selectedIsRecovery: false,
+    isToday: false,
+    restHint: '',
+    blockItems: [],
+    startAllowed: false,
+    disabledReason: '',
+    disabled: true,
+    startText: '开始训练',
+    ack: { required: false, checked: false, eventId: '', eventAt: '', text: '' },
+    notice: {
+      visible: false,
+      kind: '',
+      title: '',
+      message: '',
+      hint: '',
+      actions: [],
+      sessionId: '',
+    },
+    cooldown: { active: false, text: '' },
+    starting: false,
+    localDate: trackView.localDateString(),
+  };
 }
 
 function bodyError(response) {
@@ -187,6 +225,7 @@ Page({
     errorMetaText: '',
     errorCode: '',
     errorActions: [],
+    start: emptyStartState(),
   },
 
   onLoad(query) {
@@ -204,6 +243,17 @@ Page({
 
   onUnload() {
     this.clearSlowTimer();
+  },
+
+  /** 从训练页返回时刷新计划与执行准入（冷却/阻断状态以服务端为准） */
+  onShow() {
+    if (!this.showedOnce) {
+      this.showedOnce = true;
+      return;
+    }
+    if (this.data.status === 'plan') {
+      this.loadCurrentPlan();
+    }
   },
 
   onPullDownRefresh() {
@@ -396,7 +446,368 @@ Page({
       intensityNote: planView.INTENSITY_NOTE,
       errorCode: '',
       errorActions: [],
+      start: this.buildStartState(plan, true),
     });
+  },
+
+  /**
+   * 开始训练卡片：
+   * - 可开始与否只依据服务端 `startAllowed`（PRD VR-10），端侧不推断；
+   * - 当日训练日由本地日期定位（EX-02），服务端开始时会独立复算并校验周/日；
+   * - 24–72h 冷却确认（N-03）与 0–24h 硬阻断信息来自服务端错误响应，端侧不自算。
+   */
+  buildStartState(plan, resetServerState) {
+    const state = emptyStartState();
+    const previous = this.data.start || {};
+    // 重新读取计划时清空上一次的错误/确认上下文：冷却与确认窗口只认服务端本轮响应
+    const ack = resetServerState ? state.ack : previous.ack || state.ack;
+    const cooldown = resetServerState ? state.cooldown : previous.cooldown || state.cooldown;
+    const notice = resetServerState ? state.notice : previous.notice || state.notice;
+    const resolved = trackView.resolveTrainingDay(plan);
+    const week = resolved.week;
+    if (!week) {
+      return state;
+    }
+
+    const todayDay = resolved.dayOfWeek;
+    const fallbackDay = resolved.todaySession
+      ? todayDay
+      : resolved.nextSession
+        ? resolved.nextSession.dayOfWeek
+        : 0;
+    let selectedDay = this.selectedStartDay;
+    if (!selectedDay) {
+      selectedDay = fallbackDay;
+    }
+
+    const dayOptions = trackView.buildDayOptions(week, selectedDay, todayDay);
+    let selected = null;
+    dayOptions.forEach(function (item) {
+      if (item.dayOfWeek === selectedDay) {
+        selected = item;
+      }
+    });
+    if (!selected && dayOptions.length > 0) {
+      selected = dayOptions[0];
+      selectedDay = selected.dayOfWeek;
+    }
+
+    const startAllowed = plan.startAllowed !== false;
+    const blockItems = trackView.explainStartBlockReasons(plan.startBlockReasons);
+    const todaySession = resolved.todaySession;
+    let restHint = '';
+    if (!todaySession) {
+      restHint =
+        '今天是休息日' +
+        (resolved.nextSession
+          ? '，下一个训练日是' + trackView.WEEKDAY_LABELS[resolved.nextSession.dayOfWeek - 1]
+          : '') +
+        '。可选择本周其他训练日补练或提前练。';
+    }
+
+    let disabledReason = '';
+    if (!startAllowed) {
+      disabledReason = blockItems.length > 0 ? blockItems[0].label : '当前计划不允许开始训练';
+    }
+    if (cooldown.active) {
+      disabledReason = '冷却期内不能开始训练';
+    }
+
+    return {
+      visible: true,
+      weekIndex: week.weekIndex,
+      dayOptions: dayOptions,
+      selectedDay: selectedDay,
+      selectedTitle: selected ? selected.title : '',
+      selectedTypeLabel: selected ? selected.sessionTypeLabel : '',
+      selectedIsRecovery: Boolean(selected && selected.isRecovery),
+      isToday: selectedDay === todayDay,
+      restHint: restHint,
+      blockItems: blockItems,
+      startAllowed: startAllowed,
+      disabledReason: disabledReason,
+      disabled: !startAllowed || Boolean(cooldown.active),
+      startText: startAllowed ? '开始训练' : '暂不可开始',
+      ack: ack,
+      notice: notice,
+      cooldown: cooldown,
+      starting: false,
+      localDate: trackView.localDateString(),
+    };
+  },
+
+  selectStartDay(event) {
+    const day = Number(event.currentTarget.dataset.day);
+    if (!day) {
+      return;
+    }
+    this.selectedStartDay = day;
+    const plan = this.activePlan;
+    if (!plan) {
+      return;
+    }
+    this.setData({ start: this.buildStartState(plan, false) });
+  },
+
+  toggleSafetyAck(event) {
+    const detail = (event && event.detail) || {};
+    const checked = typeof detail.value === 'boolean' ? detail.value : !this.data.start.ack.checked;
+    this.setData({ 'start.ack.checked': checked });
+  },
+
+  /** 关闭 24–72h 确认层：不发起请求（PRD 禁止自动重试） */
+  cancelSafetyAck() {
+    this.setData({
+      'start.ack.required': false,
+      'start.ack.checked': false,
+      'start.ack.eventId': '',
+      'start.ack.eventAt': '',
+      'start.notice.visible': false,
+    });
+  },
+
+  /**
+   * 开始训练：附 client=mini 与 localDate；24–72h 窗口内必须显式确认并绑定最近 L3 事件。
+   * 任何失败都不创建会话，也不在端侧伪造"已开始"。
+   */
+  startTraining() {
+    const page = this;
+    const plan = this.activePlan;
+    const start = this.data.start;
+    if (!plan || this.starting) {
+      return Promise.resolve();
+    }
+    if (!start.startAllowed) {
+      wx.showToast({ title: start.disabledReason || '当前不可开始', icon: 'none' });
+      return Promise.resolve();
+    }
+    if (start.cooldown.active) {
+      wx.showToast({ title: '冷却期内不能开始训练', icon: 'none' });
+      return Promise.resolve();
+    }
+    if (start.ack.required && !start.ack.checked) {
+      wx.showToast({ title: '请先勾选确认已了解风险', icon: 'none' });
+      return Promise.resolve();
+    }
+    if (!start.isToday) {
+      const dateLabel = trackView.WEEKDAY_LABELS[start.selectedDay - 1] || '所选训练日';
+      return new Promise(function (resolve) {
+        wx.showModal({
+          title: '确认非今日训练',
+          content:
+            '你选择了本周的' + dateLabel + '（非今天）。记录会按实际训练时间保存，计划安排不变。',
+          confirmText: '继续开始',
+          cancelText: '取消',
+          success(modalRes) {
+            if (modalRes.confirm) {
+              page.submitStart().then(resolve);
+              return;
+            }
+            resolve();
+          },
+        });
+      });
+    }
+    return this.submitStart();
+  },
+
+  submitStart() {
+    const page = this;
+    const plan = this.activePlan;
+    const start = this.data.start;
+    if (!plan || this.starting) {
+      return Promise.resolve();
+    }
+    this.starting = true;
+    if (!this.startIdempotencyKey) {
+      this.startIdempotencyKey = createStartIdempotencyKey();
+    }
+    this.setData({ 'start.starting': true, 'start.notice.visible': false });
+
+    const payload = {
+      planId: plan.id,
+      weekIndex: start.weekIndex,
+      dayOfWeek: start.selectedDay,
+      client: 'mini',
+      localDate: start.localDate,
+    };
+    if (start.ack.required && start.ack.checked) {
+      payload.safetyStopAcknowledged = true;
+      if (start.ack.eventId) {
+        payload.acknowledgedSafetyEventId = start.ack.eventId;
+      }
+    }
+
+    return api
+      .startTrainingSession(payload, this.startIdempotencyKey)
+      .then(function (res) {
+        if (
+          (res.statusCode === 201 || res.statusCode === 200) &&
+          res.data &&
+          (res.data.id || res.data.sessionId)
+        ) {
+          page.startIdempotencyKey = null;
+          page.setData({
+            'start.starting': false,
+            'start.ack.required': false,
+            'start.ack.checked': false,
+            'start.notice.visible': false,
+          });
+          const sessionId = res.data.id || res.data.sessionId;
+          wx.navigateTo({ url: '/pages/track/track?id=' + encodeURIComponent(sessionId) });
+          return;
+        }
+        page.handleStartFailure(res);
+      })
+      .catch(function (error) {
+        page.setData({
+          'start.starting': false,
+          'start.notice.visible': true,
+          'start.notice.kind': 'network',
+          'start.notice.title': '网络连接失败',
+          'start.notice.message': '无法连接训练服务，本次未开始训练。',
+          'start.notice.hint': error.message || '请确认网络后重试。',
+          'start.notice.actions': [{ key: 'retry-start', label: '重试开始', kind: 'primary' }],
+        });
+      })
+      .then(function () {
+        page.starting = false;
+      });
+  },
+
+  handleStartFailure(response) {
+    const body = bodyError(response);
+    const code = body.code || '';
+    const details = body.details;
+    const guide = trackView.guideStartError(code, details);
+    const notice = {
+      visible: true,
+      kind: guide.kind,
+      title: guide.title,
+      message: body.message || guide.message,
+      hint: guide.hint || '',
+      actions: [],
+      sessionId: guide.sessionId || '',
+      reasons: guide.reasons || [],
+    };
+
+    if (guide.kind === 'ack') {
+      notice.message = guide.message;
+      notice.hint = guide.hint || '';
+      this.setData({
+        'start.starting': false,
+        'start.ack.required': true,
+        'start.ack.checked': false,
+        'start.ack.eventId': guide.ackEventId || '',
+        'start.ack.eventAt': guide.ackEventAt || '',
+        'start.ack.text': trackView.SAFETY_WARN_COPY.SAFETY_ADVICE_COOLDOWN,
+        'start.notice': notice,
+      });
+      return;
+    }
+
+    if (guide.kind === 'cooldown') {
+      notice.actions = [{ key: 'reload-plan', label: '重新读取计划', kind: 'primary' }];
+      this.setData({
+        'start.starting': false,
+        'start.ack.required': false,
+        'start.ack.checked': false,
+        'start.cooldown.active': true,
+        'start.cooldown.text': guide.hint,
+        'start.disabled': true,
+        'start.disabledReason': '冷却期内不能开始训练',
+        'start.startText': '冷却期内不可开始',
+        'start.notice': notice,
+      });
+      return;
+    }
+
+    if (guide.kind === 'blocked') {
+      notice.actions = [{ key: 'reload-plan', label: '重新读取计划', kind: 'primary' }];
+      this.setData({
+        'start.starting': false,
+        'start.startAllowed': false,
+        'start.disabled': true,
+        'start.disabledReason':
+          guide.reasons && guide.reasons.length > 0 ? guide.reasons[0].label : '暂不可开始',
+        'start.startText': '暂不可开始',
+        'start.blockItems': guide.reasons || [],
+        'start.notice': notice,
+      });
+      return;
+    }
+
+    if (guide.kind === 'in-progress') {
+      notice.actions = [
+        { key: 'continue-session', label: '继续该训练', kind: 'primary' },
+        { key: 'reload-plan', label: '重新读取计划', kind: 'ghost' },
+      ];
+      this.setData({
+        'start.starting': false,
+        'start.notice': notice,
+      });
+      return;
+    }
+
+    if (guide.kind === 'recovery-unavailable') {
+      notice.actions = [{ key: 'reload-plan', label: '返回计划', kind: 'primary' }];
+      this.setData({
+        'start.starting': false,
+        'start.disabled': true,
+        'start.disabledReason': '今日仅建议休息',
+        'start.startText': '今日仅建议休息',
+        'start.notice': notice,
+      });
+      return;
+    }
+
+    const action = code === 'UNAUTHENTICATED' ? 'home' : 'retry-start';
+    notice.actions = [
+      {
+        key: action,
+        label: code === 'UNAUTHENTICATED' ? '返回首页' : '重试开始',
+        kind: 'primary',
+      },
+    ];
+    this.setData({
+      'start.starting': false,
+      'start.notice': notice,
+    });
+  },
+
+  onStartNoticeAction(event) {
+    const action = event.currentTarget.dataset.action;
+    if (action === 'retry-start') {
+      this.startIdempotencyKey = null;
+      this.submitStart();
+      return;
+    }
+    if (action === 'continue-session') {
+      const sessionId = this.data.start.notice.sessionId;
+      if (sessionId) {
+        wx.navigateTo({ url: '/pages/track/track?id=' + encodeURIComponent(sessionId) });
+        return;
+      }
+      this.loadCurrentPlan();
+      return;
+    }
+    if (action === 'reload-plan') {
+      this.selectedStartDay = 0;
+      this.setData({ start: emptyStartState() });
+      this.loadCurrentPlan();
+      return;
+    }
+    if (action === 'view-profile') {
+      wx.redirectTo({ url: '/pages/profile-result/profile-result' });
+      return;
+    }
+    if (action === 'regenerate') {
+      this.regeneratePlan();
+      return;
+    }
+    if (action === 'home') {
+      wx.reLaunch({ url: '/pages/index/index' });
+    }
   },
 
   showEmpty() {
@@ -422,6 +833,7 @@ Page({
       errorHint: '',
       errorMetaText: '',
       disclaimer: planView.DEFAULT_DISCLAIMER,
+      start: emptyStartState(),
     });
   },
 
@@ -450,6 +862,7 @@ Page({
       errorCode: code,
       errorMetaText: buildErrorMeta(statusCode, code, body.requestId),
       errorActions: guide.actions,
+      start: emptyStartState(),
     });
   },
 
@@ -479,6 +892,7 @@ Page({
           : { key: 'retry-load', label: '重新读取', kind: 'primary' },
         HOME_ACTION,
       ],
+      start: emptyStartState(),
     });
   },
 
