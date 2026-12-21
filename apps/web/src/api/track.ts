@@ -339,6 +339,8 @@ export interface TrackErrorDetail extends ValidationErrorDetail {
 
 export const TRACK_ERROR_CODES = [
   'VALIDATION_ERROR',
+  /** 不适反馈未携带疼痛分值、症状或 RPE，服务端拒绝落库（R-TRACK-005） */
+  'EMPTY_FEEDBACK',
   'UNAUTHENTICATED',
   'NOT_FOUND',
   'FORBIDDEN',

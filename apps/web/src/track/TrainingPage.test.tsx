@@ -384,6 +384,122 @@ describe('TrainingPage RPE 与疼痛/症状反馈', () => {
     expect(screen.queryByText('建议停止当前动作（L2）')).toBeNull();
     expect(screen.getAllByRole('button', { name: '完成本组' })).toHaveLength(2);
   });
+
+  it('空反馈在端侧拦截：不调用接口、不展示已记录、保留弹窗提示', async () => {
+    render(<TrainingPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '我不舒服' }));
+    fireEvent.click(screen.getByRole('button', { name: '提交并立即处置' }));
+
+    expect(await screen.findByText('无法提交不适反馈')).toBeTruthy();
+    expect(screen.getByText(/请至少填写一项后再提交/)).toBeTruthy();
+    expect(feedbackMock).not.toHaveBeenCalled();
+    expect(screen.queryByText('已记录本次反馈')).toBeNull();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('服务端返回 recorded=false 时展示未记录，不展示已记录', async () => {
+    feedbackMock.mockResolvedValue({
+      eventId: EVENT_ID,
+      clientLevel: 'none',
+      serverLevel: 'none',
+      effectiveLevel: 'none',
+      levelSource: 'server',
+      action: 'continued',
+      messageCode: null,
+      message: null,
+      emergencyAdvice: false,
+      safetyTriggerVersion: 'safety-trigger-v1',
+      safetyCopyVersion: 'safety-copy-v1',
+      sessionStatus: 'in_progress',
+      recorded: false,
+      sessionUpdatePending: false,
+      recordedAt: '2026-12-21T02:20:00.000Z',
+    });
+    render(<TrainingPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '我不舒服' }));
+    // 只有 RPE 也算有效输入，可提交；但服务端判定无可落库内容时不得假成功
+    fireEvent.change(screen.getByLabelText('反馈本次整体 RPE'), { target: { value: '6' } });
+    fireEvent.click(screen.getByRole('button', { name: '提交并立即处置' }));
+
+    expect(await screen.findByText('本次不适反馈未记录')).toBeTruthy();
+    expect(screen.queryByText('已记录本次反馈')).toBeNull();
+    await waitFor(() =>
+      expect(feedbackMock).toHaveBeenCalledWith(
+        SESSION_ID,
+        expect.objectContaining({ sessionRpe: 6 }),
+        USER_ID,
+      ),
+    );
+  });
+
+  it('400 EMPTY_FEEDBACK 展示错误且不展示已记录', async () => {
+    feedbackMock.mockRejectedValue(
+      new TrackApiError('EMPTY_FEEDBACK', '不适反馈内容为空', {
+        status: 400,
+        details: [{ field: 'painScore', message: '至少提供疼痛分值、症状或 RPE 之一' }],
+      }),
+    );
+    render(<TrainingPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '我不舒服' }));
+    fireEvent.change(screen.getByLabelText('反馈本次整体 RPE'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: '提交并立即处置' }));
+
+    expect(await screen.findByText(/400 EMPTY_FEEDBACK/)).toBeTruthy();
+    expect(screen.getByText(/请至少填写疼痛评分（0–10）/)).toBeTruthy();
+    expect(screen.queryByText('已记录本次反馈')).toBeNull();
+  });
+
+  it('L3 终止层：焦点移入并循环，锁定滚动，底层 inert 直到卸载', async () => {
+    feedbackMock.mockResolvedValue({
+      eventId: EVENT_ID,
+      clientLevel: 'L3',
+      serverLevel: 'L3',
+      effectiveLevel: 'L3',
+      levelSource: 'max',
+      action: 'aborted_session',
+      messageCode: 'SAFETY_STOP_HIGH_PAIN',
+      message: '已为你停止本次训练。请立即停止活动。',
+      emergencyAdvice: true,
+      safetyTriggerVersion: 'safety-trigger-v1',
+      safetyCopyVersion: 'safety-copy-v1',
+      sessionStatus: 'aborted',
+      recorded: true,
+      sessionUpdatePending: false,
+      recordedAt: '2026-12-21T02:20:00.000Z',
+    });
+    const view = render(<TrainingPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '我不舒服' }));
+    fireEvent.change(screen.getByLabelText('反馈疼痛评分'), { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: '提交并立即处置' }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(document.activeElement).toBe(dialog);
+    expect(document.body.style.overflow).toBe('hidden');
+
+    const background = document.querySelector('.track-page');
+    expect(background?.hasAttribute('inert')).toBe(true);
+
+    const refresh = screen.getByRole('button', { name: '刷新会话状态' });
+    const back = screen.getByRole('link', { name: '返回计划' });
+
+    back.focus();
+    expect(document.activeElement).toBe(back);
+    fireEvent.keyDown(back, { key: 'Tab' });
+    expect(document.activeElement).toBe(refresh);
+
+    refresh.focus();
+    fireEvent.keyDown(refresh, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(back);
+
+    view.unmount();
+    expect(document.body.style.overflow).toBe('');
+    expect(background?.hasAttribute('inert')).toBe(false);
+  });
 });
 
 describe('TrainingPage 结束打卡', () => {

@@ -295,6 +295,23 @@ describe('组记录、反馈与打卡', () => {
     expect(JSON.parse(String(init?.body))).toMatchObject({ painScore: 5, clientLevel: 'L2' });
   });
 
+  it('400 EMPTY_FEEDBACK 保留错误码，便于端侧拦截空反馈', async () => {
+    fetchMock().mockResolvedValue(
+      errorResponse(400, 'EMPTY_FEEDBACK', [
+        { field: 'painScore', message: '至少提供疼痛分值、症状或 RPE 之一' },
+      ]),
+    );
+
+    await expect(
+      submitTrainingFeedback(SESSION_ID, { symptomCodes: [] }, USER_ID),
+    ).rejects.toMatchObject({
+      name: 'TrackApiError',
+      code: 'EMPTY_FEEDBACK',
+      status: 400,
+      details: [expect.objectContaining({ field: 'painScore' })],
+    });
+  });
+
   it('finishTrainingSession 必须携带 Idempotency-Key 与 version', async () => {
     const mock = fetchMock().mockResolvedValue(
       jsonResponse(201, {

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { fetchWeeklyStats } from '../api/track';
 import type {
+  FeedbackRequest,
   FeedbackResult,
   FinishRequest,
   FinishResult,
@@ -494,6 +496,80 @@ function FinishPanel({
   );
 }
 
+/** 终止层内可聚焦元素；Tab 在首尾之间循环，焦点不允许逃到被 inert 的底层页面 */
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+/**
+ * L3 终止层焦点陷阱（R-TRACK-005）：
+ * - 挂载即把焦点移入层内，Tab / Shift+Tab 在层内循环；
+ * - 锁定 body 滚动；
+ * - 只在卸载（关闭/离开）时恢复焦点与滚动，层存在期间底层始终不可操作。
+ */
+function useSafetyStopFocusTrap() {
+  const layerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const layer = layerRef.current;
+    if (!layer) {
+      return;
+    }
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const bodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    layer.focus({ preventScroll: true });
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') {
+        return;
+      }
+      const focusables = Array.from(
+        layer.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((element) => !element.hasAttribute('disabled'));
+      if (focusables.length === 0) {
+        event.preventDefault();
+        layer.focus({ preventScroll: true });
+        return;
+      }
+      const first = focusables[0] as HTMLElement;
+      const last = focusables[focusables.length - 1] as HTMLElement;
+      const active = document.activeElement;
+      if (!layer.contains(active)) {
+        event.preventDefault();
+        first.focus();
+        return;
+      }
+      if (event.shiftKey && (active === first || active === layer)) {
+        event.preventDefault();
+        last.focus();
+        return;
+      }
+      if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true);
+      document.body.style.overflow = bodyOverflow;
+      if (previouslyFocused && document.contains(previouslyFocused)) {
+        previouslyFocused.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
+  return layerRef;
+}
+
 function SafetyStopOverlay({
   stop,
   onRefresh,
@@ -501,12 +577,22 @@ function SafetyStopOverlay({
   stop: SafetyStopState;
   onRefresh: () => void;
 }) {
+  const layerRef = useSafetyStopFocusTrap();
+
   return (
-    <div className="safety-stop" role="alertdialog" aria-modal="true" aria-labelledby="safety-stop-title">
+    <div
+      ref={layerRef}
+      className="safety-stop"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="safety-stop-title"
+      aria-describedby="safety-stop-copy"
+      tabIndex={-1}
+    >
       <div className="safety-stop__panel">
         <span className="badge badge--danger">L3 · 强制终止</span>
         <h2 id="safety-stop-title">已为你停止本次训练</h2>
-        <p className="safety-stop__copy">
+        <p className="safety-stop__copy" id="safety-stop-copy">
           {stop.message ||
             L3_COPY.SAFETY_STOP_UNKNOWN_SYMPTOM}
         </p>
@@ -660,15 +746,31 @@ export function TrainingPage() {
   const [replacements, setReplacements] = useState<Record<string, string>>({});
   const [skipReasons, setSkipReasons] = useState<Record<string, SkipReason>>({});
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [feedbackPain, setFeedbackPain] = useState(0);
+  const [feedbackPain, setFeedbackPain] = useState<number | null>(null);
   const [feedbackArea, setFeedbackArea] = useState<PainArea>('knee');
   const [feedbackSymptoms, setFeedbackSymptoms] = useState<string[]>([]);
+  const [feedbackRpe, setFeedbackRpe] = useState<number | null>(null);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [safetyStop, setSafetyStop] = useState<SafetyStopState | null>(null);
   const [level2, setLevel2] = useState<Level2State | null>(null);
   const [finishing, setFinishing] = useState(false);
   const [finishResult, setFinishResult] = useState<FinishResult | null>(null);
   const [weekly, setWeekly] = useState<WeeklyStats | null>(null);
   const finishKeyRef = useRef<string | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+
+  // L3 终止层存在期间，底层页面整体 inert：不可聚焦、不可点击、不可被辅助技术读到
+  useEffect(() => {
+    const node = contentRef.current;
+    if (!node) {
+      return;
+    }
+    if (safetyStop) {
+      node.setAttribute('inert', '');
+      return () => node.removeAttribute('inert');
+    }
+    node.removeAttribute('inert');
+  }, [safetyStop]);
 
   const loadWeekly = useCallback(async () => {
     try {
@@ -881,21 +983,34 @@ export function TrainingPage() {
     if (!session) {
       return;
     }
+    // 空反馈拦截：疼痛分值（含 0）/ 症状 / RPE 至少显式填写一项；全空时服务端只会返回 recorded=false
+    const hasFeedbackContent =
+      feedbackPain !== null || feedbackSymptoms.length > 0 || feedbackRpe !== null;
+    if (!hasFeedbackContent) {
+      setFeedbackError(
+        '请至少填写一项后再提交：疼痛评分（0–10）、异常症状或本次整体 RPE。未填写任何内容不会被记录。',
+      );
+      return;
+    }
+    setFeedbackError(null);
     const evaluation = evaluateSafety({
       painScore: feedbackPain,
-      painArea: feedbackPain > 0 ? feedbackArea : null,
+      painArea: feedbackPain !== null && feedbackPain > 0 ? feedbackArea : null,
       symptomCodes: feedbackSymptoms,
       population,
     });
     setFeedbackOpen(false);
-    const payload = {
-      type:
-        feedbackSymptoms.length > 0
-          ? ('symptom' as const)
-          : ('pain' as const),
-      painScore: feedbackPain,
-      ...(feedbackPain > 0 ? { painArea: feedbackArea } : {}),
+    setBanner(null);
+    const payload: FeedbackRequest = {
+      ...(feedbackSymptoms.length > 0
+        ? { type: 'symptom' as const }
+        : feedbackPain !== null
+          ? { type: 'pain' as const }
+          : {}),
+      ...(feedbackPain !== null ? { painScore: feedbackPain } : {}),
+      ...(feedbackPain !== null && feedbackPain > 0 ? { painArea: feedbackArea } : {}),
       symptomCodes: feedbackSymptoms,
+      ...(feedbackRpe !== null ? { sessionRpe: feedbackRpe } : {}),
       clientLevel: evaluation.level,
       continuedAfterWarning: false,
     };
@@ -964,8 +1079,26 @@ export function TrainingPage() {
         });
         return;
       }
+      if (!response.recorded) {
+        // 服务端判定无有效内容（recorded=false）：绝不展示"已记录"
+        setBanner({
+          tone: 'warn',
+          message: '本次不适反馈未记录',
+          detail:
+            '服务端未检测到可落库的疼痛或症状内容，没有写入任何记录；如仍有不适，请补充后重新提交。',
+        });
+        return;
+      }
       setBanner({ tone: 'ok', message: '已记录本次反馈' });
     } catch (error) {
+      if (error instanceof TrackApiError && error.code === 'EMPTY_FEEDBACK') {
+        setBanner({
+          tone: 'danger',
+          message: '不适反馈内容为空，未记录（400 EMPTY_FEEDBACK）',
+          detail: `请至少填写疼痛评分（0–10）、异常症状或本次整体 RPE 之一后重新提交。${requestIdSuffix(error)}`,
+        });
+        return;
+      }
       if (error instanceof TrackApiError && error.code === 'SESSION_STATE_CONFLICT') {
         setBanner({
           tone: 'warn',
@@ -1115,7 +1248,7 @@ export function TrainingPage() {
       : 0;
 
   return (
-    <div className="track-page">
+    <div className="track-page" ref={contentRef}>
       <header className="profile-head">
         <div>
           <h1>训练执行与记录</h1>
@@ -1201,7 +1334,14 @@ export function TrainingPage() {
               </div>
             </div>
             <div className="track-hero__actions">
-              <button type="button" className="button button--danger" onClick={() => setFeedbackOpen(true)}>
+              <button
+                type="button"
+                className="button button--danger"
+                onClick={() => {
+                  setFeedbackError(null);
+                  setFeedbackOpen(true);
+                }}
+              >
                 我不舒服
               </button>
               <button type="button" className="button button--ghost" onClick={() => void refreshSession()}>
@@ -1323,9 +1463,12 @@ export function TrainingPage() {
                   <select
                     className="input"
                     aria-label="反馈疼痛评分"
-                    value={feedbackPain}
-                    onChange={(event) => setFeedbackPain(Number(event.target.value))}
+                    value={feedbackPain ?? ''}
+                    onChange={(event) =>
+                      setFeedbackPain(event.target.value === '' ? null : Number(event.target.value))
+                    }
                   >
+                    <option value="">请选择 0–10</option>
                     {Array.from({ length: 11 }, (_, value) => (
                       <option key={value} value={value}>
                         {value}
@@ -1333,7 +1476,7 @@ export function TrainingPage() {
                     ))}
                   </select>
                 </label>
-                {feedbackPain > 0 ? (
+                {feedbackPain !== null && feedbackPain > 0 ? (
                   <label className="field">
                     <span className="field__label">疼痛部位</span>
                     <select
@@ -1350,6 +1493,24 @@ export function TrainingPage() {
                     </select>
                   </label>
                 ) : null}
+                <label className="field">
+                  <span className="field__label">本次整体 RPE（可选）</span>
+                  <select
+                    className="input"
+                    aria-label="反馈本次整体 RPE"
+                    value={feedbackRpe ?? ''}
+                    onChange={(event) =>
+                      setFeedbackRpe(event.target.value === '' ? null : Number(event.target.value))
+                    }
+                  >
+                    <option value="">未填写</option>
+                    {Array.from({ length: 10 }, (_, index) => index + 1).map((value) => (
+                      <option key={value} value={value}>
+                        {value} · {RPE_LABELS[value]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <fieldset className="track-symptoms">
                   <legend>异常症状（可多选）</legend>
                   <div className="check-grid">
@@ -1367,8 +1528,21 @@ export function TrainingPage() {
                     ))}
                   </div>
                 </fieldset>
+                {feedbackError ? (
+                  <p className="alert alert--danger" role="alert">
+                    <strong>无法提交不适反馈</strong>
+                    <span>{feedbackError}</span>
+                  </p>
+                ) : null}
                 <div className="track-feedback__actions">
-                  <button type="button" className="button button--ghost" onClick={() => setFeedbackOpen(false)}>
+                  <button
+                    type="button"
+                    className="button button--ghost"
+                    onClick={() => {
+                      setFeedbackError(null);
+                      setFeedbackOpen(false);
+                    }}
+                  >
                     取消
                   </button>
                   <button type="button" className="button button--danger" onClick={() => void handleFeedback()}>
@@ -1389,7 +1563,13 @@ export function TrainingPage() {
         <WeeklyStatsCard stats={weekly} />
       ) : null}
 
-      {safetyStop ? <SafetyStopOverlay stop={safetyStop} onRefresh={() => void refreshSession()} /> : null}
+      {/* 终止层挂在 body 下，避免被底层 inert 影响；层存在期间底层不可交互 */}
+      {safetyStop
+        ? createPortal(
+            <SafetyStopOverlay stop={safetyStop} onRefresh={() => void refreshSession()} />,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
