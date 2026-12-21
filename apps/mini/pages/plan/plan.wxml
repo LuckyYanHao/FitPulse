@@ -352,6 +352,7 @@
         <text class="muted">可执行</text>
         <text>{{plan.executableLabel}}</text>
       </view>
+      <button class="ghost-button" bindtap="goHistory">查看训练历史</button>
     </view>
 
     <view class="disclaimer">

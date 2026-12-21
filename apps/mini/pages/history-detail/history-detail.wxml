@@ -1,0 +1,124 @@
+<view class="container">
+  <block wx:if="{{loading}}">
+    <view class="card">
+      <view class="title">正在读取训练详情…</view>
+      <text class="muted">组记录、完成度与安全事件均来自服务端，端侧只做展示。</text>
+    </view>
+  </block>
+
+  <block wx:elif="{{error}}">
+    <view class="card error-card">
+      <view class="title">{{errorTitle}}</view>
+      <text class="error-text">{{error}}</text>
+      <text wx:if="{{errorMetaText}}" class="error-meta">{{errorMetaText}}</text>
+      <text wx:if="{{errorHint}}" class="muted error-hint">{{errorHint}}</text>
+      <button class="primary-button" bindtap="onRetry">重试</button>
+      <button class="ghost-button" bindtap="goHistory">返回历史列表</button>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view class="card detail-hero">
+      <view class="detail-hero__head">
+        <text class="detail-hero__title">{{detail.title}}</text>
+        <text class="status-tag status-tag--{{detail.statusClass}}">{{detail.statusLabel}}</text>
+      </view>
+      <text class="muted">
+        {{detail.weekText}} · {{detail.sessionTypeLabel}} · {{detail.planText}}
+      </text>
+      <text class="muted detail-hero__time">
+        开始 {{detail.startedAtText}} · 结束 {{detail.endedAtText}}
+      </text>
+
+      <view class="detail-metrics">
+        <view class="metric">
+          <text class="metric__value">{{detail.completionText}}</text>
+          <text class="metric__label">完成度</text>
+        </view>
+        <view class="metric">
+          <text class="metric__value">{{detail.durationText}}</text>
+          <text class="metric__label">训练时长</text>
+        </view>
+        <view class="metric">
+          <text class="metric__value">{{detail.rpeText}}</text>
+          <text class="metric__label">整体 RPE</text>
+        </view>
+      </view>
+
+      <view class="row">
+        <text class="muted">组数</text>
+        <text>{{detail.setsText}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">打卡结果</text>
+        <text>{{detail.sessionCompletedText}}</text>
+      </view>
+    </view>
+
+    <!-- 安全事件：只陈述用户上报事实与服务端等级，不做推断 -->
+    <view wx:if="{{detail.safety.visible}}" class="card safety-card">
+      <view class="safety-card__title">{{detail.safety.title}}</view>
+      <view class="row">
+        <text class="muted">安全等级</text>
+        <text class="safety-card__level">{{detail.safety.levelText}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">本次疼痛上报</text>
+        <text>{{detail.safety.painText}}</text>
+      </view>
+      <view wx:if="{{detail.safety.symptomChips.length > 0}}" class="symptom-tags">
+        <text wx:for="{{detail.safety.symptomChips}}" wx:key="code" class="symptom-tag">
+          {{item.label}}
+        </text>
+      </view>
+      <view wx:if="{{detail.safety.stopReasonText}}" class="row">
+        <text class="muted">结束原因</text>
+        <text>{{detail.safety.stopReasonText}}</text>
+      </view>
+      <text class="safety-card__advice">{{detail.safety.advice}}</text>
+    </view>
+
+    <!-- 组记录：按动作分组，未记录组按契约在打卡时已落库为 skipped -->
+    <view wx:for="{{detail.setGroups}}" wx:for-item="group" wx:key="key" class="card">
+      <view class="group-head">
+        <text class="group-name">{{group.name}}</text>
+        <text class="group-meta">{{group.metaText}}</text>
+      </view>
+      <view wx:for="{{group.rows}}" wx:for-item="set" wx:key="key" class="set-row">
+        <text class="set-row__label">{{set.label}}</text>
+        <text class="set-row__status set-row__status--{{set.statusClass}}">
+          {{set.statusText}}
+        </text>
+        <text wx:if="{{set.detailText}}" class="set-row__detail">{{set.detailText}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{detail.setGroups.length === 0}}" class="card">
+      <view class="section-title">组记录</view>
+      <text class="muted">本次会话没有可展示的组记录。</text>
+    </view>
+
+    <view class="card">
+      <view class="section-title">版本信息</view>
+      <view wx:for="{{detail.versionRows}}" wx:key="label" class="row">
+        <text class="muted">{{item.label}}</text>
+        <text class="version-value">{{item.value}}</text>
+      </view>
+      <text class="muted version-note">
+        版本信息用于与你或医生沟通，也便于问题定位；不包含任何健康数据明细。
+      </text>
+    </view>
+
+    <view class="disclaimer">
+      <text class="disclaimer__title">非医疗诊断提示</text>
+      <text class="disclaimer__text">{{disclaimer}}</text>
+    </view>
+
+    <view class="footer-space"></view>
+  </block>
+</view>
+
+<view wx:if="{{!loading && !error}}" class="footer">
+  <button class="footer-button" bindtap="goHistory">返回历史列表</button>
+  <button class="footer-button footer-button--primary" bindtap="goPlan">返回计划</button>
+</view>

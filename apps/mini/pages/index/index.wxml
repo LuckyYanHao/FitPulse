@@ -46,4 +46,12 @@
     </text>
     <button class="primary-button" bindtap="goPlan">进入训练计划</button>
   </view>
+
+  <view class="card">
+    <view class="title">训练历史</view>
+    <text class="muted">
+      按时间倒序查看已结束的训练记录与完成度；点开可查看组记录与安全事件，详情为只读。
+    </text>
+    <button class="ghost-button" bindtap="goHistory">查看训练历史</button>
+  </view>
 </view>

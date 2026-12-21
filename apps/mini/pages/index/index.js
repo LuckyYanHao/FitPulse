@@ -54,6 +54,10 @@ Page({
     wx.navigateTo({ url: '/pages/plan/plan' });
   },
 
+  goHistory() {
+    wx.navigateTo({ url: '/pages/history/history' });
+  },
+
   goProfile() {
     wx.navigateTo({ url: '/pages/profile/profile' });
   },

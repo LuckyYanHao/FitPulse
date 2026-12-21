@@ -958,4 +958,8 @@ Page({
   goProfileResult() {
     wx.redirectTo({ url: '/pages/profile-result/profile-result' });
   },
+
+  goHistory() {
+    wx.navigateTo({ url: '/pages/history/history' });
+  },
 });

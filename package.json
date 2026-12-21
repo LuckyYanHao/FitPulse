@@ -14,7 +14,7 @@
     "lint": "pnpm --filter @fitpulse/api lint && pnpm --filter @fitpulse/web lint",
     "typecheck": "pnpm --filter @fitpulse/api typecheck && pnpm --filter @fitpulse/web typecheck",
     "test": "pnpm --filter @fitpulse/api test && pnpm --filter @fitpulse/web test",
-    "check:mini": "node scripts/check-mini.mjs",
+    "check:mini": "node scripts/check-mini.mjs && node scripts/check-mini-history.mjs",
     "verify": "pnpm lint && pnpm test && pnpm build && pnpm check:mini",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

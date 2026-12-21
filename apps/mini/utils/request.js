@@ -165,6 +165,36 @@ function getCurrentTrainingSession() {
   return request('/api/v1/training-sessions/current');
 }
 
+/**
+ * 训练历史列表（契约 2.2.0，keyset 游标分页）。
+ * - `cursor` 只使用上一页返回的 `nextCursor`，端侧不自造、不用 offset；
+ * - `from` 含、`to` 不含，均为 ISO 8601；`status` 仅允许已结束状态；
+ * - 列表为摘要（不含疼痛/症状明细），详情复用 getTrainingSession。
+ */
+function getTrainingHistory(params) {
+  const query = params || {};
+  const parts = [];
+  if (query.cursor) {
+    parts.push('cursor=' + encodeURIComponent(query.cursor));
+  }
+  if (typeof query.limit === 'number') {
+    parts.push('limit=' + query.limit);
+  }
+  if (query.from) {
+    parts.push('from=' + encodeURIComponent(query.from));
+  }
+  if (query.to) {
+    parts.push('to=' + encodeURIComponent(query.to));
+  }
+  if (query.status) {
+    parts.push('status=' + encodeURIComponent(query.status));
+  }
+  return request(
+    '/api/v1/training-sessions/history' + (parts.length > 0 ? '?' + parts.join('&') : ''),
+  );
+}
+
+/** 会话详情（含组记录与安全事件，owner 校验失败统一 404） */
 function getTrainingSession(sessionId) {
   return request('/api/v1/training-sessions/' + encodeURIComponent(sessionId));
 }
@@ -212,6 +242,7 @@ module.exports = {
   getPlanById: getPlanById,
   startTrainingSession: startTrainingSession,
   getCurrentTrainingSession: getCurrentTrainingSession,
+  getTrainingHistory: getTrainingHistory,
   getTrainingSession: getTrainingSession,
   recordTrainingSet: recordTrainingSet,
   submitTrainingFeedback: submitTrainingFeedback,
