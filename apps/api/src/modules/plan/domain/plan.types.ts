@@ -11,6 +11,20 @@ import type {
 } from '../rules/ruleset.types';
 
 export type PlanStatus = 'active' | 'superseded';
+
+/**
+ * 执行准入阻断码（稳定契约，端侧按码分支，不解析文案）。
+ * - MEDICAL_CLEARANCE_REQUIRED：规则等级为需医疗许可，未取得许可不得开始；
+ * - PROFILE_CHANGED：计划锁定的画像版本已过期；
+ * - RULESET_CHANGED：计划生成时的安全规则集版本已过期。
+ */
+export const START_BLOCK_REASONS = [
+  'MEDICAL_CLEARANCE_REQUIRED',
+  'PROFILE_CHANGED',
+  'RULESET_CHANGED',
+] as const;
+
+export type StartBlockReason = (typeof START_BLOCK_REASONS)[number];
 export type PlanGenerator = 'llm' | 'rule_baseline';
 export type PlanPhase = 'adaptation' | 'accumulation' | 'deload';
 export type SessionType = 'training' | 'active_recovery';
@@ -113,6 +127,14 @@ export interface GeneratedPlan {
   disclaimer: string;
   /** 读取时计算：画像/规则版本是否仍匹配；false 时前端不得直接执行 */
   executable?: boolean;
+  /**
+   * 读取/生成时计算：是否允许「开始训练」。
+   * 与 `executable` 解耦——executable 只表示内容通过安全校验且版本可用，
+   * 高危画像（medical_clearance_required）即使 executable=true 也不得开始。
+   */
+  startAllowed?: boolean;
+  /** 读取/生成时计算：准入阻断码，空数组表示可开始 */
+  startBlockReasons?: StartBlockReason[];
   /** 读取时计算：画像已更新等提示，存库 payload 不含该动态字段 */
   staleNotice?: string;
   version: number;

@@ -18,11 +18,14 @@ import { PG_POOL } from '../src/database/database.module';
  */
 const describeDb = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip;
 const USER_ID = '55555555-5555-4555-8555-555555555555';
+/** 高危画像用户：用于真库验证医疗许可阻断 */
+const HIGH_RISK_USER_ID = '66666666-6666-4666-8666-666666666666';
 
 describeDb('训练计划真库 e2e（需要 PostgreSQL + 迁移）', () => {
   let app: INestApplication;
   let pool: Pool;
   let profileId = '';
+  let stalePlanId = '';
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -43,8 +46,10 @@ describeDb('训练计划真库 e2e（需要 PostgreSQL + 迁移）', () => {
   });
 
   async function cleanup(): Promise<void> {
-    await pool.query('DELETE FROM plans WHERE user_id = $1', [USER_ID]);
-    await pool.query('DELETE FROM profiles WHERE user_id = $1', [USER_ID]);
+    for (const userId of [USER_ID, HIGH_RISK_USER_ID]) {
+      await pool.query('DELETE FROM plans WHERE user_id = $1', [userId]);
+      await pool.query('DELETE FROM profiles WHERE user_id = $1', [userId]);
+    }
   }
 
   async function createProfile(): Promise<Record<string, unknown>> {
@@ -101,6 +106,8 @@ describeDb('训练计划真库 e2e（需要 PostgreSQL + 迁移）', () => {
       .send({ profileVersion: profile.body.version });
     expect(generated.status).toBe(201);
     expect(generated.body.rulesetVersion).toBe('rules-v1');
+    expect(generated.body.startAllowed).toBe(true);
+    expect(generated.body.startBlockReasons).toEqual([]);
 
     const row = await pool.query<{
       status: string;
@@ -162,6 +169,7 @@ describeDb('训练计划真库 e2e（需要 PostgreSQL + 迁移）', () => {
     expect(regenerated.status).toBe(201);
     expect(regenerated.body.id).not.toBe(first.body.id);
     expect(regenerated.body.goalCycleWeeks).toBe(12);
+    stalePlanId = first.body.id as string;
 
     const statuses = await pool.query<{ id: string; status: string }>(
       'SELECT id, status FROM plans WHERE user_id = $1 ORDER BY created_at',
@@ -175,6 +183,60 @@ describeDb('训练计划真库 e2e（需要 PostgreSQL + 迁移）', () => {
       [USER_ID],
     );
     expect(active.rows[0]?.count).toBe(1);
+  });
+
+  it('画像版本过期：历史计划详情 startAllowed=false，阻断码 PROFILE_CHANGED', async () => {
+    const stale = await request(app.getHttpServer())
+      .get(`/api/v1/plans/${stalePlanId}`)
+      .set('X-User-Id', USER_ID);
+    expect(stale.status).toBe(200);
+    expect(stale.body.executable).toBe(false);
+    expect(stale.body.startAllowed).toBe(false);
+    expect(stale.body.startBlockReasons).toEqual(['PROFILE_CHANGED']);
+  });
+
+  it('高危画像：executable=true 但 startAllowed=false（MEDICAL_CLEARANCE_REQUIRED）', async () => {
+    const profile = await request(app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', HIGH_RISK_USER_ID)
+      .send({
+        goal: 'fat_loss',
+        goalCycleWeeks: 8,
+        experienceLevel: 'beginner',
+        schedule: { sessionsPerWeek: 3, sessionMinutes: 40 },
+        body: { heightCm: 175, weightKg: 82 },
+        demographics: { birthYear: 1968, sex: 'male' },
+        health: {
+          vitals: { systolicBp: 150, diastolicBp: 95 },
+          cardiovascularSymptoms: ['chest_pain'],
+        },
+        consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+      });
+    expect(profile.status).toBe(201);
+
+    const generated = await request(app.getHttpServer())
+      .post('/api/v1/plans')
+      .set('X-User-Id', HIGH_RISK_USER_ID)
+      .send({ profileVersion: profile.body.version });
+    expect(generated.status).toBe(201);
+    expect(generated.body.restrictionLevel).toBe('medical_clearance_required');
+    expect(generated.body.executable).toBe(true);
+    expect(generated.body.startAllowed).toBe(false);
+    expect(generated.body.startBlockReasons).toEqual(['MEDICAL_CLEARANCE_REQUIRED']);
+
+    const current = await request(app.getHttpServer())
+      .get('/api/v1/plans/current')
+      .set('X-User-Id', HIGH_RISK_USER_ID);
+    expect(current.status).toBe(200);
+    expect(current.body.startAllowed).toBe(false);
+    expect(current.body.startBlockReasons).toEqual(['MEDICAL_CLEARANCE_REQUIRED']);
+
+    // 准入字段是读取期派生值，不写入 JSONB payload
+    const row = await pool.query<{ plan_payload: Record<string, unknown> }>(
+      'SELECT plan_payload FROM plans WHERE id = $1 AND user_id = $2',
+      [generated.body.id, HIGH_RISK_USER_ID],
+    );
+    expect(row.rows[0]?.plan_payload.startAllowed).toBeUndefined();
   });
 
   it('部分唯一索引兜底：直接插入第二条 active 计划被数据库拒绝', async () => {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FitPulse API · 训练计划（R-PLAN-001）
-  version: 1.0.0
+  version: 1.4.0
   description: |
     训练计划（Plan）服务端契约，覆盖生成、当前计划、计划详情三个接口。
 
@@ -19,6 +19,13 @@ info:
     - 响应顶层与 `generationMeta` 均返回 `rulesetVersion`；端侧与网关可据此判断计划是否过期。
     - 同 `Idempotency-Key` 或同输入在复用窗口内命中时返回 `200`，否则 `201`；`Location` 均指向计划详情。
     - 计划文案固定附 `disclaimer`；`executable=false` 时端侧不得直接执行，需按 `staleNotice` 引导重新生成。
+
+    **执行准入（v1.4 / R-PLAN-002）**
+    - 每个计划响应新增 `startAllowed`（boolean）与 `startBlockReasons`（稳定码数组）。
+    - `executable` 只表示「内容通过安全校验且画像/规则版本可用」，**不等于可以开始训练**；端侧必须以 `startAllowed` 作为开始按钮的开关。
+    - `restrictionLevel=medical_clearance_required` 时 `startAllowed=false`、`startBlockReasons` 含 `MEDICAL_CLEARANCE_REQUIRED`，即使 `executable=true` 也不得放行。
+    - `caution` 等其余等级保持 `startAllowed=true`，限制只体现在 `restrictions`。
+    - 画像版本过期 → `PROFILE_CHANGED`；生成时规则集版本过期 → `RULESET_CHANGED`；多个原因按固定顺序输出。
 
     **规则来源**
     - 规则集：`docs/security/rules-v1.json`（`status=draft_for_security_review`）。
@@ -93,7 +100,8 @@ paths:
       description: |
         - 无 active 计划返回 `404 NOT_FOUND`。
         - 当前 active 计划的 `rulesetVersion` 与运行中规则集不一致时，服务端将其置为 `superseded` 并返回 `409 RULESET_CHANGED`，不继续作为当前计划提供。
-        - 画像版本已更新时仍返回 `200`，但 `executable=false` 且带 `staleNotice`，提示重新生成。
+        - 画像版本已更新时仍返回 `200`，但 `executable=false`、`startAllowed=false` 且带 `staleNotice`，提示重新生成。
+        - 高危画像（`medical_clearance_required`）返回 `startAllowed=false` 与 `MEDICAL_CLEARANCE_REQUIRED`，不因 `executable=true` 放行。
       parameters:
         - $ref: '#/components/parameters/XRequestId'
       responses:
@@ -119,6 +127,7 @@ paths:
         - 仅允许读取本人计划；不存在与非本人统一返回 `404 NOT_FOUND`，避免枚举计划 ID。
         - 非 UUID 的 `planId` 返回 `400 VALIDATION_ERROR`。
         - 历史 `superseded` 计划可读取；画像已更新或规则版本不一致时 `executable=false` 并附 `staleNotice`。
+        - 同时按执行准入返回 `startAllowed` / `startBlockReasons`：画像过期 `PROFILE_CHANGED`、规则过期 `RULESET_CHANGED`、高危画像 `MEDICAL_CLEARANCE_REQUIRED`。
       parameters:
         - $ref: '#/components/parameters/PlanId'
         - $ref: '#/components/parameters/XRequestId'
@@ -224,7 +233,7 @@ components:
             $ref: '#/components/schemas/GeneratedPlan'
 
     PlanCurrent:
-      description: 当前 active 计划；画像已更新时 `executable=false` 且带 `staleNotice`
+      description: 当前 active 计划；画像已更新时 `executable=false`、`startAllowed=false` 且带 `staleNotice`
       headers:
         X-Request-Id:
           $ref: '#/components/headers/XRequestId'
@@ -236,7 +245,7 @@ components:
             $ref: '#/components/schemas/GeneratedPlan'
 
     PlanDetail:
-      description: 计划详情；历史计划可能为 `superseded`，过期时 `executable=false`
+      description: 计划详情；历史计划可能为 `superseded`，过期或高危时 `startAllowed=false` 并给出阻断码
       headers:
         X-Request-Id:
           $ref: '#/components/headers/XRequestId'
@@ -459,6 +468,19 @@ components:
       type: string
       description: 规则合并后的限制等级（按最严格档）
       enum: [none, caution, medical_clearance_required]
+
+    StartBlockReason:
+      type: string
+      description: |
+        执行准入阻断码（稳定契约，端侧按码分支，不解析文案）：
+        - `MEDICAL_CLEARANCE_REQUIRED`：`restrictionLevel=medical_clearance_required`，需先取得医疗许可；
+        - `PROFILE_CHANGED`：计划锁定的画像版本已过期或画像不存在；
+        - `RULESET_CHANGED`：计划生成时的安全规则集版本已过期。
+        多个原因按上述顺序输出。
+      enum:
+        - MEDICAL_CLEARANCE_REQUIRED
+        - PROFILE_CHANGED
+        - RULESET_CHANGED
 
     PlanStatus:
       type: string
@@ -960,6 +982,8 @@ components:
         - explanations
         - disclaimer
         - executable
+        - startAllowed
+        - startBlockReasons
         - version
         - createdAt
         - updatedAt
@@ -1018,7 +1042,21 @@ components:
           description: 固定免责声明（rules-v1 textValidation.requiredDisclaimer），不参与禁用词校验
         executable:
           type: boolean
-          description: 是否可直接执行；画像已更新或规则版本不一致时为 false
+          description: |
+            计划内容是否可用：通过安全校验且画像/规则版本匹配时为 true。
+            注意：该字段**不代表可以开始训练**，高危画像仍可能 `executable=true` 而 `startAllowed=false`。
+            画像已更新或规则版本不一致时为 false（与 `startAllowed` 同步为 false）。
+        startAllowed:
+          type: boolean
+          description: |
+            是否允许开始训练（执行准入，v1.4）。
+            为 false 时端侧必须禁用“开始训练”，并按 `startBlockReasons` 引导用户；
+            不得以 `executable=true`、`restrictions` 为空等理由放行。
+        startBlockReasons:
+          type: array
+          description: 执行准入阻断码；空数组表示可开始，多个原因按固定顺序输出
+          items:
+            $ref: '#/components/schemas/StartBlockReason'
         staleNotice:
           type: string
           maxLength: 100

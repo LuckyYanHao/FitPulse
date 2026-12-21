@@ -384,6 +384,93 @@ describe('训练计划 HTTP 契约 (e2e)', () => {
     expect(context.plans.plans.get(second.body.id)?.status).toBe('active');
   });
 
+  it('高危画像：startAllowed=false 且 executable=true 也不得放行（R-PLAN-002）', async () => {
+    const profile = await createProfile(context, {
+      health: {
+        vitals: { systolicBp: 150, diastolicBp: 95 },
+        cardiovascularSymptoms: ['chest_pain'],
+      },
+      consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+    });
+
+    const response = await generatePlan(context, profile.version as number);
+    expect(response.status).toBe(201);
+    expect(response.body.restrictionLevel).toBe('medical_clearance_required');
+    expect(response.body.executable).toBe(true);
+    expect(response.body.startAllowed).toBe(false);
+    expect(response.body.startBlockReasons).toEqual(['MEDICAL_CLEARANCE_REQUIRED']);
+
+    const current = await request(context.app.getHttpServer())
+      .get('/api/v1/plans/current')
+      .set('X-User-Id', USER_ID);
+    expect(current.status).toBe(200);
+    expect(current.body.startAllowed).toBe(false);
+    expect(current.body.startBlockReasons).toEqual(['MEDICAL_CLEARANCE_REQUIRED']);
+
+    const byId = await request(context.app.getHttpServer())
+      .get(`/api/v1/plans/${response.body.id}`)
+      .set('X-User-Id', USER_ID);
+    expect(byId.status).toBe(200);
+    expect(byId.body.startAllowed).toBe(false);
+    expect(byId.body.startBlockReasons).toEqual(['MEDICAL_CLEARANCE_REQUIRED']);
+  });
+
+  it('正常画像：startAllowed=true，限制为空数组（caution 不阻断开始）', async () => {
+    const profile = await createProfile(context);
+    const response = await generatePlan(context, profile.version as number);
+
+    expect(response.status).toBe(201);
+    expect(response.body.executable).toBe(true);
+    expect(response.body.startAllowed).toBe(true);
+    expect(response.body.startBlockReasons).toEqual([]);
+  });
+
+  it('画像版本过期：startAllowed=false 且阻断码为 PROFILE_CHANGED', async () => {
+    const profile = await createProfile(context);
+    const generated = await generatePlan(context, profile.version as number);
+    expect(generated.status).toBe(201);
+    expect(generated.body.startAllowed).toBe(true);
+
+    const updated = await request(context.app.getHttpServer())
+      .patch(`/api/v1/profiles/${profile.id}`)
+      .set('X-User-Id', USER_ID)
+      .send({ version: 1, schedule: { sessionsPerWeek: 4, sessionMinutes: 50 } });
+    expect(updated.status).toBe(200);
+
+    const stale = await request(context.app.getHttpServer())
+      .get('/api/v1/plans/current')
+      .set('X-User-Id', USER_ID);
+    expect(stale.status).toBe(200);
+    expect(stale.body.executable).toBe(false);
+    expect(stale.body.startAllowed).toBe(false);
+    expect(stale.body.startBlockReasons).toEqual(['PROFILE_CHANGED']);
+
+    const staleById = await request(context.app.getHttpServer())
+      .get(`/api/v1/plans/${generated.body.id}`)
+      .set('X-User-Id', USER_ID);
+    expect(staleById.status).toBe(200);
+    expect(staleById.body.startAllowed).toBe(false);
+    expect(staleById.body.startBlockReasons).toEqual(['PROFILE_CHANGED']);
+  });
+
+  it('规则版本过期：历史计划详情 startAllowed=false 且阻断码为 RULESET_CHANGED', async () => {
+    const profile = await createProfile(context);
+    const generated = await generatePlan(context, profile.version as number);
+    expect(generated.status).toBe(201);
+
+    const stored = context.plans.plans.get(generated.body.id as string);
+    if (!stored) throw new Error('plan not stored');
+    stored.generationMeta.rulesetVersion = 'rules-v0';
+
+    const stale = await request(context.app.getHttpServer())
+      .get(`/api/v1/plans/${generated.body.id}`)
+      .set('X-User-Id', USER_ID);
+    expect(stale.status).toBe(200);
+    expect(stale.body.executable).toBe(false);
+    expect(stale.body.startAllowed).toBe(false);
+    expect(stale.body.startBlockReasons).toEqual(['RULESET_CHANGED']);
+  });
+
   it('规则集未就绪时 POST 返回 503，且不落库', async () => {
     const isolated = await createApp(true);
     try {

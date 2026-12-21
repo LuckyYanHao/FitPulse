@@ -10,6 +10,7 @@ import { stableStringify } from '../profile/domain/risk-digest';
 import { evaluateConstraints } from './domain/constraint.engine';
 import { generateBaselinePlan, PLAN_PROMPT_VERSION } from './domain/baseline.generator';
 import { validatePlan } from './domain/plan.validator';
+import { resolveStartGate } from './domain/start-gate';
 import { sanitizeExplanations, validatePlanText } from './domain/text.validator';
 import type { GeneratedPlan, PlanConstraints, PlanGenerationInput } from './domain/plan.types';
 import type { Ruleset } from './rules/ruleset.types';
@@ -95,7 +96,10 @@ export class PlanService {
             throw ApiError.profileChanged();
           }
           this.logger.log(`幂等命中 planId=${existing.id} profileId=${maskId(profile.id)}`);
-          return { plan: existing, reused: true };
+          return {
+            plan: this.withStartGate(existing, profile.version, ruleset.rulesetVersion),
+            reused: true,
+          };
         }
       }
 
@@ -112,7 +116,10 @@ export class PlanService {
       );
       if (reusable) {
         this.logger.log(`同输入复用 planId=${reusable.id} profileId=${maskId(profile.id)}`);
-        return { plan: reusable, reused: true };
+        return {
+          plan: this.withStartGate(reusable, profile.version, ruleset.rulesetVersion),
+          reused: true,
+        };
       }
 
       const generatedAt = new Date().toISOString();
@@ -157,7 +164,10 @@ export class PlanService {
       this.logger.log(
         `计划生成完成 planId=${plan.id} profileId=${maskId(profile.id)} version=${profile.version} generator=${plan.generator} level=${plan.restrictionLevel} ruleset=${ruleset.rulesetVersion} matchedRules=${constraints.matchedRuleIds.join(',')}`,
       );
-      return { plan, reused: false };
+      return {
+        plan: this.withStartGate(plan, profile.version, ruleset.rulesetVersion),
+        reused: false,
+      };
     } finally {
       this.activeGenerations.delete(userId);
     }
@@ -177,9 +187,10 @@ export class PlanService {
 
     const profile = await this.profiles.findByUserId(userId);
     const stale = !profile || profile.version !== plan.profileVersion;
-    return stale
+    const view = stale
       ? { ...plan, executable: false, staleNotice: '画像已更新，建议重新生成' }
       : { ...plan, executable: true };
+    return this.withStartGate(view, profile?.version ?? null, ruleset.rulesetVersion);
   }
 
   async getById(userId: string, planId: string): Promise<GeneratedPlan> {
@@ -192,13 +203,27 @@ export class PlanService {
     }
 
     const profile = await this.profiles.findByUserId(userId);
-    if (!profile || profile.version !== plan.profileVersion) {
-      return { ...plan, executable: false, staleNotice: '画像已更新，建议重新生成' };
-    }
-    if (plan.generationMeta.rulesetVersion !== ruleset.rulesetVersion) {
-      return { ...plan, executable: false, staleNotice: '安全规则已更新，请重新生成' };
-    }
-    return { ...plan, executable: true };
+    const view =
+      !profile || profile.version !== plan.profileVersion
+        ? { ...plan, executable: false, staleNotice: '画像已更新，建议重新生成' }
+        : plan.generationMeta.rulesetVersion !== ruleset.rulesetVersion
+          ? { ...plan, executable: false, staleNotice: '安全规则已更新，请重新生成' }
+          : { ...plan, executable: true };
+    return this.withStartGate(view, profile?.version ?? null, ruleset.rulesetVersion);
+  }
+
+  /** 叠加执行准入字段（不落库，仅在响应期计算） */
+  private withStartGate(
+    plan: GeneratedPlan,
+    profileVersion: number | null,
+    rulesetVersion: string,
+  ): GeneratedPlan {
+    const gate = resolveStartGate(plan, { profileVersion, rulesetVersion });
+    return {
+      ...plan,
+      startAllowed: gate.startAllowed,
+      startBlockReasons: gate.startBlockReasons,
+    };
   }
 
   private evaluate(profile: Profile, ruleset: Ruleset): PlanConstraints {
