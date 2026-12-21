@@ -5,7 +5,9 @@
     "pages/profile-result/profile-result",
     "pages/plan/plan",
     "pages/track/track",
-    "pages/track-result/track-result"
+    "pages/track-result/track-result",
+    "pages/history/history",
+    "pages/history-detail/history-detail"
   ],
   "window": {
     "navigationBarTitleText": "FitPulse",

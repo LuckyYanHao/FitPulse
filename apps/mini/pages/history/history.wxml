@@ -1,0 +1,125 @@
+<view class="container">
+  <!-- 筛选：时间范围与状态只生成查询参数，统计口径仍在服务端 -->
+  <view class="card filter-card">
+    <view class="filter-group">
+      <text class="filter-label">时间范围</text>
+      <view class="filter-options">
+        <view
+          wx:for="{{rangeFilters}}"
+          wx:key="value"
+          class="filter-chip {{item.active ? 'filter-chip--active' : ''}}"
+          data-value="{{item.value}}"
+          bindtap="selectRange"
+        >
+          {{item.label}}
+        </view>
+      </view>
+    </view>
+    <view class="filter-group">
+      <text class="filter-label">会话状态</text>
+      <view class="filter-options">
+        <view
+          wx:for="{{statusFilters}}"
+          wx:key="value"
+          class="filter-chip {{item.active ? 'filter-chip--active' : ''}}"
+          data-value="{{item.value}}"
+          bindtap="selectStatus"
+        >
+          {{item.label}}
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <block wx:if="{{status === 'loading'}}">
+    <view class="card">
+      <view class="title">正在读取训练历史…</view>
+      <text class="muted">列表按开始时间倒序，使用服务端游标分页；健康数据不缓存。</text>
+    </view>
+  </block>
+
+  <block wx:elif="{{status === 'error'}}">
+    <view class="card error-card">
+      <view class="title">{{errorTitle}}</view>
+      <text class="error-text">{{errorMessage}}</text>
+      <text wx:if="{{errorMetaText}}" class="error-meta">{{errorMetaText}}</text>
+      <text wx:if="{{errorHint}}" class="muted error-hint">{{errorHint}}</text>
+      <button class="primary-button" bindtap="onRetry">重新读取</button>
+      <button wx:if="{{errorCode === 'VALIDATION_ERROR'}}" class="ghost-button" bindtap="resetFilters">
+        重置筛选
+      </button>
+    </view>
+  </block>
+
+  <block wx:elif="{{status === 'empty'}}">
+    <view class="card empty-card">
+      <view class="title">{{emptyTitle}}</view>
+      <text class="muted">{{emptyText}}</text>
+      <button class="primary-button" data-action="{{emptyAction}}" bindtap="onEmptyAction">
+        {{emptyActionLabel}}
+      </button>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view
+      wx:for="{{items}}"
+      wx:key="id"
+      class="card history-card"
+      data-id="{{item.id}}"
+      bindtap="openDetail"
+    >
+      <view class="history-head">
+        <view class="history-date">
+          <text class="history-date__day">{{item.dateText}}</text>
+          <text class="history-date__time">{{item.timeText}}</text>
+        </view>
+        <text class="status-tag status-tag--{{item.statusClass}}">{{item.statusLabel}}</text>
+      </view>
+
+      <view class="history-title">{{item.title}}</view>
+
+      <view class="chips">
+        <text class="chip">{{item.weekText}}</text>
+        <text wx:if="{{item.planText}}" class="chip">{{item.planText}}</text>
+        <text class="chip">{{item.sessionTypeLabel}}</text>
+      </view>
+
+      <view class="history-metrics">
+        <view class="metric">
+          <text class="metric__value">{{item.completionText}}</text>
+          <text class="metric__label">完成度</text>
+        </view>
+        <view class="metric">
+          <text class="metric__value">{{item.durationText}}</text>
+          <text class="metric__label">训练时长</text>
+        </view>
+        <view class="metric">
+          <text class="metric__value">{{item.rpeText}}</text>
+          <text class="metric__label">整体强度</text>
+        </view>
+      </view>
+
+      <view class="history-foot">
+        <text class="history-sets">{{item.setsText}}</text>
+        <text wx:if="{{item.safetyText}}" class="safety-tag {{item.safetyClass}}">
+          {{item.safetyText}}
+        </text>
+        <text class="history-arrow">查看详情 ›</text>
+      </view>
+    </view>
+
+    <view class="list-footer" bindtap="onFooterTap">
+      <text class="list-footer__text {{moreError ? 'list-footer__text--error' : ''}}">
+        {{footerText}}
+      </text>
+    </view>
+  </block>
+
+  <view class="disclaimer">
+    <text class="disclaimer__title">非医疗诊断提示</text>
+    <text class="disclaimer__text">
+      {{disclaimer || '本训练记录仅用于健身参考，不构成医疗诊断、治疗建议或用药指导。如有不适，请立即停止并咨询专业医生。'}}
+    </text>
+  </view>
+</view>

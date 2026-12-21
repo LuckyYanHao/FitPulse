@@ -1,0 +1,295 @@
+/* 训练详情页：只读展示组记录、完成度与安全事件 */
+
+.section-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  margin-bottom: 16rpx;
+}
+
+/* ---------------------------------------------------------------- 错误态 */
+.error-card {
+  border: 1rpx solid #fecaca;
+  background: #fef2f2;
+}
+
+.error-text {
+  display: block;
+  margin-top: 8rpx;
+  color: #b91c1c;
+  font-size: 26rpx;
+  line-height: 1.7;
+}
+
+.error-meta {
+  display: block;
+  margin-top: 10rpx;
+  color: #9a3412;
+  font-size: 20rpx;
+  word-break: break-all;
+}
+
+.error-hint {
+  display: block;
+  margin-top: 12rpx;
+}
+
+.ghost-button {
+  margin-top: 20rpx;
+  background: #ffffff;
+  color: var(--brand);
+  border: 1rpx solid rgba(15, 118, 110, 0.35);
+  border-radius: 16rpx;
+  font-size: 26rpx;
+}
+
+.ghost-button::after {
+  border: none;
+}
+
+/* ---------------------------------------------------------------- 概览 */
+.detail-hero__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.detail-hero__title {
+  flex: 1;
+  font-size: 36rpx;
+  font-weight: 600;
+}
+
+.detail-hero__time {
+  display: block;
+  margin-top: 8rpx;
+}
+
+.status-tag {
+  flex-shrink: 0;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.status-tag--ok {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.status-tag--danger {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.detail-metrics {
+  display: flex;
+  gap: 12rpx;
+  margin: 20rpx 0 4rpx;
+  padding: 20rpx 0;
+  border-top: 1rpx solid var(--line);
+  border-bottom: 1rpx solid var(--line);
+}
+
+.metric {
+  flex: 1;
+  text-align: center;
+}
+
+.metric__value {
+  display: block;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.metric__label {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- 安全事件 */
+.safety-card {
+  border: 1rpx solid #fecaca;
+  background: #fef2f2;
+}
+
+.safety-card__title {
+  font-size: 30rpx;
+  font-weight: 600;
+  margin-bottom: 12rpx;
+  color: #b91c1c;
+}
+
+.safety-card__level {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.symptom-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 16rpx;
+}
+
+.symptom-tag {
+  padding: 4rpx 14rpx;
+  border-radius: 8rpx;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 20rpx;
+}
+
+.safety-card__advice {
+  display: block;
+  margin-top: 16rpx;
+  font-size: 24rpx;
+  line-height: 1.7;
+  color: #7f1d1d;
+}
+
+/* ---------------------------------------------------------------- 组记录 */
+.group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 8rpx;
+}
+
+.group-name {
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.group-meta {
+  font-size: 22rpx;
+  color: var(--muted);
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx 14rpx;
+  padding: 16rpx 0;
+  border-top: 1rpx solid var(--line);
+}
+
+.set-row__label {
+  font-size: 24rpx;
+  color: #334155;
+}
+
+.set-row__status {
+  padding: 4rpx 14rpx;
+  border-radius: 8rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.set-row__status--done {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.set-row__status--skipped {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.set-row__status--none {
+  background: #f1f5f9;
+  color: #94a3b8;
+}
+
+.set-row__detail {
+  flex-basis: 100%;
+  font-size: 22rpx;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- 版本信息 */
+.version-value {
+  flex: 1;
+  text-align: right;
+  font-size: 22rpx;
+  color: #334155;
+  word-break: break-all;
+}
+
+.version-note {
+  display: block;
+  margin-top: 12rpx;
+}
+
+/* ---------------------------------------------------------------- 免责声明 */
+.disclaimer {
+  margin-top: 24rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: #fff7ed;
+  border: 1rpx solid #fed7aa;
+}
+
+.disclaimer__title {
+  display: block;
+  margin-bottom: 8rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #9a3412;
+}
+
+.disclaimer__text {
+  display: block;
+  font-size: 22rpx;
+  line-height: 1.7;
+  color: #7c2d12;
+}
+
+/* ---------------------------------------------------------------- 底部操作 */
+.footer-space {
+  height: 150rpx;
+}
+
+.footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  gap: 16rpx;
+  padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
+  background: rgba(255, 255, 255, 0.97);
+  border-top: 1rpx solid var(--line);
+  box-sizing: border-box;
+  z-index: 10;
+}
+
+.footer-button {
+  flex: 1;
+  margin: 0;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.footer-button::after {
+  border: none;
+}
+
+.footer-button--primary {
+  background: var(--brand);
+  color: #ffffff;
+}

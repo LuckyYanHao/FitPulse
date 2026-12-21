@@ -1,0 +1,261 @@
+/* 训练历史列表页：复用 app.wxss 的卡片与按钮，补充筛选与记录摘要样式 */
+
+.filter-card {
+  padding: 24rpx 28rpx;
+}
+
+.filter-group + .filter-group {
+  margin-top: 18rpx;
+}
+
+.filter-label {
+  display: block;
+  margin-bottom: 12rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #475569;
+}
+
+.filter-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.filter-chip {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  background: #f1f5f9;
+  border: 1rpx solid transparent;
+  font-size: 24rpx;
+  color: #475569;
+}
+
+.filter-chip--active {
+  background: #ccfbf1;
+  border-color: rgba(15, 118, 110, 0.35);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- 错误态 */
+.error-card {
+  border: 1rpx solid #fecaca;
+  background: #fef2f2;
+}
+
+.error-text {
+  display: block;
+  margin-top: 8rpx;
+  color: #b91c1c;
+  font-size: 26rpx;
+  line-height: 1.7;
+}
+
+.error-meta {
+  display: block;
+  margin-top: 10rpx;
+  color: #9a3412;
+  font-size: 20rpx;
+  word-break: break-all;
+}
+
+.error-hint {
+  display: block;
+  margin-top: 12rpx;
+}
+
+.ghost-button {
+  margin-top: 20rpx;
+  background: #ffffff;
+  color: var(--brand);
+  border: 1rpx solid rgba(15, 118, 110, 0.35);
+  border-radius: 16rpx;
+  font-size: 26rpx;
+}
+
+.ghost-button::after {
+  border: none;
+}
+
+/* ---------------------------------------------------------------- 空态 */
+.empty-card .muted {
+  display: block;
+  margin-top: 8rpx;
+}
+
+/* ---------------------------------------------------------------- 记录摘要 */
+.history-card {
+  padding: 28rpx 30rpx;
+}
+
+.history-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.history-date__day {
+  display: block;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.history-date__time {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: var(--muted);
+}
+
+.status-tag {
+  flex-shrink: 0;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.status-tag--ok {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.status-tag--danger {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.status-tag--neutral {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.history-title {
+  margin: 14rpx 0 4rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 12rpx;
+}
+
+.chip {
+  padding: 6rpx 16rpx;
+  border-radius: 8rpx;
+  background: #f8fafc;
+  border: 1rpx solid var(--line);
+  font-size: 22rpx;
+  color: #334155;
+}
+
+.history-metrics {
+  display: flex;
+  gap: 12rpx;
+  margin-top: 18rpx;
+  padding: 16rpx 0;
+  border-top: 1rpx solid var(--line);
+  border-bottom: 1rpx solid var(--line);
+}
+
+.metric {
+  flex: 1;
+  text-align: center;
+}
+
+.metric__value {
+  display: block;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.metric__label {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  color: var(--muted);
+}
+
+.history-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 16rpx;
+}
+
+.history-sets {
+  font-size: 22rpx;
+  color: var(--muted);
+}
+
+.safety-tag {
+  padding: 4rpx 14rpx;
+  border-radius: 8rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+}
+
+.safety--caution {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.safety--danger {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.history-arrow {
+  margin-left: auto;
+  font-size: 22rpx;
+  color: var(--brand);
+}
+
+.list-footer {
+  padding: 24rpx 0 8rpx;
+  text-align: center;
+}
+
+.list-footer__text {
+  font-size: 22rpx;
+  color: #94a3b8;
+}
+
+.list-footer__text--error {
+  color: #b45309;
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- 免责声明 */
+.disclaimer {
+  margin-top: 24rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: #fff7ed;
+  border: 1rpx solid #fed7aa;
+}
+
+.disclaimer__title {
+  display: block;
+  margin-bottom: 8rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #9a3412;
+}
+
+.disclaimer__text {
+  display: block;
+  font-size: 22rpx;
+  line-height: 1.7;
+  color: #7c2d12;
+}
