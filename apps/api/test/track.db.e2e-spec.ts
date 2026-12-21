@@ -298,7 +298,8 @@ describeDb('训练执行与记录真库 e2e（需要 PostgreSQL + 0008～0010 �
     expect(row.rows[0]).toMatchObject({
       status: 'aborted',
       effective_level: 'L3',
-      level_source: 'max',
+      // 本请求未传 clientLevel，最终等级由服务端判定
+      level_source: 'server',
       safety_copy_version: 'safety-copy-v1',
     });
     expect(row.rows[0]?.ended_at).not.toBeNull();

@@ -10,6 +10,8 @@ import type {
   LatestSafetyEventRow,
   RecordSetInput,
   RecordSetOutcome,
+  SessionHistoryFilter,
+  SessionHistoryRow,
   SessionStatsRow,
   SessionTerminalPatch,
 } from '../../src/modules/track/training-session.repository';
@@ -268,6 +270,63 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
         painScore: session.painScore,
         startedAt: session.startedAt,
         weekIndex: session.weekIndex,
+      }));
+  }
+
+  async listHistory(filter: SessionHistoryFilter): Promise<SessionHistoryRow[]> {
+    const from = filter.fromIso ? Date.parse(filter.fromIso) : null;
+    const to = filter.toIso ? Date.parse(filter.toIso) : null;
+    return [...this.sessions.values()]
+      .filter((session) => {
+        if (session.userId !== filter.userId || session.status === 'in_progress') {
+          return false;
+        }
+        if (filter.status && session.status !== filter.status) {
+          return false;
+        }
+        const started = Date.parse(session.startedAt);
+        if (from !== null && started < from) {
+          return false;
+        }
+        if (to !== null && started >= to) {
+          return false;
+        }
+        if (filter.cursor) {
+          if (session.startedAt > filter.cursor.startedAt) {
+            return false;
+          }
+          if (session.startedAt === filter.cursor.startedAt && session.id >= filter.cursor.id) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((left, right) =>
+        left.startedAt === right.startedAt
+          ? right.id.localeCompare(left.id)
+          : right.startedAt.localeCompare(left.startedAt),
+      )
+      .slice(0, filter.limit)
+      .map((session) => ({
+        id: session.id,
+        planId: session.planId,
+        planVersion: session.planRowVersion,
+        weekIndex: session.weekIndex,
+        dayOfWeek: session.dayOfWeek,
+        sessionTitle: session.sessionTitle,
+        sessionType: session.sessionType,
+        status: session.status,
+        completionRate: session.completionRate,
+        plannedSets: session.plannedSets,
+        completedSets: session.completedSets,
+        durationSec: session.durationSec,
+        sessionRpe: session.sessionRpe,
+        startedAt: session.startedAt,
+        endedAt: session.endedAt,
+        planSuperseded: session.planSuperseded,
+        effectiveLevel: session.effectiveLevel,
+        safetyEventId: session.safetyEventId,
+        stopReason: session.stopReason,
       }));
   }
 

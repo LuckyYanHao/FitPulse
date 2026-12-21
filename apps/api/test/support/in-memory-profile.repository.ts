@@ -8,9 +8,10 @@ import type {
 } from '../../src/modules/profile/domain/profile.types';
 import type {
   ProfileAuditContext,
+  ProfileErasureReceipt,
   ProfileUpdateResult,
 } from '../../src/modules/profile/profile.repository';
-import { ProfileRepository } from '../../src/modules/profile/profile.repository';
+import { ERASURE_SCOPE, ProfileRepository } from '../../src/modules/profile/profile.repository';
 
 /**
  * 测试用内存仓储：
@@ -20,6 +21,7 @@ import { ProfileRepository } from '../../src/modules/profile/profile.repository'
 export class InMemoryProfileRepository extends ProfileRepository {
   readonly profiles = new Map<string, Profile>();
   readonly accessLog: ProfileAccessEvent[] = [];
+  readonly erasures = new Map<string, ProfileErasureReceipt>();
 
   async findByUserId(userId: string): Promise<Profile | null> {
     for (const profile of this.profiles.values()) {
@@ -110,6 +112,60 @@ export class InMemoryProfileRepository extends ProfileRepository {
 
   async recordAccess(event: ProfileAccessEvent): Promise<void> {
     this.accessLog.push(event);
+  }
+
+  /** 内存版硬删除：只清理画像本身；计划/训练级联由真实 PostgreSQL e2e 覆盖 */
+  async eraseByUserId(_userId: string, _requestId: string | null): Promise<ProfileErasureReceipt> {
+    const profile = [...this.profiles.values()].find((item) => item.userId === _userId);
+    const prior = this.erasures.get(_userId);
+    if (!profile) {
+      if (prior) {
+        return { ...clone(prior), erased: false, alreadyErased: true };
+      }
+      const now = new Date().toISOString();
+      return {
+        receiptId: null,
+        profileId: null,
+        erased: false,
+        alreadyErased: true,
+        requestedAt: now,
+        completedAt: now,
+        scope: [...ERASURE_SCOPE],
+        deleted: {
+          profiles: 0,
+          plans: 0,
+          workoutSessions: 0,
+          workoutSetLogs: 0,
+          workoutSafetyEvents: 0,
+        },
+      };
+    }
+
+    this.profiles.delete(profile.id);
+    for (let index = this.accessLog.length - 1; index >= 0; index -= 1) {
+      if (this.accessLog[index]?.profileId === profile.id) {
+        this.accessLog.splice(index, 1);
+      }
+    }
+    const now = new Date().toISOString();
+    const receipt: ProfileErasureReceipt = {
+      receiptId: randomUUID(),
+      profileId: profile.id,
+      erased: true,
+      alreadyErased: false,
+      requestedAt: now,
+      completedAt: now,
+      scope: [...ERASURE_SCOPE],
+      deleted: {
+        profiles: 1,
+        plans: 0,
+        workoutSessions: 0,
+        workoutSetLogs: 0,
+        workoutSafetyEvents: 0,
+      },
+    };
+    this.erasures.set(_userId, receipt);
+    return clone(receipt);
   }
 }
 

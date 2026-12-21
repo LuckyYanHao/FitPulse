@@ -816,6 +816,147 @@ describe('训练执行与记录 HTTP 契约 (e2e)', () => {
     expect(events[0]).toMatchObject({ effectiveLevel: 'L2', source: 'finish' });
   });
 
+  it('历史列表：keyset 游标分页按 startedAt 倒序，不重复不漏项', async () => {
+    const ref = await bootstrapPlan();
+    const sessionIds: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const started = await startSession(context, ref);
+      expect(started.status).toBe(201);
+      const finished = await finishSession(context, started.body.id, 1, `history-finish-${index}`);
+      expect(finished.status).toBe(201);
+      sessionIds.push(started.body.id as string);
+      const stored = context.sessions.sessions.get(started.body.id as string);
+      expect(stored).toBeDefined();
+      stored!.startedAt = new Date(Date.now() - (3 - index) * 60 * 60 * 1000).toISOString();
+    }
+
+    const firstPage = await request(context.app.getHttpServer())
+      .get('/api/v1/training-sessions/history?limit=2')
+      .set('X-User-Id', USER_ID);
+    expect(firstPage.status).toBe(200);
+    expect(firstPage.headers['cache-control']).toBe('no-store');
+    expect(firstPage.body.items).toHaveLength(2);
+    expect(firstPage.body.items[0].id).toBe(sessionIds[2]);
+    expect(firstPage.body.items[1].id).toBe(sessionIds[1]);
+    expect(firstPage.body.hasMore).toBe(true);
+    expect(firstPage.body.nextCursor).toEqual(expect.any(String));
+    expect(firstPage.body.items[0]).toMatchObject({
+      planId: ref.planId,
+      planVersion: 1,
+      weekIndex: ref.weekIndex,
+      dayOfWeek: ref.dayOfWeek,
+      status: 'completed',
+      hasSafetyEvent: false,
+      planSuperseded: false,
+    });
+    expect(firstPage.body.items[0].completionRate).toBeGreaterThanOrEqual(0);
+    expect(firstPage.body.items[0].durationSec).toBeGreaterThanOrEqual(0);
+
+    const secondPage = await request(context.app.getHttpServer())
+      .get(
+        `/api/v1/training-sessions/history?limit=2&cursor=${encodeURIComponent(firstPage.body.nextCursor as string)}`,
+      )
+      .set('X-User-Id', USER_ID);
+    expect(secondPage.status).toBe(200);
+    expect(secondPage.body.items).toHaveLength(1);
+    expect(secondPage.body.items[0].id).toBe(sessionIds[0]);
+    expect(secondPage.body.hasMore).toBe(false);
+    expect(secondPage.body.nextCursor).toBeNull();
+  });
+
+  it('历史列表：状态/时间范围筛选生效，进行中会话不进入历史', async () => {
+    const ref = await bootstrapPlan();
+    const sessionIds: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const started = await startSession(context, ref);
+      expect(started.status).toBe(201);
+      await finishSession(context, started.body.id, 1, `history-filter-finish-${index}`);
+      sessionIds.push(started.body.id as string);
+    }
+
+    const base = Date.now();
+    const times = [base - 3 * 3600_000, base - 2 * 3600_000, base - 1 * 3600_000];
+    context.sessions.sessions.get(sessionIds[0]!)!.startedAt = new Date(times[0]!).toISOString();
+    const aborted = context.sessions.sessions.get(sessionIds[1]!)!;
+    aborted.startedAt = new Date(times[1]!).toISOString();
+    aborted.status = 'aborted';
+    aborted.stopReason = 'red_flag';
+    aborted.effectiveLevel = 'L3';
+    aborted.safetyEventId = '11111111-1111-4111-8111-111111111111';
+    aborted.painScore = 8;
+    context.sessions.sessions.get(sessionIds[2]!)!.startedAt = new Date(times[2]!).toISOString();
+    context.sessions.sessions.get(sessionIds[2]!)!.status = 'in_progress';
+
+    const all = await request(context.app.getHttpServer())
+      .get('/api/v1/training-sessions/history')
+      .set('X-User-Id', USER_ID);
+    expect(all.status).toBe(200);
+    expect(all.body.items).toHaveLength(2);
+    expect(all.body.items[0].id).toBe(sessionIds[1]);
+    expect(all.body.items[1].id).toBe(sessionIds[0]);
+
+    const abortedOnly = await request(context.app.getHttpServer())
+      .get('/api/v1/training-sessions/history?status=aborted')
+      .set('X-User-Id', USER_ID);
+    expect(abortedOnly.status).toBe(200);
+    expect(abortedOnly.body.items).toHaveLength(1);
+    expect(abortedOnly.body.items[0]).toMatchObject({
+      status: 'aborted',
+      hasSafetyEvent: true,
+      effectiveLevel: 'L3',
+    });
+    expect(abortedOnly.body.items[0]).not.toHaveProperty('painArea');
+    expect(abortedOnly.body.items[0]).not.toHaveProperty('symptomCodes');
+
+    const from = new Date(base - 2.5 * 3600_000).toISOString();
+    const to = new Date(base - 1.5 * 3600_000).toISOString();
+    const range = await request(context.app.getHttpServer())
+      .get(
+        `/api/v1/training-sessions/history?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      )
+      .set('X-User-Id', USER_ID);
+    expect(range.status).toBe(200);
+    expect(range.body.items).toHaveLength(1);
+    expect(range.body.items[0].id).toBe(sessionIds[1]);
+    expect(range.body.filters).toEqual({ from, to, status: null });
+
+    const other = await request(context.app.getHttpServer())
+      .get('/api/v1/training-sessions/history')
+      .set('X-User-Id', OTHER_USER_ID);
+    expect(other.status).toBe(200);
+    expect(other.body.items).toEqual([]);
+    expect(other.body.nextCursor).toBeNull();
+  });
+
+  it('历史列表：非法时间范围/游标/状态/分页参数返回 400', async () => {
+    const invalidRange = await request(context.app.getHttpServer())
+      .get(
+        `/api/v1/training-sessions/history?from=${encodeURIComponent('2026-02-01T00:00:00.000Z')}&to=${encodeURIComponent('2026-01-01T00:00:00.000Z')}`,
+      )
+      .set('X-User-Id', USER_ID);
+    expect(invalidRange.status).toBe(400);
+    expect(invalidRange.body.error.code).toBe('VALIDATION_ERROR');
+    expect(invalidRange.body.error.details[0].field).toBe('from');
+
+    const invalidCursor = await request(context.app.getHttpServer())
+      .get('/api/v1/training-sessions/history?cursor=not-a-cursor')
+      .set('X-User-Id', USER_ID);
+    expect(invalidCursor.status).toBe(400);
+    expect(invalidCursor.body.error.details[0].field).toBe('cursor');
+
+    const invalidStatus = await request(context.app.getHttpServer())
+      .get('/api/v1/training-sessions/history?status=in_progress')
+      .set('X-User-Id', USER_ID);
+    expect(invalidStatus.status).toBe(400);
+    expect(invalidStatus.body.error.details[0].field).toBe('status');
+
+    const invalidLimit = await request(context.app.getHttpServer())
+      .get('/api/v1/training-sessions/history?limit=0')
+      .set('X-User-Id', USER_ID);
+    expect(invalidLimit.status).toBe(400);
+    expect(invalidLimit.body.error.details[0].field).toBe('limit');
+  });
+
   it('AR：冷却期 active_recovery 按白名单裁剪，plannedSets=0 且返回策略版本', async () => {
     const profile = await createProfile(context, USER_ID, {
       goal: 'general_fitness',

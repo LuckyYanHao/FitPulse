@@ -1,6 +1,9 @@
 import type {
+  HistoryStatus,
   SafetyLevel,
   SafetyLevelSource,
+  SessionStatus,
+  SessionType,
   StopReason,
   WorkoutSafetyEventRecord,
   WorkoutSessionRecord,
@@ -76,6 +79,41 @@ export interface SessionStatsRow {
   painScore: number | null;
   startedAt: string;
   weekIndex: number;
+}
+
+/** 历史列表查询条件：owner 由 userId 强制，游标为 keyset（startedAt,id） */
+export interface SessionHistoryFilter {
+  userId: string;
+  fromIso: string | null;
+  toIso: string | null;
+  status: HistoryStatus | null;
+  cursor: { startedAt: string; id: string } | null;
+  /** 期望最多返回行数（服务层传 limit+1 判断是否还有下一页） */
+  limit: number;
+}
+
+/** 历史摘要行：不含疼痛/症状明文，避免列表接口扩大 S3 暴露面 */
+export interface SessionHistoryRow {
+  id: string;
+  planId: string;
+  planVersion: number;
+  weekIndex: number;
+  dayOfWeek: number;
+  sessionTitle: string;
+  sessionType: SessionType;
+  status: SessionStatus;
+  completionRate: number | null;
+  plannedSets: number;
+  completedSets: number;
+  durationSec: number | null;
+  sessionRpe: number | null;
+  startedAt: string;
+  endedAt: string | null;
+  /** 计划当前是否已被重新生成替代（历史展示「旧计划 vX」） */
+  planSuperseded: boolean;
+  effectiveLevel: SafetyLevel | null;
+  safetyEventId: string | null;
+  stopReason: StopReason | null;
 }
 
 export type CreateSessionOutcome =
@@ -160,6 +198,9 @@ export abstract class TrainingSessionRepository {
     fromIso: string,
     toIso: string,
   ): Promise<SessionStatsRow[]>;
+
+  /** 历史列表：仅已结束会话，按 started_at DESC, id DESC keyset 分页 */
+  abstract listHistory(filter: SessionHistoryFilter): Promise<SessionHistoryRow[]>;
 
   /** 会话期间画像/规则/计划变化标记（不中断当前会话） */
   abstract markStale(input: {

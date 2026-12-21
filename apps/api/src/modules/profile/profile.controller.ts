@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -19,6 +20,7 @@ import { CreateProfileDto } from './dto/create-profile.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import type { ProfileView } from './domain/profile.presenter';
 import { presentProfile } from './domain/profile.presenter';
+import type { ProfileErasureReceipt } from './profile.repository';
 import { ProfileService } from './profile.service';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,6 +28,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /**
  * 健康画像 HTTP 入口（契约见 docs/tech/R-PROFILE-001-profile-api.openapi.yaml）。
  * 所有路由强制 owner 校验，并对响应设置 `Cache-Control: no-store`，避免健康数据被缓存。
+ * `DELETE /profiles/me` 为 F-11 撤回与删除：硬删画像并级联计划/训练数据，幂等返回删除回执。
  */
 @Controller('profiles')
 @UseGuards(IdentityGuard)
@@ -57,6 +60,17 @@ export class ProfileController {
     const profile = await this.profiles.getMine(userId, includeSensitive, requestIdOf(request));
     res.setHeader('Cache-Control', 'no-store');
     return presentProfile(profile, includeSensitive);
+  }
+
+  @Delete('me')
+  async eraseMine(
+    @CurrentUserId() userId: string,
+    @Req() request: RequestWithId,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<ProfileErasureReceipt> {
+    const receipt = await this.profiles.erase(userId, requestIdOf(request));
+    res.setHeader('Cache-Control', 'no-store');
+    return receipt;
   }
 
   @Get(':profileId')

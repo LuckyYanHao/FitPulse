@@ -15,6 +15,13 @@ export type SessionStatus = (typeof SESSION_STATUSES)[number];
 export const SET_STATUSES = ['completed', 'skipped'] as const;
 export type SetStatus = (typeof SET_STATUSES)[number];
 
+/**
+ * 历史列表只展示已结束会话（PRD HI-01/HI-03）；
+ * 进行中会话通过 GET /training-sessions/current 续训，不进入历史。
+ */
+export const HISTORY_STATUSES = ['completed', 'aborted', 'skipped', 'auto_closed'] as const;
+export type HistoryStatus = (typeof HISTORY_STATUSES)[number];
+
 export const SESSION_TYPES = ['training', 'active_recovery'] as const;
 export type SessionType = (typeof SESSION_TYPES)[number];
 

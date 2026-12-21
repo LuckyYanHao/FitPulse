@@ -9,10 +9,12 @@ import { RulesetService } from '../plan/rules/ruleset.service';
 import { FieldCipherService } from '../profile/crypto/field-cipher.service';
 import { ProfileRepository } from '../profile/profile.repository';
 import type { FinishSessionDto } from './dto/finish-session.dto';
+import type { HistoryQueryDto } from './dto/history-query.dto';
 import type { RecordSetDto } from './dto/record-set.dto';
 import type { StartSessionDto } from './dto/start-session.dto';
 import { resolveCompletionRate, isValidCompletion } from './domain/completion';
 import { resolveSafetyCooldown } from './domain/cooldown';
+import { decodeHistoryCursor, encodeHistoryCursor } from './domain/history-cursor';
 import { trimRecoverySession } from './domain/recovery';
 import { validateReplacement } from './domain/replacement';
 import {
@@ -33,10 +35,12 @@ import {
 } from './domain/track.types';
 import type {
   FinishResult,
+  HistoryStatus,
   PainArea,
   SafetyLevel,
   SafetyLevelSource,
   SessionStatus,
+  SessionType,
   SymptomCode,
   TrainingSessionView,
   TrainingSetView,
@@ -46,7 +50,7 @@ import type {
 } from './domain/track.types';
 import type { SafetyCooldownDecision } from './domain/cooldown';
 import { TrainingSessionRepository } from './training-session.repository';
-import type { LatestSafetyEventRow } from './training-session.repository';
+import type { LatestSafetyEventRow, SessionHistoryRow } from './training-session.repository';
 
 const IDEMPOTENCY_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -111,6 +115,45 @@ export interface WeeklyStatsResult {
   streak: { currentWeeks: number; longestWeeks: number };
   disclaimer: string;
 }
+
+/** 历史列表摘要（PRD HI-02）：不含疼痛/症状明细，详情走 GET /training-sessions/{id} */
+export interface SessionHistoryItem {
+  id: string;
+  startedAt: string;
+  endedAt: string | null;
+  planId: string;
+  planVersion: number;
+  weekIndex: number;
+  dayOfWeek: number;
+  sessionTitle: string;
+  sessionType: SessionType;
+  status: SessionStatus;
+  completionRate: number | null;
+  plannedSets: number;
+  completedSets: number;
+  durationSec: number | null;
+  sessionRpe: number | null;
+  hasSafetyEvent: boolean;
+  effectiveLevel: SafetyLevel | null;
+  planSuperseded: boolean;
+}
+
+export interface SessionHistoryPage {
+  items: SessionHistoryItem[];
+  limit: number;
+  hasMore: boolean;
+  /** 下一页游标；无更多数据为 null */
+  nextCursor: string | null;
+  /** 本次查询生效的筛选条件（回显，便于端侧校验） */
+  filters: {
+    from: string | null;
+    to: string | null;
+    status: HistoryStatus | null;
+  };
+  disclaimer: string;
+}
+
+const DEFAULT_HISTORY_LIMIT = 20;
 
 @Injectable()
 export class TrainingSessionService {
@@ -935,6 +978,53 @@ export class TrainingSessionService {
   }
 
   /**
+   * 历史列表（PRD 11.1 / API-09）：
+   * - 仅已结束会话，按 `startedAt` 倒序 keyset 分页（游标不透明，禁止 offset）；
+   * - 时间范围为左闭右开 `[from, to)`，与周统计口径一致；
+   * - 摘要不返回疼痛/症状明文，详情复用 GET /training-sessions/{id}。
+   */
+  async history(userId: string, query: HistoryQueryDto): Promise<SessionHistoryPage> {
+    const limit = query.limit ?? DEFAULT_HISTORY_LIMIT;
+    const from = query.from ?? null;
+    const to = query.to ?? null;
+    if (from && to && Date.parse(from) >= Date.parse(to)) {
+      throw ApiError.validation([{ field: 'from', message: 'from 必须早于 to' }]);
+    }
+
+    let cursor: ReturnType<typeof decodeHistoryCursor> = null;
+    if (query.cursor) {
+      cursor = decodeHistoryCursor(query.cursor);
+      if (!cursor) {
+        throw ApiError.validation([
+          { field: 'cursor', message: 'cursor 无效，请使用上一页返回的 nextCursor' },
+        ]);
+      }
+    }
+
+    const rows = await this.sessions.listHistory({
+      userId,
+      fromIso: from,
+      toIso: to,
+      status: query.status ?? null,
+      cursor,
+      limit: limit + 1,
+    });
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const last = pageRows[pageRows.length - 1];
+
+    return {
+      items: pageRows.map(toHistoryItem),
+      limit,
+      hasMore,
+      nextCursor:
+        hasMore && last ? encodeHistoryCursor({ startedAt: last.startedAt, id: last.id }) : null,
+      filters: { from, to, status: query.status ?? null },
+      disclaimer: TRACK_DISCLAIMER,
+    };
+  }
+
+  /**
    * 周统计（PRD 10.4 / 11.3）：
    * - 计划周以计划创建时间所在自然周（周一，Asia/Shanghai）为第 1 周锚点（TBD-09 默认）；
    * - 仅统计当前 active 计划；完成率分母为该周计划训练次数，未完成记 0（保守口径）。
@@ -1428,6 +1518,31 @@ function buildFinishResult(session: WorkoutSessionRecord): FinishResult {
     safetyTriggerVersion: session.safetyTriggerVersion,
     safetyCopyVersion: session.safetyCopyVersion,
     disclaimer: TRACK_DISCLAIMER,
+  };
+}
+
+function toHistoryItem(row: SessionHistoryRow): SessionHistoryItem {
+  return {
+    id: row.id,
+    startedAt: row.startedAt,
+    endedAt: row.endedAt,
+    planId: row.planId,
+    planVersion: row.planVersion,
+    weekIndex: row.weekIndex,
+    dayOfWeek: row.dayOfWeek,
+    sessionTitle: row.sessionTitle,
+    sessionType: row.sessionType,
+    status: row.status,
+    completionRate: row.completionRate,
+    plannedSets: row.plannedSets,
+    completedSets: row.completedSets,
+    durationSec: row.durationSec,
+    sessionRpe: row.sessionRpe,
+    // 安全事件标记只暴露「是否发生 + 最高等级」，不返回症状/疼痛明细（详情接口 owner 校验后返回）
+    hasSafetyEvent:
+      row.effectiveLevel !== null || row.safetyEventId !== null || row.stopReason === 'red_flag',
+    effectiveLevel: row.effectiveLevel,
+    planSuperseded: row.planSuperseded,
   };
 }
 

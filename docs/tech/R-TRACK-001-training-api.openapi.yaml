@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: FitPulse 训练执行与记录 API（R-TRACK-001）
-  version: 2.1.0
+  version: 2.2.0
   description: |
-    训练执行与记录服务端契约：开始训练、组记录、不适上报、结束打卡、会话查询与周统计。
+    训练执行与记录服务端契约：开始训练、组记录、不适上报、结束打卡、会话查询、训练历史与周统计。
 
     **统一约定**
     - 所有接口需要 `X-User-Id`（开发态身份，接入登录后由鉴权中间件注入）；缺失或非法返回 401。
@@ -53,6 +53,14 @@ info:
     **默认值（PRD 未决项，已按此实现）**
     - 有效完成阈值 80%（TBD-03）；结束打卡未记录组按 `skipped` 落库，不默认完成（AC-10）。
     - 周统计按 Asia/Shanghai 自然周（周一为起点），计划第 1 周锚定计划创建时间所在周（TBD-09）。
+
+    **训练历史（v2.2.0 / R-TRACK-001 F-10）**
+    - `GET /training-sessions/history` 使用 keyset 游标分页，倒序 `startedAt DESC, id DESC`；
+      不使用 offset，避免新增记录导致翻页重复或漏项（PRD HI-01）。
+    - 仅返回已结束会话（`completed` / `aborted` / `skipped` / `auto_closed`）；
+      进行中会话通过 `GET /training-sessions/current` 获取。
+    - 支持时间范围（左闭右开 `[from, to)`）与状态筛选；列表只返回摘要，
+      不返回疼痛部位/症状明细，详情复用 `GET /training-sessions/{id}`。
 servers:
   - url: /api/v1
 security:
@@ -230,6 +238,37 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+  /training-sessions/history:
+    get:
+      tags: [TrainingSession]
+      operationId: getTrainingSessionHistory
+      summary: 训练历史列表（keyset 游标分页）
+      description: |
+        仅返回已结束会话（`completed` / `aborted` / `skipped` / `auto_closed`）；
+        进行中会话请使用 `GET /training-sessions/current`。
+        - 倒序 `startedAt DESC, id DESC`，keyset 游标分页（不使用 offset）；
+        - 时间范围左闭右开 `[from, to)`，`from` / `to` 为 ISO 8601 时间；
+        - 列表为摘要，不含疼痛/症状明细；详情复用 `GET /training-sessions/{id}`；
+        - 旧计划记录以 `planSuperseded=true` 标识（PRD HI-04），不参与当前周统计；
+        - 响应 `Cache-Control: no-store`，健康相关数据禁止缓存。
+      parameters:
+        - $ref: '#/components/parameters/HistoryCursor'
+        - $ref: '#/components/parameters/HistoryLimit'
+        - $ref: '#/components/parameters/HistoryFrom'
+        - $ref: '#/components/parameters/HistoryTo'
+        - $ref: '#/components/parameters/HistoryStatus'
+      responses:
+        '200':
+          description: 历史分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingHistoryPage'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
 
   /training-sessions/{id}:
     get:
@@ -468,6 +507,52 @@ components:
         minLength: 8
         maxLength: 128
         pattern: '^[A-Za-z0-9._:-]+$'
+    HistoryCursor:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        上一页返回的 `nextCursor`（不透明 base64url 字符串）。
+        非法或被篡改返回 `400 VALIDATION_ERROR`（details[].field=cursor）。
+      schema:
+        type: string
+        maxLength: 512
+        pattern: '^[A-Za-z0-9_-]+$'
+    HistoryLimit:
+      name: limit
+      in: query
+      required: false
+      description: 每页条数；默认 20，最大 100。
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    HistoryFrom:
+      name: from
+      in: query
+      required: false
+      description: 起始时间（含），ISO 8601；必须早于 `to`。
+      schema:
+        type: string
+        format: date-time
+        example: '2026-11-01T00:00:00.000Z'
+    HistoryTo:
+      name: to
+      in: query
+      required: false
+      description: 结束时间（不含），ISO 8601。
+      schema:
+        type: string
+        format: date-time
+        example: '2026-12-01T00:00:00.000Z'
+    HistoryStatus:
+      name: status
+      in: query
+      required: false
+      description: 仅允许已结束状态；进行中会话不在历史列表。
+      schema:
+        $ref: '#/components/schemas/TrainingHistoryStatus'
 
   responses:
     ValidationError:
@@ -721,6 +806,90 @@ components:
         version:
           type: integer
           minimum: 1
+
+    TrainingHistoryStatus:
+      type: string
+      description: 历史列表允许的已结束会话状态
+      enum: [completed, aborted, skipped, auto_closed]
+
+    TrainingHistoryItem:
+      type: object
+      description: 训练历史摘要（不含疼痛/症状明细，详情见 GET /training-sessions/{id}）
+      required:
+        - id
+        - startedAt
+        - endedAt
+        - planId
+        - planVersion
+        - weekIndex
+        - dayOfWeek
+        - sessionTitle
+        - sessionType
+        - status
+        - completionRate
+        - plannedSets
+        - completedSets
+        - durationSec
+        - sessionRpe
+        - hasSafetyEvent
+        - effectiveLevel
+        - planSuperseded
+      properties:
+        id: { type: string, format: uuid }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: [string, 'null'], format: date-time }
+        planId: { type: string, format: uuid }
+        planVersion: { type: integer, description: 会话快照的计划行版本 }
+        weekIndex: { type: integer, minimum: 1, maximum: 12 }
+        dayOfWeek: { type: integer, minimum: 1, maximum: 7 }
+        sessionTitle: { type: string }
+        sessionType: { type: string, enum: [training, active_recovery] }
+        status:
+          type: string
+          enum: [completed, aborted, skipped, auto_closed]
+        completionRate:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+          description: active_recovery 与无主训练动作为 null
+        plannedSets: { type: integer, minimum: 0 }
+        completedSets: { type: integer, minimum: 0 }
+        durationSec: { type: [integer, 'null'], minimum: 0 }
+        sessionRpe: { type: [integer, 'null'], minimum: 1, maximum: 10 }
+        hasSafetyEvent:
+          type: boolean
+          description: 是否存在安全事件（L1/L2/L3 或 red_flag 终止），不含明细
+        effectiveLevel:
+          type: [string, 'null']
+          enum: [L1, L2, L3, null]
+        planSuperseded:
+          type: boolean
+          description: 所属计划是否已被重新生成替代（PRD HI-04，展示「旧计划 vX」）
+
+    TrainingHistoryPage:
+      type: object
+      required: [items, limit, hasMore, nextCursor, filters, disclaimer]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrainingHistoryItem'
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        hasMore: { type: boolean }
+        nextCursor:
+          type: [string, 'null']
+          description: 下一页游标；`hasMore=false` 时为 null
+        filters:
+          type: object
+          required: [from, to, status]
+          properties:
+            from: { type: [string, 'null'], format: date-time }
+            to: { type: [string, 'null'], format: date-time }
+            status:
+              oneOf:
+                - $ref: '#/components/schemas/TrainingHistoryStatus'
+                - type: 'null'
+        disclaimer: { type: string }
 
     TrainingSet:
       type: object

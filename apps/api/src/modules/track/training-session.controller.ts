@@ -1,14 +1,16 @@
-import { Body, Controller, Get, Headers, Param, Post, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Query, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { CurrentUserId, IdentityGuard } from '../../common/identity/identity.guard';
 import { FeedbackDto } from './dto/feedback.dto';
 import { FinishSessionDto } from './dto/finish-session.dto';
+import { HistoryQueryDto } from './dto/history-query.dto';
 import { RecordSetDto } from './dto/record-set.dto';
 import { StartSessionDto } from './dto/start-session.dto';
 import type { FinishResult, TrainingSessionView } from './domain/track.types';
 import type {
   FeedbackResult,
   RecordSetResult,
+  SessionHistoryPage,
   StartSessionResult,
 } from './training-session.service';
 import { TrainingSessionService } from './training-session.service';
@@ -19,7 +21,7 @@ import { TrainingSessionService } from './training-session.service';
  * - 组记录：POST /training-sessions/{id}/sets（exerciseId+setIndex 幂等）；
  * - 不适上报：POST /training-sessions/{id}/feedback（红旗/疼痛≥7 终止）；
  * - 结束打卡：POST /training-sessions/{id}/finish（Idempotency-Key 必填）；
- * - 查询：GET /training-sessions/current、GET /training-sessions/{id}。
+ * - 查询：GET /training-sessions/current、GET /training-sessions/history、GET /training-sessions/{id}。
  * 训练记录含健康数据，响应统一禁缓存。
  */
 @Controller('training-sessions')
@@ -52,6 +54,16 @@ export class TrainingSessionController {
   ): Promise<TrainingSessionView> {
     res.setHeader('Cache-Control', 'no-store');
     return this.sessions.getCurrent(userId);
+  }
+
+  @Get('history')
+  async history(
+    @CurrentUserId() userId: string,
+    @Query() query: HistoryQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<SessionHistoryPage> {
+    res.setHeader('Cache-Control', 'no-store');
+    return this.sessions.history(userId, query);
   }
 
   @Get(':id')

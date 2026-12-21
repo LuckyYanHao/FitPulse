@@ -4,7 +4,7 @@ import { ApiError } from '../../common/errors/api-error';
 import { maskId } from '../../common/logging/redaction';
 import type { AppConfig } from '../../config/configuration';
 import { ProfileRepository } from './profile.repository';
-import type { ProfileAuditContext } from './profile.repository';
+import type { ProfileAuditContext, ProfileErasureReceipt } from './profile.repository';
 import { evaluateRiskFlags } from './domain/risk-rules';
 import { computeRiskDigest } from './domain/risk-digest';
 import {
@@ -146,6 +146,19 @@ export class ProfileService {
       `画像已更新 profileId=${maskId(profileId)} actor=${maskId(userId)} version=${result.profile.version}`,
     );
     return result.profile;
+  }
+
+  /**
+   * 撤回授权与删除数据（R-PROFILE-001 F-11 / AC-10）：
+   * 物理删除画像并由数据库级联清理计划与训练数据；返回删除回执，重复调用幂等。
+   * 审计只记录删除范围与行数，不含任何健康字段值。
+   */
+  async erase(userId: string, requestId: string | null): Promise<ProfileErasureReceipt> {
+    const receipt = await this.repository.eraseByUserId(userId, requestId);
+    this.logger.log(
+      `画像删除 userId=${maskId(userId)} erased=${receipt.erased} alreadyErased=${receipt.alreadyErased} receiptId=${receipt.receiptId ?? 'none'}`,
+    );
+    return receipt;
   }
 
   /** 风险摘要密钥：优先配置注入，其次环境变量（单测直接 new 时不依赖 Nest 配置） */

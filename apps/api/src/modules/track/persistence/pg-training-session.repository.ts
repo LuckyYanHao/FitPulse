@@ -21,6 +21,8 @@ import type {
   LatestSafetyEventRow,
   RecordSetInput,
   RecordSetOutcome,
+  SessionHistoryFilter,
+  SessionHistoryRow,
   SessionStatsRow,
   SessionTerminalPatch,
 } from '../training-session.repository';
@@ -705,6 +707,82 @@ export class PgTrainingSessionRepository extends TrainingSessionRepository {
       painScore: row.pain_score,
       startedAt: row.started_at.toISOString(),
       weekIndex: row.week_index,
+    }));
+  }
+
+  async listHistory(filter: SessionHistoryFilter): Promise<SessionHistoryRow[]> {
+    const result = await this.pool.query<{
+      id: string;
+      plan_id: string;
+      plan_row_version: number;
+      week_index: number;
+      day_of_week: number;
+      session_title: string;
+      session_type: SessionType;
+      status: SessionStatus;
+      completion_rate: string | number | null;
+      planned_sets: number;
+      completed_sets: number;
+      duration_sec: number | null;
+      session_rpe: number | null;
+      started_at: Date;
+      ended_at: Date | null;
+      plan_superseded: boolean;
+      effective_level: SessionHistoryRow['effectiveLevel'];
+      safety_event_id: string | null;
+      stop_reason: StopReason | null;
+    }>(
+      `SELECT s.id, s.plan_id, s.plan_row_version, s.week_index, s.day_of_week,
+              s.session_title, s.session_type, s.status, s.completion_rate,
+              s.planned_sets, s.completed_sets, s.duration_sec, s.session_rpe,
+              s.started_at, s.ended_at,
+              COALESCE(p.status = 'superseded', false) AS plan_superseded,
+              s.effective_level, s.safety_event_id, s.stop_reason
+         FROM workout_sessions s
+         LEFT JOIN plans p ON p.id = s.plan_id
+        WHERE s.user_id = $1
+          AND s.deleted_at IS NULL
+          AND s.status <> 'in_progress'
+          AND ($2::timestamptz IS NULL OR s.started_at >= $2)
+          AND ($3::timestamptz IS NULL OR s.started_at < $3)
+          AND ($4::text IS NULL OR s.status = $4)
+          AND (
+            $5::timestamptz IS NULL
+            OR (s.started_at, s.id) < ($5::timestamptz, $6::uuid)
+          )
+        ORDER BY s.started_at DESC, s.id DESC
+        LIMIT $7`,
+      [
+        filter.userId,
+        filter.fromIso,
+        filter.toIso,
+        filter.status,
+        filter.cursor?.startedAt ?? null,
+        filter.cursor?.id ?? null,
+        filter.limit,
+      ],
+    );
+
+    return result.rows.map((row) => ({
+      id: row.id,
+      planId: row.plan_id,
+      planVersion: row.plan_row_version,
+      weekIndex: row.week_index,
+      dayOfWeek: row.day_of_week,
+      sessionTitle: row.session_title,
+      sessionType: row.session_type,
+      status: row.status,
+      completionRate: row.completion_rate === null ? null : Number(row.completion_rate),
+      plannedSets: row.planned_sets,
+      completedSets: row.completed_sets,
+      durationSec: row.duration_sec,
+      sessionRpe: row.session_rpe,
+      startedAt: row.started_at.toISOString(),
+      endedAt: row.ended_at ? row.ended_at.toISOString() : null,
+      planSuperseded: row.plan_superseded,
+      effectiveLevel: row.effective_level,
+      safetyEventId: row.safety_event_id,
+      stopReason: row.stop_reason,
     }));
   }
 

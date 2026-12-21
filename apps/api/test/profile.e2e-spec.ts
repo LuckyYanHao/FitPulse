@@ -389,4 +389,70 @@ describe('健康画像 HTTP 契约 (e2e)', () => {
       requestId: 'trace-abc_123',
     });
   });
+
+  it('F-11 删除画像：返回删除回执，重复删除幂等且不创建新回执', async () => {
+    const created = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', USER_ID)
+      .send(validCreatePayload());
+    expect(created.status).toBe(201);
+
+    const erased = await request(context.app.getHttpServer())
+      .delete('/api/v1/profiles/me')
+      .set('X-User-Id', USER_ID)
+      .set('X-Request-Id', 'trace-erase-001');
+    expect(erased.status).toBe(200);
+    expect(erased.headers['cache-control']).toBe('no-store');
+    expect(erased.body).toMatchObject({
+      erased: true,
+      alreadyErased: false,
+      deleted: { profiles: 1 },
+    });
+    expect(erased.body.receiptId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(erased.body.scope).toEqual(
+      expect.arrayContaining(['profile', 'plans', 'workout_sessions', 'workout_safety_events']),
+    );
+    expect(erased.body.completedAt).toBeTruthy();
+
+    const me = await request(context.app.getHttpServer())
+      .get('/api/v1/profiles/me')
+      .set('X-User-Id', USER_ID);
+    expect(me.status).toBe(404);
+    expect(me.body.error.code).toBe('PROFILE_NOT_FOUND');
+    expect(context.repository.profiles.size).toBe(0);
+
+    const replay = await request(context.app.getHttpServer())
+      .delete('/api/v1/profiles/me')
+      .set('X-User-Id', USER_ID);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toMatchObject({
+      erased: false,
+      alreadyErased: true,
+      receiptId: erased.body.receiptId,
+    });
+    expect(context.repository.erasures.size).toBe(1);
+  });
+
+  it('F-11 删除画像：未建档用户 DELETE 幂等成功，且不影响他人画像', async () => {
+    const untouched = await request(context.app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('X-User-Id', OTHER_USER_ID)
+      .send(validCreatePayload());
+    expect(untouched.status).toBe(201);
+
+    const first = await request(context.app.getHttpServer())
+      .delete('/api/v1/profiles/me')
+      .set('X-User-Id', USER_ID);
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ erased: false, alreadyErased: true, receiptId: null });
+
+    const otherMe = await request(context.app.getHttpServer())
+      .get('/api/v1/profiles/me')
+      .set('X-User-Id', OTHER_USER_ID);
+    expect(otherMe.status).toBe(200);
+    expect(otherMe.body.id).toBe(untouched.body.id);
+
+    const anonymous = await request(context.app.getHttpServer()).delete('/api/v1/profiles/me');
+    expect(anonymous.status).toBe(401);
+  });
 });

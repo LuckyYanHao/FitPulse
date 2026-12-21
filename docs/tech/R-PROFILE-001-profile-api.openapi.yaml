@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: FitPulse API · 健康画像（R-PROFILE-001）
-  version: 1.3.0
+  version: 1.4.0
   description: |
-    健康画像（Profile）服务端契约，覆盖创建、读取、更新三个接口。
+    健康画像（Profile）服务端契约，覆盖创建、读取、更新与删除（撤回授权）。
 
     **通用约定**
     - 全局前缀 `/api/v1`；请求与响应均为 `application/json; charset=utf-8`。
@@ -167,6 +167,84 @@ paths:
           $ref: '#/components/responses/SensitiveConsentRequired'
         '404':
           $ref: '#/components/responses/ProfileNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Profile]
+      operationId: eraseMyProfile
+      summary: 撤回授权并删除当前用户画像数据（PRD F-11）
+      description: |
+        **物理删除**当前用户画像，并由数据库外键级联删除：
+        风险标记、访问审计、训练计划、训练会话、组记录与安全事件。
+        删除范围与行数写入 `profile_erasure_log`，**不记录任何健康字段值**，可作删除回执。
+
+        **幂等**：重复调用返回同一 `receiptId`，`erased=false` 且 `alreadyErased=true`；
+        从未建档也返回 200，不返回 404。并发删除按用户加事务级 advisory lock 串行化，
+        只会产生一条删除审计。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: 删除回执（首次删除或幂等重放均返回 200）
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              description: 健康数据禁止缓存
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileErasureReceipt'
+              examples:
+                firstDelete:
+                  value:
+                    receiptId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+                    profileId: 8f14e45f-ea6b-4a1c-9a4b-0e2f1c3d5e6f
+                    erased: true
+                    alreadyErased: false
+                    requestedAt: '2026-12-21T08:00:00.000Z'
+                    completedAt: '2026-12-21T08:00:00.120Z'
+                    scope:
+                      - profile
+                      - profile_risk_flags
+                      - profile_access_log
+                      - plans
+                      - workout_sessions
+                      - workout_set_logs
+                      - workout_safety_events
+                    deleted:
+                      profiles: 1
+                      plans: 1
+                      workoutSessions: 12
+                      workoutSetLogs: 96
+                      workoutSafetyEvents: 1
+                replay:
+                  value:
+                    receiptId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
+                    profileId: 8f14e45f-ea6b-4a1c-9a4b-0e2f1c3d5e6f
+                    erased: false
+                    alreadyErased: true
+                    requestedAt: '2026-12-21T08:00:00.000Z'
+                    completedAt: '2026-12-21T08:00:00.120Z'
+                    scope:
+                      - profile
+                      - profile_risk_flags
+                      - profile_access_log
+                      - plans
+                      - workout_sessions
+                      - workout_set_logs
+                      - workout_safety_events
+                    deleted:
+                      profiles: 1
+                      plans: 1
+                      workoutSessions: 12
+                      workoutSetLogs: 96
+                      workoutSafetyEvents: 1
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -526,6 +604,58 @@ components:
         - FORBIDDEN
         - CONFLICT
         - INTERNAL_ERROR
+
+    ProfileErasureReceipt:
+      type: object
+      description: |
+        画像删除回执（PRD F-11 / AC-10）。只含删除范围与行数，不含任何健康字段值。
+        重复删除返回同一 `receiptId`，`erased=false` 且 `alreadyErased=true`。
+      required:
+        [receiptId, profileId, erased, alreadyErased, requestedAt, completedAt, scope, deleted]
+      properties:
+        receiptId:
+          type: [string, 'null']
+          format: uuid
+          description: 删除回执 ID；从未建档且无历史回执时为 null
+        profileId:
+          type: [string, 'null']
+          format: uuid
+          description: 被删除的画像 ID；从未建档时为 null
+        erased:
+          type: boolean
+          description: 本次是否实际执行了物理删除
+        alreadyErased:
+          type: boolean
+          description: 是否属于幂等重放/从未建档（上次已删除）
+        requestedAt:
+          type: string
+          format: date-time
+          description: 首次删除申请时间（重放时为原回执时间）
+        completedAt:
+          type: string
+          format: date-time
+        scope:
+          type: array
+          description: 删除范围（本级联由数据库外键保证）
+          items:
+            type: string
+            enum:
+              - profile
+              - profile_risk_flags
+              - profile_access_log
+              - plans
+              - workout_sessions
+              - workout_set_logs
+              - workout_safety_events
+        deleted:
+          type: object
+          required: [profiles, plans, workoutSessions, workoutSetLogs, workoutSafetyEvents]
+          properties:
+            profiles: { type: integer, minimum: 0 }
+            plans: { type: integer, minimum: 0 }
+            workoutSessions: { type: integer, minimum: 0 }
+            workoutSetLogs: { type: integer, minimum: 0 }
+            workoutSafetyEvents: { type: integer, minimum: 0 }
 
     # ---------------------------------------------------------------- 输入区块
     Schedule:

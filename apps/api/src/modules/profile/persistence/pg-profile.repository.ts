@@ -12,8 +12,13 @@ import type {
   RiskEvaluationMetadata,
   RiskFlag,
 } from '../domain/profile.types';
-import type { ProfileAuditContext, ProfileUpdateResult } from '../profile.repository';
-import { ProfileRepository } from '../profile.repository';
+import type {
+  ProfileAuditContext,
+  ProfileErasureCounts,
+  ProfileErasureReceipt,
+  ProfileUpdateResult,
+} from '../profile.repository';
+import { ERASURE_SCOPE, ProfileRepository } from '../profile.repository';
 import { encodeSensitivePayload, mapRowToProfile } from './profile.mapper';
 import type { ProfileRow, RiskFlagRow } from './profile.mapper';
 
@@ -262,6 +267,146 @@ export class PgProfileRepository extends ProfileRepository {
     );
   }
 
+  /**
+   * 画像硬删除（R-PROFILE-001 F-11）：
+   * - 按 user_id 加事务级 advisory lock，串行化同一用户的并发删除，保证只写一条删除审计；
+   * - profiles 物理删除后由外键 CASCADE 清理风险标记、访问日志、计划、会话、组记录与安全事件；
+   * - 审计表 profile_erasure_log 无外键，画像删除后仍保留，且只含计数与追踪 ID（无健康值）。
+   */
+  async eraseByUserId(userId: string, requestId: string | null): Promise<ProfileErasureReceipt> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [userId]);
+
+      const owned = await client.query<{ id: string }>(
+        `SELECT id FROM profiles
+          WHERE user_id = $1 AND deleted_at IS NULL
+          FOR UPDATE`,
+        [userId],
+      );
+      const requestedAt = new Date().toISOString();
+
+      const profile = owned.rows[0];
+      if (!profile) {
+        const prior = await client.query<ErasureLogRow>(
+          `SELECT id, profile_id, scope, deleted_profiles, deleted_plans, deleted_sessions,
+                  deleted_set_logs, deleted_safety_events, created_at
+             FROM profile_erasure_log
+            WHERE user_id = $1
+            ORDER BY created_at DESC
+            LIMIT 1`,
+          [userId],
+        );
+        await client.query('COMMIT');
+        const row = prior.rows[0];
+        if (!row) {
+          const completedAt = new Date().toISOString();
+          return {
+            receiptId: null,
+            profileId: null,
+            erased: false,
+            alreadyErased: true,
+            requestedAt,
+            completedAt,
+            scope: [...ERASURE_SCOPE],
+            deleted: emptyErasureCounts(),
+          };
+        }
+        return {
+          receiptId: row.id,
+          profileId: row.profile_id,
+          erased: false,
+          alreadyErased: true,
+          requestedAt: row.created_at.toISOString(),
+          completedAt: row.created_at.toISOString(),
+          scope: row.scope,
+          deleted: {
+            profiles: row.deleted_profiles,
+            plans: row.deleted_plans,
+            workoutSessions: row.deleted_sessions,
+            workoutSetLogs: row.deleted_set_logs,
+            workoutSafetyEvents: row.deleted_safety_events,
+          },
+        };
+      }
+
+      const profileId = profile.id;
+      // 级联删除前的行数统计：只写计数，不读取任何健康字段值
+      const counted = await client.query<{
+        plans: string;
+        sessions: string;
+        set_logs: string;
+        safety_events: string;
+      }>(
+        `SELECT
+           (SELECT count(*) FROM plans WHERE profile_id = $1) AS plans,
+           (SELECT count(*) FROM workout_sessions WHERE profile_id = $1) AS sessions,
+           (SELECT count(*) FROM workout_set_logs l
+              JOIN workout_sessions s ON s.id = l.session_id
+             WHERE s.profile_id = $1) AS set_logs,
+           (SELECT count(*) FROM workout_safety_events e
+              JOIN workout_sessions s ON s.id = e.session_id
+             WHERE s.profile_id = $1) AS safety_events`,
+        [profileId],
+      );
+      const countedRow = counted.rows[0];
+      const deleted: ProfileErasureCounts = {
+        profiles: 1,
+        plans: Number(countedRow?.plans ?? 0),
+        workoutSessions: Number(countedRow?.sessions ?? 0),
+        workoutSetLogs: Number(countedRow?.set_logs ?? 0),
+        workoutSafetyEvents: Number(countedRow?.safety_events ?? 0),
+      };
+
+      await client.query(`DELETE FROM profiles WHERE id = $1 AND user_id = $2`, [
+        profileId,
+        userId,
+      ]);
+
+      const receiptId = randomUUID();
+      await client.query(
+        `INSERT INTO profile_erasure_log (
+           id, user_id, profile_id, request_id, scope,
+           deleted_profiles, deleted_plans, deleted_sessions, deleted_set_logs,
+           deleted_safety_events, source
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'api')`,
+        [
+          receiptId,
+          userId,
+          profileId,
+          requestId,
+          [...ERASURE_SCOPE],
+          deleted.profiles,
+          deleted.plans,
+          deleted.workoutSessions,
+          deleted.workoutSetLogs,
+          deleted.workoutSafetyEvents,
+        ],
+      );
+      await client.query('COMMIT');
+
+      this.logger.log(
+        `画像已硬删除 userId=${maskId(userId)} receiptId=${receiptId} plans=${deleted.plans} sessions=${deleted.workoutSessions}`,
+      );
+      return {
+        receiptId,
+        profileId,
+        erased: true,
+        alreadyErased: false,
+        requestedAt,
+        completedAt: new Date().toISOString(),
+        scope: [...ERASURE_SCOPE],
+        deleted,
+      };
+    } catch (error) {
+      await safeRollback(client);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   private async hydrate(row: ProfileRow | undefined): Promise<Profile | null> {
     if (!row) {
       return null;
@@ -306,6 +451,28 @@ export class PgProfileRepository extends ProfileRepository {
       [event.profileId, event.actorUserId, event.action, event.changedFields, event.requestId],
     );
   }
+}
+
+interface ErasureLogRow {
+  id: string;
+  profile_id: string | null;
+  scope: string[];
+  deleted_profiles: number;
+  deleted_plans: number;
+  deleted_sessions: number;
+  deleted_set_logs: number;
+  deleted_safety_events: number;
+  created_at: Date;
+}
+
+function emptyErasureCounts(): ProfileErasureCounts {
+  return {
+    profiles: 0,
+    plans: 0,
+    workoutSessions: 0,
+    workoutSetLogs: 0,
+    workoutSafetyEvents: 0,
+  };
 }
 
 function toFlagRows(flags: RiskFlag[]): RiskFlagRow[] {
