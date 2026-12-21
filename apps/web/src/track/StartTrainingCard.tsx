@@ -49,6 +49,10 @@ interface CooldownState {
   retryAfterSec: number;
   eventId: string | null;
   eventAt: string | null;
+  /** 技术信息只在「技术详情」折叠区展示，不进入面向用户的提示 */
+  code: string;
+  requestId: string | null;
+  window: '0_24h' | '24_72h' | null;
 }
 
 export interface StartTrainingCardProps {
@@ -89,6 +93,8 @@ export function StartTrainingCard({ plan, userId, now, onStarted }: StartTrainin
   const blocked = planBlocked || blockedReasons.length > 0;
   const isRecovery = session?.sessionType === 'active_recovery';
   const cooldownBlocks = cooldown !== null && !isRecovery;
+  /** 徽标只反映真实可开始状态：安全冷却或未确认时不得显示「可开始」 */
+  const startable = !blocked && !cooldownBlocks && !(ack !== null && !ackChecked);
   const mainSets =
     session?.blocks
       .find((block) => block.type === 'main')
@@ -158,15 +164,12 @@ export function StartTrainingCard({ plan, userId, now, onStarted }: StartTrainin
           retryAfterSec,
           eventId: cooldownDetail?.safetyEventId ?? null,
           eventAt: cooldownDetail?.eventAt ?? null,
+          code: error.code,
+          requestId: error.requestId,
+          window: cooldownDetail?.window ?? null,
         });
-        setBanner({
-          tone: 'warn',
-          message: '你最近一次训练因不适终止，建议先休息（409 SESSION_SAFETY_COOLDOWN）',
-          detail:
-            retryAfterSec > 0
-              ? `冷却剩余约 ${Math.ceil(retryAfterSec / 60)} 分钟。0–24 小时内不能开始常规训练，仅可开始服务端裁剪后的主动恢复。${requestIdSuffix(error)}`
-              : `0–24 小时内不能开始常规训练，仅可开始服务端裁剪后的主动恢复。${requestIdSuffix(error)}`,
-        });
+        // 冷却只需一条面向用户的提示；错误码与请求 ID 折叠到「技术详情」
+        setBanner(null);
         return;
       }
       case 'SAFETY_ACK_REQUIRED': {
@@ -221,7 +224,7 @@ export function StartTrainingCard({ plan, userId, now, onStarted }: StartTrainin
         setBanner({
           tone: 'danger',
           message: '身份校验失败（401 UNAUTHENTICATED）',
-          detail: `请确认开发态身份是合法 UUID，且后端以 AUTH_MODE=header 启动。${requestIdSuffix(error)}`,
+          detail: `请刷新页面重试；如仍无法访问，请联系支持。${requestIdSuffix(error)}`,
         });
         return;
       case 'RECORDING_UNAVAILABLE':
@@ -244,16 +247,15 @@ export function StartTrainingCard({ plan, userId, now, onStarted }: StartTrainin
     <section className="start-card" aria-labelledby="start-card-title">
       <div className="start-card__head">
         <div>
-          <span className="badge badge--muted">R-TRACK-001</span>
-          <h3 id="start-card-title">开始训练</h3>
+          <h2 id="start-card-title">开始训练</h2>
           <p className="muted">
             第 {resolved.weekIndex} 周 ·{' '}
             {session ? `${WEEKDAY_LABELS[session.dayOfWeek] ?? `第 ${session.dayOfWeek} 天`} · ${session.title}` : '本周暂无可执行训练日'}
             {session ? ` · ${session.durationMinutes} 分钟 · ${mainSets} 组` : ''}
           </p>
         </div>
-        <span className={`badge ${blocked ? 'badge--warn' : 'badge--ok'}`}>
-          {blocked ? '不可开始' : '可开始'}
+        <span className={`badge ${startable ? 'badge--ok' : 'badge--warn'}`}>
+          {startable ? '可开始' : '不可开始'}
         </span>
       </div>
 
@@ -295,13 +297,27 @@ export function StartTrainingCard({ plan, userId, now, onStarted }: StartTrainin
       ) : null}
 
       {cooldownBlocks ? (
-        <div className="alert alert--warn" role="status">
+        <div className="alert alert--info" role="status">
           <strong>安全冷却中，暂不能开始常规训练</strong>
           <span>
-            剩余约 {Math.max(1, Math.ceil(cooldown.retryAfterSec / 60))} 分钟
-            {cooldown.eventAt ? `（事件时间 ${new Date(cooldown.eventAt).toLocaleString('zh-CN')}）` : ''}
-            ；冷却期内仅可开始服务端裁剪后的主动恢复。
+            你最近一次训练因不适被终止，请先休息
+            {cooldown.retryAfterSec > 0
+              ? `，剩余约 ${Math.max(1, Math.ceil(cooldown.retryAfterSec / 60))} 分钟`
+              : ''}
+            。冷却期内只能开始服务端裁剪后的主动恢复课程。
           </span>
+          <details className="alert__tech">
+            <summary>技术详情</summary>
+            <span>
+              错误码 409 {cooldown.code}
+              {cooldown.window ? ` · 冷却窗口 ${cooldown.window.replace('_', '–')}` : ''}
+              {cooldown.eventAt
+                ? ` · 事件时间 ${new Date(cooldown.eventAt).toLocaleString('zh-CN')}`
+                : ''}
+              {cooldown.eventId ? ` · 事件 ID ${cooldown.eventId}` : ''}
+              {cooldown.requestId ? ` · 请求 ID：${cooldown.requestId}` : ''}
+            </span>
+          </details>
         </div>
       ) : null}
 

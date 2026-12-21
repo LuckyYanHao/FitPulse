@@ -83,7 +83,7 @@ export function ProfilePage() {
           setBanner({
             tone: 'danger',
             message: '身份校验失败（401 UNAUTHENTICATED）',
-            detail: '请确认开发态身份是合法 UUID，且后端以 AUTH_MODE=header 启动。',
+            detail: '请刷新页面重试；如仍无法访问，请联系支持。',
           });
           return;
         }
@@ -301,11 +301,9 @@ export function ProfilePage() {
         <div>
           <h1>健康画像</h1>
           <p className="muted">
-            R-PROFILE-001 · 分步建档与编辑，10 个必填字段 + 3
-            项同意；健康数据单独同意与风险提示为合规必选项。
+            分步建档与编辑；健康数据单独同意与风险提示为合规必选项。
           </p>
         </div>
-        <span className="stage-tag">阶段 1 · MVP</span>
       </header>
 
       <IdentityBar userId={userId} onApply={applyIdentity} />
@@ -351,7 +349,7 @@ export function ProfilePage() {
       {mode === 'error' ? (
         <section className="card">
           <h2>无法加载画像</h2>
-          <p className="muted">请检查 API 是否启动、代理配置是否正确，或更换开发态身份后重试。</p>
+          <p className="muted">请稍后重试；如果仍然失败，请刷新页面或联系支持。</p>
         </section>
       ) : null}
 
@@ -370,7 +368,7 @@ export function ProfilePage() {
           <section className="card">
             <h2>开始建档</h2>
             <p className="muted">
-              分 3 步完成：基础信息 → 健康史与禁忌 → 目标与训练安排。健康史细节与增强字段可跳过，
+              分 4 步完成：前置同意 → 基础信息 → 健康史与禁忌 → 目标与训练安排。健康史细节与增强字段可跳过，
               保存后可在本页继续补全。
             </p>
           </section>
@@ -404,7 +402,10 @@ export function ProfilePage() {
         />
       ) : null}
 
-      {mode !== 'loading' ? <DataDeletionCard userId={userId} onErased={handleErased} /> : null}
+      {/* 危险区只在查看态出现：建档 / 编辑过程中与「下一步」「保存」按钮分离，避免误触 */}
+      {mode === 'view' && profile ? (
+        <DataDeletionCard userId={userId} onErased={handleErased} />
+      ) : null}
 
       {riskFlags ? (
         <RiskNoticeDialog flags={riskFlags} onAcknowledge={() => setRiskFlags(null)} />
@@ -419,7 +420,7 @@ function describeError(error: unknown): Banner {
       case 'UNAUTHENTICATED':
         return {
           tone: 'danger',
-          message: '身份校验失败（401 UNAUTHENTICATED），请检查开发态身份或后端鉴权模式。',
+          message: '身份校验失败（401 UNAUTHENTICATED），请刷新页面重试。',
         };
       case 'SENSITIVE_CONSENT_REQUIRED':
         return {
@@ -436,7 +437,7 @@ function describeError(error: unknown): Banner {
       case 'NETWORK_ERROR':
         return {
           tone: 'danger',
-          message: '无法连接画像服务，请确认 API 已启动且 Vite 代理可用。',
+          message: '无法连接画像服务，请检查网络连接后重试。',
           detail: error.message,
         };
       default:

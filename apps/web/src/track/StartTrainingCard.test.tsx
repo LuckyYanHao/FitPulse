@@ -212,10 +212,11 @@ describe('StartTrainingCard 执行准入', () => {
 });
 
 describe('StartTrainingCard 安全冷却与 24–72h 确认', () => {
-  it('409 SESSION_SAFETY_COOLDOWN 显示剩余冷却时间并禁用开始', async () => {
+  it('409 SESSION_SAFETY_COOLDOWN 只保留一条用户提示、技术码折叠并禁用开始', async () => {
     startMock.mockRejectedValue(
       new TrackApiError('SESSION_SAFETY_COOLDOWN', '冷却中', {
         status: 409,
+        requestId: 'req-cooldown-1',
         details: [
           {
             field: 'sessionSafetyCooldown',
@@ -232,7 +233,18 @@ describe('StartTrainingCard 安全冷却与 24–72h 确认', () => {
     fireEvent.click(screen.getByRole('button', { name: '开始训练' }));
 
     expect(await screen.findByText(/安全冷却中/)).toBeTruthy();
-    expect(screen.getAllByText(/剩余约 120 分钟/).length).toBeGreaterThan(0);
+    // 只有一条面向用户的安全提示，不再出现重复告警
+    expect(screen.getAllByText(/安全冷却中/)).toHaveLength(1);
+    expect(screen.getByText(/剩余约 120 分钟/)).toBeTruthy();
+    // 技术码与请求 ID 收进默认折叠的「技术详情」
+    const technical = screen.getByText(/409 SESSION_SAFETY_COOLDOWN/);
+    const details = technical.closest('details');
+    expect(details).toBeTruthy();
+    expect(details?.open).toBe(false);
+    expect(technical.textContent).toContain('req-cooldown-1');
+    // 冷却期间不得显示「可开始」，开始按钮禁用
+    expect(screen.queryByText('可开始')).toBeNull();
+    expect(screen.getByText('不可开始')).toBeTruthy();
     expect((screen.getByRole('button', { name: '开始训练' }) as HTMLButtonElement).disabled).toBe(
       true,
     );

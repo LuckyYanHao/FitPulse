@@ -165,6 +165,45 @@ describe('TrainingPage 逐组执行与休息', () => {
     expect(screen.getAllByRole('button', { name: '完成本组' })).toHaveLength(2);
   });
 
+  it('跳过原因与「跳过本组」同区、与「完成本组」分离，按所选原因提交跳过', async () => {
+    recordMock.mockResolvedValue({
+      set: {
+        exerciseIndex: 0,
+        exerciseId: 'ex_squat',
+        exerciseName: '自重深蹲',
+        setIndex: 1,
+        status: 'skipped',
+        actualReps: null,
+        actualDurationSec: null,
+        actualLoadKg: null,
+        rpe: null,
+        performedExerciseId: null,
+        replacedFromExerciseId: null,
+        skipReason: 'too_hard',
+        recordedAt: '2026-12-21T02:10:00.000Z',
+        timestampCorrected: false,
+      },
+      progress: { plannedSets: 2, completedSets: 0, skippedSets: 1, completionRate: 0 },
+    });
+    render(<TrainingPage />);
+
+    expect(await screen.findByLabelText('第 1 组跳过原因')).toBeTruthy();
+    expect(screen.getAllByText('跳过原因')).toHaveLength(2);
+
+    fireEvent.change(screen.getByLabelText('第 1 组跳过原因'), {
+      target: { value: 'too_hard' },
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: '跳过本组' })[0] as HTMLElement);
+
+    await waitFor(() =>
+      expect(recordMock).toHaveBeenCalledWith(
+        SESSION_ID,
+        { exerciseIndex: 0, setIndex: 1, status: 'skipped', skipReason: 'too_hard' },
+        USER_ID,
+      ),
+    );
+  });
+
   it('完成一组调用组记录接口并进入按时间戳计算的休息倒计时', async () => {
     recordMock.mockResolvedValue({
       set: {
@@ -529,9 +568,16 @@ describe('TrainingPage 结束打卡', () => {
     fireEvent.change(await screen.findByLabelText('本次整体 RPE'), { target: { value: '7' } });
     fireEvent.click(screen.getByRole('button', { name: '结束并打卡' }));
 
-    expect(await screen.findByText('打卡成功')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '本次训练已完成并打卡' })).toBeTruthy();
     expect(screen.getByText('100%')).toBeTruthy();
-    expect(screen.getByText('是（完成度 ≥ 80%）')).toBeTruthy();
+    expect(screen.getByText('只统计这一场：完成 2 / 计划 2 组')).toBeTruthy();
+    expect(screen.getByText('计入')).toBeTruthy();
+    expect(screen.getByText(/单场完成度达到 80%/)).toBeTruthy();
+    // 分层口径说明：单次完成度 / 有效完成 / 周完成率三者互不矛盾
+    expect(screen.getByText(/「本次完成度」是这一场训练的完成组/)).toBeTruthy();
+    expect(screen.getByText(/本周完成率 = 本周「有效完成」次数 ÷ 本周计划次数/)).toBeTruthy();
+    expect(screen.queryByText('打卡成功')).toBeNull();
+    expect(screen.getByRole('heading', { name: '周统计' })).toBeTruthy();
     expect(await screen.findByText('本周计划')).toBeTruthy();
     expect(screen.getByText('连续活跃 2 周 · 最长 3 周')).toBeTruthy();
     expect(finishMock).toHaveBeenCalledWith(

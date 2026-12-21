@@ -65,6 +65,13 @@ export function HealthDashboard() {
 
   return (
     <>
+      <header className="profile-head">
+        <div>
+          <h1>服务状态</h1>
+          <p className="muted">工程自检页：存活 / 就绪探针，不采集任何用户健康数据。</p>
+        </div>
+      </header>
+
       <section className={`status-card status-card--${overall}`} aria-live="polite">
         <div className="status-card__head">
           <span className="status-dot" aria-hidden="true" />

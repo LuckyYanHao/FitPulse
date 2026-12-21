@@ -958,7 +958,7 @@ export function ProfileForm({
           placeholder="请选择周期"
           value={values.goalCycleWeeks}
           options={GOAL_CYCLE_OPTIONS}
-          hint="PRD 必填；契约 v1.1 暂按选填受理，本页按必填校验"
+          hint="用于安排周期化计划，必填"
           error={errors.goalCycleWeeks}
           onChange={(value) => setValue('goalCycleWeeks', value, ['goalCycleWeeks'])}
         />
@@ -970,7 +970,7 @@ export function ProfileForm({
           placeholder="请选择运动年限"
           value={values.experienceLevel}
           options={EXPERIENCE_OPTIONS}
-          hint="接口必填项，用于决定进阶节奏"
+          hint="用于决定进阶节奏"
           error={errors.experienceLevel}
           onChange={(value) =>
             setValue('experienceLevel', value as ExperienceLevel, ['experienceLevel'])
@@ -1012,11 +1012,13 @@ export function ProfileForm({
         </p>
       </div>
 
-      <p className="contract-note">
-        <strong>说明：</strong>
-        目标周期（F-GOAL-03）在契约 v1.1 中为 4 / 8 / 12 周；为兼容存量数据服务端暂按选填受理，
-        本页按 PRD 要求作为必填校验。运动基础为契约必填项，同样纳入简版必填。
-      </p>
+      <details className="contract-note">
+        <summary>为什么目标周期与运动基础是必填</summary>
+        <p>
+          目标周期决定计划的进阶与减量节奏，运动基础决定起始强度；两项缺失时无法给出安全的强度上限，
+          因此建档时要求填写。填写后仍可在本页修改并保存。
+        </p>
+      </details>
 
       <Disclaimer />
     </div>
@@ -1085,7 +1087,9 @@ export function ProfileForm({
               );
             })}
           </ol>
-          <p className="muted">简版共 3 步，10 个必填字段 + 3 项同意；增强画像可跳过、可后补。</p>
+          <p className="muted">
+            共 {stepList.length} 步（含前置同意）；健康史细节与增强字段可跳过，保存后可继续补全。
+          </p>
         </aside>
 
         <div className="form-card">

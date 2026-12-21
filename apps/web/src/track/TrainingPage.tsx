@@ -212,7 +212,7 @@ function ExerciseCard({
 
       {active && exercise.alternatives.length > 0 ? (
         <label className="track-exercise__replace">
-          <span className="field__label">替换动作（仅计划内 alternatives）</span>
+          <span className="field__label">替换动作（仅可选计划内的替代动作）</span>
           <select
             className="input"
             aria-label={`${exercise.name} 替换动作`}
@@ -269,7 +269,7 @@ function ExerciseCard({
                 <div className="track-set__actions">
                   <button
                     type="button"
-                    className="button button--primary button--small"
+                    className="button button--primary button--small track-set__complete"
                     disabled={saving}
                     onClick={() =>
                       onRecord(
@@ -282,29 +282,35 @@ function ExerciseCard({
                   >
                     {saving ? '保存中…' : '完成本组'}
                   </button>
-                  <select
-                    className="input select--mini"
-                    aria-label={`第 ${setIndex} 组跳过原因`}
-                    value={reason}
-                    onChange={(event) =>
-                      onSkipReasonChange(key, event.target.value as SkipReason)
-                    }
-                    disabled={saving}
-                  >
-                    {Object.entries(SKIP_REASON_LABELS).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="button button--ghost button--small"
-                    disabled={saving}
-                    onClick={() => onRecord(exercise, setIndex, 'skipped', undefined, reason)}
-                  >
-                    跳过
-                  </button>
+                  {/* 跳过与跳过原因同一区域、与「完成本组」拉开间距，降低误触 */}
+                  <div className="track-set__skip">
+                    <label className="track-set__skip-reason">
+                      <span>跳过原因</span>
+                      <select
+                        className="input select--mini"
+                        aria-label={`第 ${setIndex} 组跳过原因`}
+                        value={reason}
+                        onChange={(event) =>
+                          onSkipReasonChange(key, event.target.value as SkipReason)
+                        }
+                        disabled={saving}
+                      >
+                        {Object.entries(SKIP_REASON_LABELS).map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      className="button button--ghost button--small"
+                      disabled={saving}
+                      onClick={() => onRecord(exercise, setIndex, 'skipped', undefined, reason)}
+                    >
+                      跳过本组
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <span className="muted">训练未进行</span>
@@ -346,7 +352,7 @@ function WeeklyStatsCard({ stats }: { stats: WeeklyStats | null }) {
             <dd>{current.completedSessions} 次</dd>
           </div>
           <div>
-            <dt>有效完成</dt>
+            <dt>有效完成次数</dt>
             <dd>{current.validCompletedSessions} 次</dd>
           </div>
           <div>
@@ -365,6 +371,9 @@ function WeeklyStatsCard({ stats }: { stats: WeeklyStats | null }) {
       ) : (
         <p className="muted">当前自然周暂无统计。</p>
       )}
+      <p className="muted track-weekly__basis">
+        本表按自然周统计：本周完成率 = 本周「有效完成」次数 ÷ 本周计划次数；单场完成度不计入该比率的分子。
+      </p>
       <p className="muted">{stats.disclaimer}</p>
     </section>
   );
@@ -630,14 +639,11 @@ function TerminalResult({ session }: { session: TrainingSession }) {
       </p>
       <dl className="track-result__grid">
         <div>
-          <dt>完成度</dt>
+          <dt>本次完成度</dt>
           <dd>{formatPercent(session.completionRate)}</dd>
-        </div>
-        <div>
-          <dt>完成组 / 计划组</dt>
-          <dd>
-            {session.completedSets} / {session.plannedSets}
-          </dd>
+          <span className="track-result__basis">
+            只统计这一场：完成 {session.completedSets} / 计划 {session.plannedSets} 组
+          </span>
         </div>
         <div>
           <dt>跳过组</dt>
@@ -671,8 +677,7 @@ function TerminalResult({ session }: { session: TrainingSession }) {
 function FinishResultCard({ result }: { result: FinishResult }) {
   return (
     <section className="track-result" aria-labelledby="track-result-title">
-      <span className="badge badge--ok">打卡成功</span>
-      <h2 id="track-result-title">本次训练已完成</h2>
+      <h2 id="track-result-title">本次训练已完成并打卡</h2>
       {result.safetyNotice ? (
         <div className="alert alert--warn" role="status">
           <strong>本次打卡已记录不适（{result.effectiveLevel ?? 'L2'}）</strong>
@@ -681,18 +686,20 @@ function FinishResultCard({ result }: { result: FinishResult }) {
       ) : null}
       <dl className="track-result__grid">
         <div>
-          <dt>完成度</dt>
+          <dt>本次完成度</dt>
           <dd>{formatPercent(result.completionRate)}</dd>
+          <span className="track-result__basis">
+            只统计这一场：完成 {result.completedSets} / 计划 {result.plannedSets} 组
+          </span>
         </div>
         <div>
-          <dt>有效完成</dt>
-          <dd>{result.validCompletion ? '是（完成度 ≥ 80%）' : '否（未达 80% 阈值）'}</dd>
-        </div>
-        <div>
-          <dt>完成组 / 计划组</dt>
-          <dd>
-            {result.completedSets} / {result.plannedSets}
-          </dd>
+          <dt>是否计入「有效完成」</dt>
+          <dd>{result.validCompletion ? '计入' : '不计入'}</dd>
+          <span className="track-result__basis">
+            {result.validCompletion
+              ? '单场完成度达到 80%，本次计入周统计与连续活跃'
+              : '单场完成度未达 80%，仅记录本次，不计入周统计'}
+          </span>
         </div>
         <div>
           <dt>跳过组</dt>
@@ -715,6 +722,11 @@ function FinishResultCard({ result }: { result: FinishResult }) {
           <dd>{formatDateTime(result.endedAt)}</dd>
         </div>
       </dl>
+      <p className="track-result__explain">
+        「本次完成度」是这一场训练的完成组 ÷ 计划组；「有效完成」按单场完成度 ≥ 80%
+        判定；下方「本周完成率」是本周有效完成次数 ÷ 本周计划次数。三者口径不同，数值接近 0
+        或偏低只代表本次或本周记录，不代表训练无效。
+      </p>
       <p className="disclaimer" role="note">
         {result.disclaimer}
       </p>
@@ -1253,10 +1265,9 @@ export function TrainingPage() {
         <div>
           <h1>训练执行与记录</h1>
           <p className="muted">
-            R-TRACK-001 · 逐组记录 / 组间休息 / 不适上报 / 结束打卡；完成度与安全等级由服务端计算。
+            逐组记录 / 组间休息 / 不适上报 / 结束打卡；完成度与安全等级由服务端计算。
           </p>
         </div>
-        <span className="stage-tag">阶段 1 · MVP</span>
       </header>
 
       <IdentityBar userId={userId} onApply={applyIdentity} />
@@ -1297,7 +1308,7 @@ export function TrainingPage() {
       {status === 'error' ? (
         <section className="card">
           <h2>无法加载训练会话</h2>
-          <p className="muted">请检查 API 与开发态身份后重试。</p>
+          <p className="muted">请稍后重试；如果仍然失败，请刷新页面或联系支持。</p>
           <button type="button" className="button button--primary" onClick={() => void loadSession()}>
             重新加载
           </button>

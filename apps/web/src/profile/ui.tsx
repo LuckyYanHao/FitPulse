@@ -142,7 +142,10 @@ export function Disclaimer({ text = DISCLAIMER_TEXT }: { text?: string }) {
 
 /**
  * 开发态身份输入（过渡方案）：画像接口依赖 `X-User-Id`。
- * 接入真实登录后移除本组件，改为读取登录态中的 userId。
+ *
+ * - 仅开发构建渲染（生产构建不出现，避免占用首屏）；
+ * - 默认折叠，只在需要切换身份时展开；
+ * - 接入真实登录后移除本组件，改为读取登录态中的 userId。
  */
 export function IdentityBar({
   userId,
@@ -157,6 +160,10 @@ export function IdentityBar({
   useEffect(() => {
     setDraft(userId);
   }, [userId]);
+
+  if (!import.meta.env.DEV) {
+    return null;
+  }
 
   const apply = () => {
     const next = draft.trim().toLowerCase();
@@ -176,33 +183,38 @@ export function IdentityBar({
   };
 
   return (
-    <section className="identity" aria-label="开发态身份">
-      <div className="identity__head">
+    <details className="identity" aria-label="开发态身份">
+      <summary className="identity__summary">
         <strong>开发态身份</strong>
         <span className="muted">
-          通过 <code>X-User-Id</code> 请求头识别用户；接入登录后将由登录态替换。
+          仅开发环境可见 · 当前 {userId.slice(0, 8)}…
         </span>
-      </div>
-      <div className="identity__row">
-        <input
-          className="input"
-          aria-label="开发态用户 ID"
-          value={draft}
-          spellCheck={false}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-        <button type="button" className="button button--ghost" onClick={apply}>
-          应用
-        </button>
-        <button type="button" className="button button--ghost" onClick={regenerate}>
-          生成新身份
-        </button>
-      </div>
-      {error ? (
-        <p className="field__error" role="alert">
-          {error}
+      </summary>
+      <div className="identity__body">
+        <p className="muted">
+          通过 <code>X-User-Id</code> 请求头识别用户；接入登录后将由登录态替换。
         </p>
-      ) : null}
-    </section>
+        <div className="identity__row">
+          <input
+            className="input"
+            aria-label="开发态用户 ID"
+            value={draft}
+            spellCheck={false}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <button type="button" className="button button--ghost" onClick={apply}>
+            应用
+          </button>
+          <button type="button" className="button button--ghost" onClick={regenerate}>
+            生成新身份
+          </button>
+        </div>
+        {error ? (
+          <p className="field__error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </details>
   );
 }

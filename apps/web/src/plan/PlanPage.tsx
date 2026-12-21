@@ -55,10 +55,7 @@ function toBanner(error: unknown, context: RequestContext): Banner {
       return {
         tone: 'danger',
         message: '身份校验失败（401 UNAUTHENTICATED）',
-        detail: withRequestId(
-          '请确认开发态身份是合法 UUID，且后端以 AUTH_MODE=header 启动。',
-          error.requestId,
-        ),
+        detail: withRequestId('请刷新页面重试；如仍无法访问，请联系支持。', error.requestId),
         actions: ['load'],
       };
     }
@@ -66,7 +63,7 @@ function toBanner(error: unknown, context: RequestContext): Banner {
       return {
         tone: error.code === 'TIMEOUT' ? 'warn' : 'danger',
         message: error.code === 'TIMEOUT' ? '读取画像超时' : '无法连接画像服务',
-        detail: withRequestId('请检查网络与 API 服务后重试。', error.requestId),
+        detail: withRequestId('请检查网络连接后重试。', error.requestId),
         actions: ['load'],
       };
     }
@@ -197,10 +194,7 @@ function toBanner(error: unknown, context: RequestContext): Banner {
       return {
         tone: 'danger',
         message: '身份校验失败（401 UNAUTHENTICATED）',
-        detail: withRequestId(
-          '请确认开发态身份是合法 UUID，且后端以 AUTH_MODE=header 启动。',
-          error.requestId,
-        ),
+        detail: withRequestId('请刷新页面重试；如仍无法访问，请联系支持。', error.requestId),
         actions: ['load'],
       };
     case 'VALIDATION_ERROR':
@@ -225,7 +219,7 @@ function toBanner(error: unknown, context: RequestContext): Banner {
       return {
         tone: 'danger',
         message: '无法连接计划服务',
-        detail: withRequestId('请确认 API 已启动且 Vite 代理可用。', error.requestId),
+        detail: withRequestId('请检查网络连接后重试。', error.requestId),
         actions: [retryFor(context)],
       };
     case 'INTERNAL_ERROR':
@@ -409,11 +403,9 @@ export function PlanPage() {
         <div>
           <h1>训练计划</h1>
           <p className="muted">
-            R-PLAN-001 ·
             基于画像当前版本生成周期化计划；全部强度与限制经安全规则引擎校验，不构成医疗建议。
           </p>
         </div>
-        <span className="stage-tag">阶段 1 · MVP</span>
       </header>
 
       <IdentityBar userId={userId} onApply={applyIdentity} />
@@ -458,7 +450,7 @@ export function PlanPage() {
         <section className="card">
           <h2>无法加载训练计划</h2>
           <p className="muted">
-            请检查 API 是否启动、代理配置是否正确，或更换开发态身份后重试；错误详情见上方提示。
+            请稍后重试；如果仍然失败，请刷新页面或联系支持。错误详情见上方提示。
           </p>
           <div className="plan-empty__actions">
             <button
