@@ -1,4 +1,5 @@
 const { getHealth, getMyProfile } = require('../../utils/request');
+const auth = require('../../utils/auth');
 
 Page({
   data: {
@@ -9,11 +10,57 @@ Page({
     version: '—',
     uptime: '—',
     checkedAt: '—',
+    accountEmail: '',
     error: '',
   },
 
   onLoad() {
+    if (!auth.guardPage()) {
+      return;
+    }
+    this.syncAccount();
     this.checkHealth();
+  },
+
+  onShow() {
+    this.syncAccount();
+  },
+
+  /** 首页展示当前账号邮箱（仅本地缓存的 id/email，不含健康数据） */
+  syncAccount() {
+    const user = auth.getCurrentUser();
+    this.setData({ accountEmail: user ? user.email : '' });
+  },
+
+  /** 退出登录：服务端吊销 refresh token 后清理本地令牌，并回到登录页 */
+  logout() {
+    const page = this;
+    wx.showModal({
+      title: '退出登录',
+      content: '退出后将清除本机登录态，需要重新输入邮箱和密码登录。',
+      confirmText: '退出',
+      confirmColor: '#b91c1c',
+      success(modalRes) {
+        if (!modalRes.confirm) {
+          return;
+        }
+        wx.showLoading({ title: '正在退出…', mask: true });
+        auth.logout().then(
+          function () {
+            page.finishLogout();
+          },
+          function () {
+            page.finishLogout();
+          },
+        );
+      },
+    });
+  },
+
+  finishLogout() {
+    wx.hideLoading();
+    wx.showToast({ title: '已退出登录', icon: 'none' });
+    wx.reLaunch({ url: auth.LOGIN_PAGE });
   },
 
   onPullDownRefresh() {
@@ -93,8 +140,8 @@ Page({
         const error = (res.data && res.data.error) || {};
         if (res.statusCode === 401) {
           wx.showModal({
-            title: '身份校验失败',
-            content: '请确认 API 已以 AUTH_MODE=header 启动后重试。',
+            title: '登录状态已失效',
+            content: '请重新登录后再查看画像。',
             showCancel: false,
           });
           return;

@@ -52,3 +52,10 @@
 .ghost-button::after {
   border: none;
 }
+
+.account-email {
+  max-width: 60%;
+  font-size: 26rpx;
+  text-align: right;
+  word-break: break-all;
+}

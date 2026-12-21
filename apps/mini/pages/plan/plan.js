@@ -1,6 +1,7 @@
 const api = require('../../utils/request');
 const planView = require('../../utils/plan-view');
 const trackView = require('../../utils/track-view');
+const auth = require('../../utils/auth');
 
 /** 生成超过该时长时给出「可稍后查看」提示（PRD 11.3） */
 const SLOW_HINT_DELAY = 8000;
@@ -173,9 +174,9 @@ function buildErrorGuide(code, context) {
       };
     case 'UNAUTHENTICATED':
       return {
-        title: '身份校验失败',
-        fallbackMessage: '缺少有效的身份信息。',
-        hint: '请确认登录态或本地联调身份配置后重试。',
+        title: '登录状态已失效',
+        fallbackMessage: '缺少有效的登录态。',
+        hint: '登录状态已失效，请重新登录后重试。',
         actions: [HOME_ACTION],
       };
     case 'VALIDATION_ERROR':
@@ -229,6 +230,9 @@ Page({
   },
 
   onLoad(query) {
+    if (!auth.guardPage()) {
+      return;
+    }
     const params = query || {};
     this.autoGenerate = params.autoGenerate === '1';
     this.activePlan = null;

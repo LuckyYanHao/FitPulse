@@ -1,0 +1,80 @@
+<view class="container">
+  <view class="card">
+    <view class="title">{{mode === 'register' ? '创建账号' : '登录账号'}}</view>
+    <text class="muted">
+      使用邮箱与密码登录，登录后可跨端同步健康画像、训练计划与训练记录。本机只保存登录令牌，不保存密码。
+    </text>
+
+    <view class="tabs">
+      <view
+        class="tab {{mode === 'login' ? 'tab--active' : ''}}"
+        data-mode="login"
+        bindtap="switchMode"
+      >
+        登录
+      </view>
+      <view
+        class="tab {{mode === 'register' ? 'tab--active' : ''}}"
+        data-mode="register"
+        bindtap="switchMode"
+      >
+        注册
+      </view>
+    </view>
+
+    <view class="field">
+      <text class="field__label">邮箱</text>
+      <input
+        class="field__input"
+        type="text"
+        value="{{email}}"
+        maxlength="254"
+        placeholder="you@example.com"
+        data-field="email"
+        bindinput="onInput"
+      />
+      <text wx:if="{{errors.email}}" class="field__error">{{errors.email}}</text>
+    </view>
+
+    <view class="field">
+      <text class="field__label">密码</text>
+      <input
+        class="field__input"
+        password="{{true}}"
+        value="{{password}}"
+        maxlength="128"
+        placeholder="请输入密码"
+        data-field="password"
+        bindinput="onInput"
+      />
+      <text wx:if="{{errors.password}}" class="field__error">{{errors.password}}</text>
+      <text wx:if="{{mode === 'register'}}" class="field__hint">
+        密码规则以服务端校验为准（至少 10 位，需同时包含字母与数字）。
+      </text>
+    </view>
+
+    <view wx:if="{{mode === 'register'}}" class="field">
+      <text class="field__label">确认密码</text>
+      <input
+        class="field__input"
+        password="{{true}}"
+        value="{{confirmPassword}}"
+        maxlength="128"
+        placeholder="请再次输入密码"
+        data-field="confirmPassword"
+        bindinput="onInput"
+      />
+      <text wx:if="{{errors.confirmPassword}}" class="field__error">{{errors.confirmPassword}}</text>
+    </view>
+
+    <text wx:if="{{formError}}" class="form-error">{{formError}}</text>
+
+    <button class="primary-button" bindtap="submit" loading="{{submitting}}" disabled="{{submitting}}">
+      {{mode === 'register' ? '注册并登录' : '登录'}}
+    </button>
+
+    <text class="muted footer-note">
+      {{mode === 'register' ? '已有账号？点击上方「登录」' : '首次使用？点击上方「注册」创建账号'}}
+    </text>
+  </view>
+</view>

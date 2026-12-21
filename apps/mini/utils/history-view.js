@@ -338,9 +338,9 @@ function guideHistoryError(code, statusCode, context) {
   switch (code) {
     case 'UNAUTHENTICATED':
       return {
-        title: '身份校验失败',
-        message: '缺少有效的身份信息（401）。',
-        hint: '请确认登录态或本地联调身份配置后重试。',
+        title: '登录状态已失效',
+        message: '缺少有效的登录态（401）。',
+        hint: '登录状态已失效，请重新登录后重试。',
         canReset: false,
       };
     case 'VALIDATION_ERROR':
@@ -375,9 +375,9 @@ function guideHistoryError(code, statusCode, context) {
       }
       if (statusCode === 401) {
         return {
-          title: '身份校验失败',
-          message: '缺少有效的身份信息（401）。',
-          hint: '请确认登录态或本地联调身份配置后重试。',
+          title: '登录状态已失效',
+          message: '缺少有效的登录态（401）。',
+          hint: '登录状态已失效，请重新登录后重试。',
           canReset: false,
         };
       }

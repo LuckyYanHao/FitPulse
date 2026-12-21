@@ -1,0 +1,76 @@
+.tabs {
+  display: flex;
+  gap: 12rpx;
+  margin: 28rpx 0 8rpx;
+  padding: 8rpx;
+  background: #f1f5f9;
+  border-radius: 16rpx;
+}
+
+.tab {
+  flex: 1;
+  padding: 18rpx 0;
+  text-align: center;
+  font-size: 28rpx;
+  color: var(--muted);
+  border-radius: 12rpx;
+}
+
+.tab--active {
+  background: #ffffff;
+  color: var(--brand);
+  font-weight: 600;
+  box-shadow: 0 8rpx 20rpx -16rpx rgba(15, 23, 42, 0.6);
+}
+
+.field {
+  margin-top: 28rpx;
+}
+
+.field__label {
+  display: block;
+  font-size: 26rpx;
+  color: var(--muted);
+  margin-bottom: 12rpx;
+}
+
+.field__input {
+  height: 88rpx;
+  padding: 0 24rpx;
+  background: #f8fafc;
+  border: 1rpx solid var(--line);
+  border-radius: 16rpx;
+  font-size: 30rpx;
+}
+
+.field__error {
+  display: block;
+  margin-top: 10rpx;
+  color: #b91c1c;
+  font-size: 24rpx;
+}
+
+.field__hint {
+  display: block;
+  margin-top: 10rpx;
+  color: var(--muted);
+  font-size: 22rpx;
+  line-height: 1.5;
+}
+
+.form-error {
+  display: block;
+  margin-top: 24rpx;
+  padding: 16rpx 20rpx;
+  background: #fee2e2;
+  color: #b91c1c;
+  border-radius: 12rpx;
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+
+.footer-note {
+  display: block;
+  margin-top: 24rpx;
+  text-align: center;
+}

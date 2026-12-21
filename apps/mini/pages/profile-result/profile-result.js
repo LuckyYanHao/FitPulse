@@ -1,5 +1,6 @@
 const api = require('../../utils/request');
 const profileForm = require('../../utils/profile-form');
+const auth = require('../../utils/auth');
 
 Page({
   data: {
@@ -28,6 +29,9 @@ Page({
   },
 
   onLoad(query) {
+    if (!auth.guardPage()) {
+      return;
+    }
     const id = query && query.id ? decodeURIComponent(query.id) : '';
     this.setData({
       mode: (query && query.mode) || 'create',

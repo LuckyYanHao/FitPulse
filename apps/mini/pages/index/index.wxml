@@ -1,5 +1,15 @@
 <view class="container">
   <view class="card">
+    <view class="title">当前账号</view>
+    <view class="row">
+      <text class="muted">邮箱</text>
+      <text class="account-email">{{accountEmail || '—'}}</text>
+    </view>
+    <text class="muted">登录态由服务端令牌维护；退出后会清除本机令牌并返回登录页。</text>
+    <button class="ghost-button" bindtap="logout">退出登录</button>
+  </view>
+
+  <view class="card">
     <view class="title">服务状态</view>
     <view class="status status--{{statusClass}}">
       <view class="status__dot"></view>

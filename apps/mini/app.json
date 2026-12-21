@@ -7,7 +7,8 @@
     "pages/track/track",
     "pages/track-result/track-result",
     "pages/history/history",
-    "pages/history-detail/history-detail"
+    "pages/history-detail/history-detail",
+    "pages/login/login"
   ],
   "window": {
     "navigationBarTitleText": "FitPulse",
