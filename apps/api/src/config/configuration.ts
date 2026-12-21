@@ -15,6 +15,12 @@ export interface AppConfig {
   redisUrl: string;
   dependencyTimeoutMs: number;
   authMode: AuthMode;
+  /** HS256 签名密钥；缺失或过短拒绝启动，禁止硬编码兜底 */
+  authJwtSecret: string;
+  /** access token 有效期（秒），默认 15 分钟 */
+  authAccessTokenTtlSec: number;
+  /** refresh token 有效期（秒），默认 7 天 */
+  authRefreshTokenTtlSec: number;
   profileEncryptionKey: string;
   profileEncryptionKeyPrevious: string | null;
   profileEncryptionKeyVersion: number;
@@ -39,6 +45,8 @@ const DEFAULTS = {
   appVersion: '0.1.0',
   webOrigin: 'http://localhost:5173',
   dependencyTimeoutMs: 1500,
+  authAccessTokenTtlSec: 900,
+  authRefreshTokenTtlSec: 604_800,
   profileEncryptionKeyVersion: 1,
   planLlmTimeoutMs: 4000,
   consentAllowedVersions: ['v1'],
@@ -59,8 +67,17 @@ export default (): AppConfig => {
       min: 100,
       max: 30_000,
     }),
-    // 生产环境默认 jwt（尚未实现，即默认拒绝请求），避免把开发态身份头带上生产
+    // 生产环境默认 jwt；header 仅允许 development/test（见 readAuthMode）
     authMode: readAuthMode(nodeEnv),
+    authJwtSecret: readJwtSecret(),
+    authAccessTokenTtlSec: readInt('AUTH_ACCESS_TOKEN_TTL_SEC', DEFAULTS.authAccessTokenTtlSec, {
+      min: 60,
+      max: 86_400,
+    }),
+    authRefreshTokenTtlSec: readInt('AUTH_REFRESH_TOKEN_TTL_SEC', DEFAULTS.authRefreshTokenTtlSec, {
+      min: 3600,
+      max: 2_592_000,
+    }),
     profileEncryptionKey,
     profileEncryptionKeyPrevious: readOptionalEncryptionKey('PROFILE_ENCRYPTION_KEY_PREVIOUS'),
     profileEncryptionKeyVersion: readInt(
@@ -145,14 +162,34 @@ function readConsentVersions(): string[] {
   return [...new Set(versions)];
 }
 
+/** header 模式只允许本地开发与自动化测试；其余环境一律拒绝启动（防止身份头带生产） */
+const HEADER_MODE_ALLOWED_ENVS = new Set(['development', 'test']);
+
 function readAuthMode(nodeEnv: string): AuthMode {
   const raw = process.env.AUTH_MODE?.trim().toLowerCase();
-  const fallback: AuthMode = nodeEnv === 'production' ? 'jwt' : 'header';
-  if (!raw) {
-    return fallback;
-  }
-  if (raw !== 'header' && raw !== 'jwt') {
+  const normalizedEnv = nodeEnv.toLowerCase();
+  const fallback: AuthMode = normalizedEnv === 'production' ? 'jwt' : 'header';
+  const mode = raw || fallback;
+  if (mode !== 'header' && mode !== 'jwt') {
     throw new Error('[config] AUTH_MODE 仅支持 header 或 jwt');
+  }
+  if (mode === 'header' && !HEADER_MODE_ALLOWED_ENVS.has(normalizedEnv)) {
+    // 注意：错误信息不回显任何密钥；只说明约束
+    throw new Error(
+      `[config] AUTH_MODE=header 仅允许在 development/test 使用（当前 NODE_ENV=${nodeEnv}），` +
+        '生产环境必须使用 AUTH_MODE=jwt',
+    );
+  }
+  return mode;
+}
+
+/** JWT 签名密钥：生产必须由部署平台注入；缺失或过短直接拒绝启动 */
+function readJwtSecret(): string {
+  const raw = readRequired('AUTH_JWT_SECRET');
+  if (raw.length < 32) {
+    throw new Error(
+      `[config] AUTH_JWT_SECRET 至少需要 32 个字符（当前长度 ${raw.length}），请使用高熵随机值`,
+    );
   }
   return raw;
 }

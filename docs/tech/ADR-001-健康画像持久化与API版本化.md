@@ -70,10 +70,11 @@
 
 ## 6. D4 / D5：身份与加密
 
-**D4 身份**：账户体系尚未落地（README 待确认项 4）。本切片定义：
+**D4 身份**：真实账号体系已由 R-USER-001 落地（`feature/R-USER-001-auth`），本节保留原始决策与迁移关系：
 
-- `IdentityGuard` 从 `X-User-Id` 读取 UUID 作为当前用户，缺失或格式非法返回 `401 UNAUTHENTICATED`。
-- 配置 `AUTH_MODE`：`header`（开发/测试默认）| `jwt`（未实现）。`NODE_ENV=production` 时默认 `jwt`，即**生产默认拒绝所有请求（fail-closed）**，必须显式配置 `AUTH_MODE=header` 才放行，防止把开发态身份头带上生产。
+- `IdentityGuard` 统一产出 `{ userId }`：`AUTH_MODE=jwt`（生产默认）从 `Authorization: Bearer <access token>` 解析；`AUTH_MODE=header` 仅 development/test 可用，从 `X-User-Id` 读取 UUID。
+- `AUTH_MODE=header` 在非 development/test 环境**拒绝启动**（不再只是拒绝请求），杜绝把开发态身份头带上生产；`AUTH_JWT_SECRET` 缺失或少于 32 字符同样拒绝启动。
+- access token 为 HS256 JWT（15 分钟），refresh token 为不透明随机串（7 天、服务端只存 SHA-256 摘要），刷新即旋转、旧令牌重放会吊销该用户全部令牌。
 - owner 校验在数据访问层完成：所有查询/更新都以 `id + user_id + deleted_at IS NULL` 为条件，越权与不存在统一返回 `404 PROFILE_NOT_FOUND`，避免枚举他人画像。
 - 替换真实鉴权时只改 guard（产出 `{ userId }`），服务与仓储不动。
 
@@ -136,7 +137,7 @@
 **负面 / 风险**：
 
 1. 手写 SQL 与映射的维护成本；后续复杂查询需评估 Kysely。
-2. `X-User-Id` 仅为过渡鉴权，**生产显式开启 header 模式存在身份伪造风险**，必须在 JWT 落地前保持 fail-closed。
+2. `X-User-Id` 仅为开发/测试态身份：R-USER-001 后该模式在 production/staging 会**拒绝启动**，仍有开发者本地误用的风险，需靠配置评审兜底。
 3. S3/S4 合并加密 payload 使「只更新一个健康字段」需要读改写（已用乐观锁 + 事务覆盖）。
 4. 加密后无法对 S3/S4 做数据库模糊检索；若后续需要检索，应引入基于 HMAC 的盲索引（记录为遗留项）。
 
@@ -144,7 +145,7 @@
 
 1. 是否追认「不引入 ORM」与「自研迁移 runner」，或要求切换 `node-pg-migrate`。
 2. 密钥托管方案（KMS / Vault / 云密钥管理）与轮换周期；当前仅环境变量注入。
-3. 生产鉴权上线时间点；在此之前生产环境保持 `AUTH_MODE=jwt`（拒绝请求）是否符合发布策略。
+3. R-USER-001 已落地 JWT 鉴权；生产 `AUTH_JWT_SECRET` 的托管/轮换方式与旧 demo 数据的账号绑定窗口待确认。
 4. S3/S4 分级是否与安全工程师的分级规范一致（本 ADR 第 7 节为后端初版，待评审定稿）。
 
 ## 11. 变更记录

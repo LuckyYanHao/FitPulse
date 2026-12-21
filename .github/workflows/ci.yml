@@ -74,6 +74,8 @@ jobs:
       DATABASE_URL: postgresql://fitpulse:ci_only_password@127.0.0.1:5432/fitpulse
       REDIS_URL: redis://127.0.0.1:6379
       AUTH_MODE: header
+      # CI 专用占位 JWT 密钥（≥32 字符），不是真实密钥
+      AUTH_JWT_SECRET: fitpulse-ci-only-jwt-secret-32chars-min
       # CI 专用占位密钥（32 字节 base64），不是真实密钥
       PROFILE_ENCRYPTION_KEY: Zml0cHVsc2UtdGVzdC1rZXktMzJieXRlcy1vbmx5ISE=
       PROFILE_ENCRYPTION_KEY_VERSION: '1'

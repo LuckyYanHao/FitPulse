@@ -8,6 +8,8 @@ export type ApiErrorCode =
   | 'VALIDATION_ERROR'
   | 'CONSENT_REQUIRED'
   | 'UNAUTHENTICATED'
+  | 'INVALID_CREDENTIALS'
+  | 'EMAIL_ALREADY_REGISTERED'
   | 'SENSITIVE_CONSENT_REQUIRED'
   | 'PROFILE_NOT_FOUND'
   | 'PROFILE_ALREADY_EXISTS'
@@ -96,6 +98,31 @@ export class ApiError extends HttpException {
 
   static unauthenticated(message = '缺少有效的身份信息'): ApiError {
     return new ApiError('UNAUTHENTICATED', message, 401);
+  }
+
+  /** 登录失败统一文案：不区分「邮箱不存在」与「密码错误」，避免账号枚举 */
+  static invalidCredentials(): ApiError {
+    return new ApiError('INVALID_CREDENTIALS', '邮箱或密码不正确', 401);
+  }
+
+  /** 令牌无效/过期/被吊销/重放：统一 401 文案，不暴露具体原因 */
+  static tokenInvalid(message = '登录状态已失效，请重新登录'): ApiError {
+    return new ApiError('UNAUTHENTICATED', message, 401);
+  }
+
+  static emailAlreadyRegistered(): ApiError {
+    return new ApiError('EMAIL_ALREADY_REGISTERED', '该邮箱已注册，请直接登录或使用其他邮箱', 409);
+  }
+
+  /** 登录失败限流：只返回剩余等待时间，不返回已尝试次数等可探测信息 */
+  static rateLimited(retryAfterSec: number): ApiError {
+    return new ApiError('RATE_LIMITED', '尝试过于频繁，请稍后再试', 429, [
+      {
+        field: 'retryAfterSec',
+        message: '距离可再次尝试的剩余秒数',
+        retryAfterSec,
+      },
+    ]);
   }
 
   static sensitiveConsentRequired(): ApiError {

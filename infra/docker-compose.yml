@@ -52,6 +52,8 @@ services:
       APP_VERSION: '0.1.0'
       WEB_ORIGIN: http://localhost:5173
       AUTH_MODE: header
+      # 本地开发占位 JWT 密钥（≥32 字符）；生产必须由密钥管理服务注入
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-dev-only-change-me-fitpulse-jwt-secret-32}
       # 本地开发占位密钥（32 字节 base64）；生产必须由密钥管理服务注入
       PROFILE_ENCRYPTION_KEY: ${PROFILE_ENCRYPTION_KEY:-Zml0cHVsc2UtdGVzdC1rZXktMzJieXRlcy1vbmx5ISE=}
       PROFILE_ENCRYPTION_KEY_VERSION: '1'

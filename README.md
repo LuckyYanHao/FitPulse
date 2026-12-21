@@ -185,7 +185,7 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 
 ### 6.2 健康画像（R-PROFILE-001）
 
-身份：请求头 `X-User-Id`（UUID，过渡方案，见 ADR-001 D4）。追踪：`X-Request-Id` 可选，响应恒回显。
+身份：开发/测试可用请求头 `X-User-Id`（`AUTH_MODE=header`）；生产必须 `Authorization: Bearer <accessToken>`（`AUTH_MODE=jwt`，见 6.4）。追踪：`X-Request-Id` 可选，响应恒回显。
 
 | 路径                                 | 用途                      | 成功             | 主要失败                                   |
 | ------------------------------------ | ------------------------- | ---------------- | ------------------------------------------ |
@@ -220,6 +220,31 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 - **错误体**：`{"error":{"code","message","details"?,"requestId"}}`，`code` 为稳定契约。
 - **缓存**：所有画像响应 `Cache-Control: no-store`。
 
+### 6.4 账号与会话（R-USER-001）
+
+生产默认 `AUTH_MODE=jwt`：业务接口只接受 `Authorization: Bearer <accessToken>`，`X-User-Id` 不再被采信；`AUTH_MODE=header` 仅限 development/test，其它环境启动即失败。
+
+| 路径                        | 用途                                                           | 成功            | 主要失败                                                      |
+| --------------------------- | -------------------------------------------------------------- | --------------- | ------------------------------------------------------------- |
+| `POST /api/v1/auth/register` | 邮箱 + 密码注册（10–128 位、含字母与数字、拒绝弱口令）          | 201 令牌对      | 400 校验、409 `EMAIL_ALREADY_REGISTERED`                      |
+| `POST /api/v1/auth/login`    | 登录                                                           | 200 令牌对      | 400、401 `INVALID_CREDENTIALS`（统一文案）、429 `RATE_LIMITED` |
+| `POST /api/v1/auth/refresh`  | 旋转 refresh token                                             | 200 新令牌对    | 400、401（过期/已吊销/重放）                                  |
+| `POST /api/v1/auth/logout`   | 登出（仅凭 refresh token，幂等）                                | 204             | 400                                                           |
+| `GET /api/v1/auth/me`        | 当前账号                                                       | 200             | 401                                                           |
+
+- access token：JWT/HS256，15 分钟；refresh token：不透明随机串，7 天，服务端只存 SHA-256 摘要。
+- refresh 旋转后旧 token 立即失效；旧 token 被重放会吊销该用户全部有效 refresh token。
+- 密码用 argon2id 慢哈希（`m=19MiB,t=2,p=1`）；登录失败按「IP + 邮箱」15 分钟 5 次限流。
+- 所有 auth 响应 `Cache-Control: no-store`。
+
+历史 demo 数据绑定（只创建/复用对应 `users` 行，不修改 `profiles`/`plans` 的 `user_id`）：
+
+```bash
+pnpm --filter @fitpulse/api db:bind-demo-users -- --password '<强密码>' --dry-run
+pnpm --filter @fitpulse/api db:bind-demo-users -- --password '<强密码>'
+# 自定义映射：--user A=<uuid>:<email>（可重复）；映射冲突会整体回滚，避免挂错账号
+```
+
 ## 7. 环境变量
 
 | 变量                                                  | 必需   | 默认值                           | 说明                                                       |
@@ -231,7 +256,10 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 | `DEPENDENCY_TIMEOUT_MS`                               | 否     | `1500`                           | 探针超时（100–30000）                                      |
 | `DATABASE_URL`                                        | **是** | —                                | 缺失直接启动失败                                           |
 | `REDIS_URL`                                           | **是** | —                                | 缺失直接启动失败                                           |
-| `AUTH_MODE`                                           | 否     | 开发/测试 `header`；生产 `jwt`   | `header`=读 `X-User-Id`；`jwt` 未实现（fail-closed）       |
+| `AUTH_MODE`                                           | 否     | 开发/测试 `header`；生产 `jwt`   | `jwt`=Bearer access token；`header` 仅 development/test       |
+| `AUTH_JWT_SECRET`                                     | **是** | —                                | HS256 签名密钥，≥32 字符；缺失/过短启动失败                |
+| `AUTH_ACCESS_TOKEN_TTL_SEC`                           | 否     | `900`                            | access token 有效期（60–86400 秒）                         |
+| `AUTH_REFRESH_TOKEN_TTL_SEC`                          | 否     | `604800`                         | refresh token 有效期（3600–2592000 秒）                    |
 | `PROFILE_ENCRYPTION_KEY`                              | **是** | —                                | base64 的 32 字节密钥；缺失/长度非法启动失败（S3/S4 加密） |
 | `PROFILE_ENCRYPTION_KEY_VERSION`                      | 否     | `1`                              | 当前密钥版本，随密文落库                                   |
 | `PROFILE_ENCRYPTION_KEY_PREVIOUS`                     | 否     | —                                | 上一版密钥，仅用于轮换期解密（版本为 `VERSION-1`）         |
@@ -305,6 +333,7 @@ rsync -a --exclude node_modules --exclude dist --exclude coverage \
 - **数据分级（S1–S4）**：分级决定存储与返回策略（ADR-001 §7）；S3 健康史/用药/伤病/体征/孕产/进食行为整体加密，S4 特殊类别只写不读。
 - **字段级加密**：AES-256-GCM，随机 IV，AAD 绑定 `profileId:sensitive_payload` 防跨记录搬运；密钥缺失或长度非法**启动即失败**；支持上一版密钥解密实现轮换。
 - **owner 校验下沉**：所有画像读写 SQL 都带 `user_id` 条件，越权与不存在统一返回 404，避免枚举。
+- **账号与会话**：密码只存 argon2id 慢哈希；refresh token 只存 SHA-256 摘要且旋转即失效，检测到重放会吊销该用户全部令牌；登录失败统一文案 + 基础限流；`AUTH_MODE=header` 在非 development/test 环境直接拒绝启动。
 - **访问审计**：`profile_access_log` 只记录动作、区块名与 `request_id`，不记录字段值；S3 明文读取必留痕。
 - **日志脱敏**：`sanitizeForLog` / `redactForLog` / `maskId` 覆盖连接串凭据、长数字与健康字段；日志只输出掩码后的 ID，绝不输出画像内容。
 - **错误响应**：统一错误体只含 `code`/`message`/`details`/`requestId`，不含堆栈、SQL、健康数据。
@@ -318,7 +347,7 @@ rsync -a --exclude node_modules --exclude dist --exclude coverage \
 1. **【阻塞迁移】** FitPulse 仓库平台（GitHub/GitLab）、现有目录结构与 CI 规范：需开通读权限后确认。
 2. ~~ORM 与迁移工具选型~~ → 已决策：`pg` + 显式仓储 + 内置 SQL runner（ADR-001 D1/D2），**待架构师追认**。
 3. ~~API 版本化策略~~ → 已统一 `/api/v1`（健康检查一并迁移，前端/CI 已同步，无旧路径兼容层）。
-4. 鉴权方案：当前为 `X-User-Id` 过渡（生产默认 `AUTH_MODE=jwt` 即 fail-closed），JWT/微信登录未实现；S1–S4 分级与风险规则阈值待安全工程师评审。
+4. 鉴权方案：已落地邮箱 + 密码的真实账号体系（JWT 15 分钟 + refresh 7 天旋转，`AUTH_MODE=jwt` 生产默认）；微信登录与多设备会话管理未实现，S1–S4 分级与风险规则阈值待安全工程师评审。
 5. 小程序技术路线：当前为原生骨架，团队规范同时提到 Taro/uni-app，若统一跨端框架需重搭 `apps/mini`。
 6. Docker 与 Compose 在本次验证环境不可用；本地真库验证使用临时内嵌 PostgreSQL 17.5，`infra/docker-compose.yml` 的 `app` profile 仍未实测。
 7. Node 基线（>=20.19）与团队 CI 镜像、生产运行时版本是否一致。

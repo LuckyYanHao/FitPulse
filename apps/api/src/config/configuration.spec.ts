@@ -9,9 +9,12 @@ describe('configuration', () => {
     process.env.DATABASE_URL = 'postgresql://fitpulse:placeholder@localhost:5432/fitpulse';
     process.env.REDIS_URL = 'redis://localhost:6379';
     process.env.PROFILE_ENCRYPTION_KEY = VALID_KEY;
+    process.env.AUTH_JWT_SECRET = 'unit-test-only-jwt-secret-32chars-min';
     delete process.env.API_PORT;
     delete process.env.DEPENDENCY_TIMEOUT_MS;
     delete process.env.AUTH_MODE;
+    delete process.env.AUTH_ACCESS_TOKEN_TTL_SEC;
+    delete process.env.AUTH_REFRESH_TOKEN_TTL_SEC;
     delete process.env.NODE_ENV;
     delete process.env.PROFILE_ENCRYPTION_KEY_VERSION;
     delete process.env.PROFILE_ENCRYPTION_KEY_PREVIOUS;
@@ -36,6 +39,8 @@ describe('configuration', () => {
     expect(config.profileEncryptionKeyVersion).toBe(1);
     expect(config.profileEncryptionKeyPrevious).toBeNull();
     expect(config.authMode).toBe('header');
+    expect(config.authAccessTokenTtlSec).toBe(900);
+    expect(config.authRefreshTokenTtlSec).toBe(604_800);
   });
 
   it('端口为非法值时拒绝启动', () => {
@@ -66,5 +71,39 @@ describe('configuration', () => {
     process.env.AUTH_MODE = 'basic';
 
     expect(() => configuration()).toThrow(/AUTH_MODE/);
+  });
+
+  it('缺少 JWT 密钥时拒绝启动', () => {
+    delete process.env.AUTH_JWT_SECRET;
+
+    expect(() => configuration()).toThrow(/AUTH_JWT_SECRET/);
+  });
+
+  it('JWT 密钥过短时拒绝启动且不回显密钥', () => {
+    process.env.AUTH_JWT_SECRET = 'short-secret';
+
+    expect(() => configuration()).toThrow(/32/);
+    expect(() => configuration()).not.toThrow(/short-secret/);
+  });
+
+  it('生产环境使用 header 模式直接拒绝启动', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.AUTH_MODE = 'header';
+
+    expect(() => configuration()).toThrow(/header/);
+  });
+
+  it('预发等非开发环境同样禁止 header 模式', () => {
+    process.env.NODE_ENV = 'staging';
+    process.env.AUTH_MODE = 'header';
+
+    expect(() => configuration()).toThrow(/AUTH_MODE=header/);
+  });
+
+  it('测试环境允许 header 模式（既有 e2e 兼容）', () => {
+    process.env.NODE_ENV = 'test';
+    process.env.AUTH_MODE = 'header';
+
+    expect(configuration().authMode).toBe('header');
   });
 });
