@@ -26,6 +26,10 @@ export type ApiErrorCode =
   | 'RULESET_CHANGED'
   | 'PLAN_GENERATION_UNAVAILABLE'
   | 'RATE_LIMITED'
+  | 'START_BLOCKED'
+  | 'SESSION_IN_PROGRESS'
+  | 'SESSION_STATE_CONFLICT'
+  | 'REPLACEMENT_NOT_ALLOWED'
   | 'INTERNAL_ERROR';
 
 export interface ApiErrorDetail {
@@ -34,6 +38,10 @@ export interface ApiErrorDetail {
   message: string;
   /** 仅 VERSION_CONFLICT 返回最新版本，便于前端重放 */
   currentVersion?: number;
+  /** 仅 START_BLOCKED 返回执行准入阻断码（MEDICAL_CLEARANCE_REQUIRED 等） */
+  reason?: string;
+  /** 仅 SESSION_IN_PROGRESS 返回未结束会话 ID，便于端侧续训 */
+  sessionId?: string;
 }
 
 /**
@@ -131,5 +139,36 @@ export class ApiError extends HttpException {
 
   static planGenerationUnavailable(): ApiError {
     return new ApiError('PLAN_GENERATION_UNAVAILABLE', '计划生成暂时不可用，请稍后重试', 503);
+  }
+
+  /** 执行准入拦截：携带稳定阻断码，端侧按码引导（不解析文案） */
+  static startBlocked(reasons: string[]): ApiError {
+    const details = (reasons.length > 0 ? reasons : ['MEDICAL_CLEARANCE_REQUIRED']).map((reason) => ({
+      field: 'startBlockReasons',
+      message:
+        reason === 'MEDICAL_CLEARANCE_REQUIRED'
+          ? '当前画像需要先取得医疗许可，暂不能开始训练'
+          : reason === 'PROFILE_CHANGED'
+            ? '画像已更新，请重新生成计划后再开始'
+            : '安全规则已更新，请重新生成计划后再开始',
+      reason,
+    }));
+    return new ApiError('START_BLOCKED', '当前计划不允许开始训练', 409, details);
+  }
+
+  static sessionInProgress(sessionId: string): ApiError {
+    return new ApiError('SESSION_IN_PROGRESS', '已有进行中的训练会话，请先完成或结束', 409, [
+      { field: 'sessionId', message: '未结束的会话', sessionId },
+    ]);
+  }
+
+  static sessionStateConflict(message = '当前会话状态不允许该操作'): ApiError {
+    return new ApiError('SESSION_STATE_CONFLICT', message, 409);
+  }
+
+  static replacementNotAllowed(): ApiError {
+    return new ApiError('REPLACEMENT_NOT_ALLOWED', '替换动作不在计划替代项或服务端白名单内', 409, [
+      { field: 'performedExerciseId', message: '仅允许计划 alternatives 或服务端白名单动作' },
+    ]);
   }
 }

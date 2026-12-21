@@ -1,0 +1,744 @@
+openapi: 3.1.0
+info:
+  title: FitPulse 训练执行与记录 API（R-TRACK-001）
+  version: 1.0.0
+  description: |
+    训练执行与记录服务端契约：开始训练、组记录、不适上报、结束打卡、会话查询与周统计。
+
+    **统一约定**
+    - 所有接口需要 `X-User-Id`（开发态身份，接入登录后由鉴权中间件注入）；缺失或非法返回 401。
+    - 全部响应 `Cache-Control: no-store`，禁止代理缓存健康相关数据。
+    - 错误体统一为 `{ "error": { "code", "message", "details?", "requestId" } }`，端侧按 `code` 分支。
+    - 疼痛、症状属敏感个人信息（S3）：仅服务端加密落库，响应按用户本人解密返回，日志不落明文。
+
+    **执行准入**
+    - 开始训练时服务端**独立复算** `startAllowed`（不信任端侧），为 false 返回 `409 START_BLOCKED`，
+      `details[].reason` 为稳定阻断码（`MEDICAL_CLEARANCE_REQUIRED` / `PROFILE_CHANGED` / `RULESET_CHANGED`）。
+
+    **默认值（PRD 未决项，已按此实现）**
+    - 有效完成阈值 80%（TBD-03）；红旗症状 = 胸痛/晕厥/明显呼吸困难，疼痛 ≥7 或胸部疼痛 ≥4 触发终止（TBD-01，待安全评审）。
+    - 截图/替换动作仅允许计划 `alternatives` 或服务端白名单（TBD-08）。
+    - 结束打卡未记录组按 `skipped` 落库，不默认完成（AC-10）。
+    - 周统计按 Asia/Shanghai 自然周（周一为起点），计划第 1 周锚定计划创建时间所在周（TBD-09）。
+servers:
+  - url: /api/v1
+security:
+  - UserIdHeader: []
+tags:
+  - name: TrainingSession
+    description: 训练会话执行
+  - name: TrainingStats
+    description: 训练统计
+
+paths:
+  /training-sessions:
+    post:
+      tags: [TrainingSession]
+      operationId: startTrainingSession
+      summary: 开始训练
+      description: |
+        基于计划 `weekIndex`/`dayOfWeek` 创建训练会话，写入 plan/profile/ruleset 版本快照。
+        - 服务端复算执行准入，`startAllowed=false` → `409 START_BLOCKED`；
+        - 同一用户同时只允许一场 `in_progress` 会话，重复开始 → `409 SESSION_IN_PROGRESS`（details 带 sessionId）；
+        - 可选 `Idempotency-Key`：同键重放返回同一会话（200）。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartSessionRequest'
+      responses:
+        '201':
+          description: 会话创建成功
+          headers:
+            Location:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string, example: no-store }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingSession'
+        '200':
+          description: 幂等重放，返回已存在会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingSession'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 执行准入拦截 / 已有进行中会话 / 计划休息日
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                startBlocked:
+                  value:
+                    error:
+                      code: START_BLOCKED
+                      message: 当前计划不允许开始训练
+                      details:
+                        - field: startBlockReasons
+                          message: 当前画像需要先取得医疗许可，暂不能开始训练
+                          reason: MEDICAL_CLEARANCE_REQUIRED
+                      requestId: req-1
+                sessionInProgress:
+                  value:
+                    error:
+                      code: SESSION_IN_PROGRESS
+                      message: 已有进行中的训练会话，请先完成或结束
+                      details:
+                        - field: sessionId
+                          message: 未结束的会话
+                          sessionId: 0f1b6a3e-2a4a-4a5b-9a5a-0f1b6a3e2a4a
+                      requestId: req-2
+
+  /training-sessions/current:
+    get:
+      tags: [TrainingSession]
+      operationId: getCurrentTrainingSession
+      summary: 当前进行中的训练会话（用于多端续训与记录回填）
+      responses:
+        '200':
+          description: 当前会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingSession'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: 没有进行中的会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /training-sessions/{id}:
+    get:
+      tags: [TrainingSession]
+      operationId: getTrainingSession
+      summary: 会话详情（owner 校验，未命中统一 404）
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: 会话详情（含组记录）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingSession'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /training-sessions/{id}/sets:
+    post:
+      tags: [TrainingSession]
+      operationId: recordTrainingSet
+      summary: 记录一组（按 exerciseId + setIndex 幂等覆盖）
+      description: |
+        - `exerciseIndex` 为计划主训练区块内 0 基下标，`setIndex` 为 1 基组序号；
+        - 重复提交同一组覆盖原记录并重算完成度，不产生重复行；
+        - 替换动作 `performedExerciseId` 仅允许计划 `alternatives` 或服务端白名单，否则 `409 REPLACEMENT_NOT_ALLOWED`；
+        - 会话非 `in_progress` → `409 SESSION_STATE_CONFLICT`。
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordSetRequest'
+      responses:
+        '201':
+          description: 记录成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordSetResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 会话已结束或替换动作不被允许
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /training-sessions/{id}/feedback:
+    post:
+      tags: [TrainingSession]
+      operationId: submitTrainingFeedback
+      summary: 不适上报（疼痛/症状/RPE），红旗或疼痛≥7 触发终止
+      description: |
+        分级（产品初值，待安全评审）：
+        - L3：红旗症状（胸痛/晕厥/明显呼吸困难）、疼痛 ≥7、胸部疼痛 ≥4 → 会话置 `aborted`；
+        - L2：疼痛 4–6（非胸部）或心悸/恶心/麻木 → 建议停止当前动作，会话继续；
+        - L1：疼痛 1–3 → 继续但提示降负荷。
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeedbackRequest'
+      responses:
+        '201':
+          description: 已记录处置结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbackResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 会话已结束
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /training-sessions/{id}/finish:
+    post:
+      tags: [TrainingSession]
+      operationId: finishTrainingSession
+      summary: 结束打卡（完成度 + 打卡结果）
+      description: |
+        - `Idempotency-Key` 必填；同键重放返回同一打卡结果；
+        - `version` 必须与当前会话版本一致，否则 `409 VERSION_CONFLICT`（details 带 currentVersion）；
+        - 未记录组按 `skipped` 落库；完成度 = 完成组 ÷ 计划组（恢复日完成打卡记 1）。
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishSessionRequest'
+      responses:
+        '201':
+          description: 打卡完成（幂等重放同样返回 201 + 相同结果）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinishResult'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 版本冲突或会话状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /training-stats/weekly:
+    get:
+      tags: [TrainingStats]
+      operationId: getWeeklyTrainingStats
+      summary: 周训练统计（默认最近 8 个自然周）
+      parameters:
+        - name: weeks
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 12
+            default: 8
+      responses:
+        '200':
+          description: 周统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeeklyStats'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+components:
+  securitySchemes:
+    UserIdHeader:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: 开发态用户身份（UUID）；接入登录后由网关注入
+
+  parameters:
+    SessionId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKeyOptional:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._:-]+$'
+    IdempotencyKeyRequired:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._:-]+$'
+
+  responses:
+    ValidationError:
+      description: 参数校验失败
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthenticated:
+      description: 缺少或非法身份
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: 资源不存在或非本人
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    StartSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [planId, weekIndex, dayOfWeek]
+      properties:
+        planId:
+          type: string
+          format: uuid
+        weekIndex:
+          type: integer
+          minimum: 1
+          maximum: 12
+        dayOfWeek:
+          type: integer
+          minimum: 1
+          maximum: 7
+        client:
+          type: string
+          enum: [web, mini, unknown]
+          default: unknown
+        localDate:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+
+    RecordSetRequest:
+      type: object
+      additionalProperties: false
+      required: [exerciseIndex, setIndex, status]
+      properties:
+        exerciseIndex:
+          type: integer
+          minimum: 0
+        setIndex:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum: [completed, skipped]
+        actualReps:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        actualLoadKg:
+          type: number
+          minimum: 0
+          maximum: 500
+        actualDurationSec:
+          type: integer
+          minimum: 0
+          maximum: 7200
+        rpe:
+          type: integer
+          minimum: 1
+          maximum: 10
+        performedExerciseId:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{1,63}$'
+        skipReason:
+          type: string
+          enum: [too_hard, equipment_unavailable, pain, no_time, other]
+        recordedAt:
+          type: string
+          format: date-time
+
+    FeedbackRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [pain, symptom]
+        painScore:
+          type: integer
+          minimum: 0
+          maximum: 10
+        painArea:
+          type: string
+          enum: [chest, head, neck, shoulder, lower_back, elbow, wrist, hip, knee, ankle, abdomen, other]
+        symptomCodes:
+          type: array
+          maxItems: 7
+          items:
+            type: string
+            enum: [chest_pain, syncope, severe_dyspnea, palpitations, nausea, numbness, other]
+        sessionRpe:
+          type: integer
+          minimum: 1
+          maximum: 10
+        continuedAfterWarning:
+          type: boolean
+        occurredAt:
+          type: string
+          format: date-time
+
+    FinishSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [sessionRpe, painScore, version]
+      properties:
+        sessionRpe:
+          type: integer
+          minimum: 1
+          maximum: 10
+        painScore:
+          type: integer
+          minimum: 0
+          maximum: 10
+        painArea:
+          type: string
+          enum: [chest, head, neck, shoulder, lower_back, elbow, wrist, hip, knee, ankle, abdomen, other]
+        symptomCodes:
+          type: array
+          maxItems: 7
+          items:
+            type: string
+            enum: [chest_pain, syncope, severe_dyspnea, palpitations, nausea, numbness, other]
+        client:
+          type: string
+          enum: [web, mini, unknown]
+        version:
+          type: integer
+          minimum: 1
+
+    TrainingSet:
+      type: object
+      required: [exerciseIndex, exerciseId, exerciseName, setIndex, status, recordedAt]
+      properties:
+        exerciseIndex: { type: integer }
+        exerciseId: { type: string }
+        exerciseName: { type: string }
+        setIndex: { type: integer }
+        status: { type: string, enum: [completed, skipped] }
+        actualReps: { type: [integer, 'null'] }
+        actualDurationSec: { type: [integer, 'null'] }
+        actualLoadKg: { type: [number, 'null'] }
+        rpe: { type: [integer, 'null'] }
+        performedExerciseId: { type: [string, 'null'] }
+        replacedFromExerciseId: { type: [string, 'null'] }
+        skipReason:
+          type: [string, 'null']
+          enum: [too_hard, equipment_unavailable, pain, no_time, other, null]
+        recordedAt: { type: string, format: date-time }
+
+    SessionExercise:
+      type: object
+      required: [exerciseIndex, exerciseId, name, sets, restSec, equipment, alternatives, contraindicationFlags]
+      properties:
+        exerciseIndex: { type: integer }
+        exerciseId: { type: string }
+        name: { type: string }
+        sets: { type: integer }
+        reps:
+          type: [object, 'null']
+          properties:
+            min: { type: integer }
+            max: { type: integer }
+        durationSec: { type: [integer, 'null'] }
+        restSec: { type: integer }
+        equipment: { type: string }
+        alternatives:
+          type: array
+          items:
+            type: object
+            required: [exerciseId, name]
+            properties:
+              exerciseId: { type: string }
+              name: { type: string }
+        contraindicationFlags:
+          type: array
+          items: { type: string }
+
+    TrainingSession:
+      type: object
+      required:
+        - id
+        - sessionId
+        - sessionKey
+        - status
+        - planId
+        - planVersion
+        - profileVersion
+        - rulesetVersion
+        - weekIndex
+        - dayOfWeek
+        - sessionTitle
+        - sessionType
+        - plannedSets
+        - completedSets
+        - skippedSets
+        - completionRate
+        - startedAt
+        - client
+        - disclaimer
+        - disclaimerVersion
+        - safetyTriggerVersion
+        - version
+        - exercises
+      properties:
+        id: { type: string, format: uuid }
+        sessionId: { type: string, format: uuid, description: 与 id 相同的会话标识 }
+        sessionKey:
+          type: string
+          description: 稳定身份 `${planId}:${weekIndex}:${dayOfWeek}`
+          example: 8f14e45f-ea6b-4a1c-9a4b-0e2f1c3d5e6f:1:2
+        status:
+          type: string
+          enum: [in_progress, completed, aborted, skipped, auto_closed]
+        planId: { type: string, format: uuid }
+        planVersion: { type: integer }
+        profileVersion: { type: integer }
+        rulesetVersion: { type: string }
+        weekIndex: { type: integer }
+        dayOfWeek: { type: integer }
+        sessionTitle: { type: string }
+        sessionType: { type: string, enum: [training, active_recovery] }
+        plannedSets: { type: integer }
+        completedSets: { type: integer }
+        skippedSets: { type: integer }
+        completionRate: { type: number, minimum: 0, maximum: 1 }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: [string, 'null'], format: date-time }
+        durationSec: { type: [integer, 'null'] }
+        sessionRpe: { type: [integer, 'null'] }
+        painScore: { type: [integer, 'null'] }
+        painArea:
+          type: [string, 'null']
+          enum: [chest, head, neck, shoulder, lower_back, elbow, wrist, hip, knee, ankle, abdomen, other, null]
+        symptomCodes:
+          type: array
+          items:
+            type: string
+            enum: [chest_pain, syncope, severe_dyspnea, palpitations, nausea, numbness, other]
+        stopReason:
+          type: [string, 'null']
+          enum: [red_flag, user_quit, timeout, plan_stale, null]
+        staleDuringSession: { type: boolean }
+        profileChangedDuring: { type: boolean }
+        rulesetChangedDuring: { type: boolean }
+        planSuperseded: { type: boolean }
+        client: { type: string, enum: [web, mini, unknown] }
+        disclaimer: { type: string }
+        disclaimerVersion: { type: string }
+        safetyTriggerVersion: { type: string }
+        version: { type: integer }
+        exercises:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionExercise'
+        sets:
+          type: array
+          description: 仅详情/当前会话返回
+          items:
+            $ref: '#/components/schemas/TrainingSet'
+
+    RecordSetResponse:
+      type: object
+      required: [set, progress]
+      properties:
+        set:
+          $ref: '#/components/schemas/TrainingSet'
+        progress:
+          type: object
+          required: [plannedSets, completedSets, skippedSets, completionRate]
+          properties:
+            plannedSets: { type: integer }
+            completedSets: { type: integer }
+            skippedSets: { type: integer }
+            completionRate: { type: number }
+
+    FeedbackResponse:
+      type: object
+      required: [level, action, emergencyAdvice, sessionStatus, recordedAt]
+      properties:
+        level: { type: string, enum: [none, L1, L2, L3] }
+        action: { type: string, enum: [continued, stopped_exercise, aborted_session] }
+        messageCode:
+          type: [string, 'null']
+          example: SAFETY_STOP_CHEST_PAIN
+        message: { type: [string, 'null'] }
+        emergencyAdvice: { type: boolean }
+        sessionStatus:
+          type: string
+          enum: [in_progress, completed, aborted, skipped, auto_closed]
+        recordedAt: { type: string, format: date-time }
+
+    FinishResult:
+      type: object
+      required:
+        - sessionId
+        - status
+        - plannedSets
+        - completedSets
+        - skippedSets
+        - completionRate
+        - validCompletion
+        - durationSec
+        - sessionRpe
+        - endedAt
+        - safetyTriggered
+        - disclaimer
+      properties:
+        sessionId: { type: string, format: uuid }
+        status: { type: string, enum: [completed, aborted] }
+        plannedSets: { type: integer }
+        completedSets: { type: integer }
+        skippedSets: { type: integer }
+        completionRate: { type: number, minimum: 0, maximum: 1 }
+        validCompletion: { type: boolean, description: 有效完成阈值默认 80% }
+        durationSec: { type: integer }
+        sessionRpe: { type: integer }
+        endedAt: { type: string, format: date-time }
+        safetyTriggered: { type: boolean }
+        stopReason:
+          type: [string, 'null']
+          enum: [red_flag, user_quit, timeout, plan_stale, null]
+        disclaimer: { type: string }
+
+    WeeklyStats:
+      type: object
+      required: [planId, planVersion, goal, weekCount, weeks, streak, disclaimer]
+      properties:
+        planId: { type: [string, 'null'], format: uuid }
+        planVersion: { type: [integer, 'null'] }
+        goal:
+          type: [string, 'null']
+          enum: [fat_loss, muscle_gain, endurance, general_fitness, rehabilitation, null]
+        weekCount: { type: integer }
+        weeks:
+          type: array
+          items:
+            type: object
+            required:
+              - weekStart
+              - weekEnd
+              - plannedSessions
+              - completedSessions
+              - validCompletedSessions
+              - completionRate
+              - totalDurationSec
+              - totalCompletedSets
+              - averageRpe
+              - hasSafetyEvent
+              - isCurrent
+            properties:
+              weekStart: { type: string, format: date-time }
+              weekEnd: { type: string, format: date-time }
+              planWeekIndex: { type: [integer, 'null'] }
+              plannedSessions: { type: integer }
+              completedSessions: { type: integer }
+              validCompletedSessions: { type: integer }
+              completionRate: { type: [number, 'null'], minimum: 0, maximum: 1 }
+              totalDurationSec: { type: integer }
+              totalCompletedSets: { type: integer }
+              averageRpe: { type: [number, 'null'] }
+              hasSafetyEvent: { type: boolean }
+              isCurrent: { type: boolean }
+        streak:
+          type: object
+          required: [currentWeeks, longestWeeks]
+          properties:
+            currentWeeks: { type: integer }
+            longestWeeks: { type: integer }
+        disclaimer: { type: string }
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code:
+              type: string
+              enum:
+                - VALIDATION_ERROR
+                - UNAUTHENTICATED
+                - NOT_FOUND
+                - FORBIDDEN
+                - CONFLICT
+                - VERSION_CONFLICT
+                - START_BLOCKED
+                - SESSION_IN_PROGRESS
+                - SESSION_STATE_CONFLICT
+                - REPLACEMENT_NOT_ALLOWED
+                - RULESET_CHANGED
+                - PLAN_GENERATION_UNAVAILABLE
+                - INTERNAL_ERROR
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                required: [field, message]
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+                  currentVersion: { type: integer }
+                  reason:
+                    type: string
+                    enum: [MEDICAL_CLEARANCE_REQUIRED, PROFILE_CHANGED, RULESET_CHANGED]
+                  sessionId: { type: string, format: uuid }
+            requestId: { type: string }

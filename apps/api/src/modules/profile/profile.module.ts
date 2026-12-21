@@ -12,6 +12,6 @@ import { ProfileService } from './profile.service';
     FieldCipherService,
     { provide: ProfileRepository, useClass: PgProfileRepository },
   ],
-  exports: [ProfileService, ProfileRepository],
+  exports: [ProfileService, ProfileRepository, FieldCipherService],
 })
 export class ProfileModule {}
