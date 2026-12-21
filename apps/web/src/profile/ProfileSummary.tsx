@@ -139,6 +139,7 @@ export function ProfileSummary({
 
   return (
     <section className="summary" aria-label="健康画像摘要">
+      <h2 className="summary__title">健康画像摘要</h2>
       <header className="summary__head">
         <div>
           <span className={`badge badge--${profile.status === 'active' ? 'ok' : 'muted'}`}>
@@ -209,7 +210,7 @@ export function ProfileSummary({
       </dl>
 
       <div className="summary-block">
-        <h3>健康史（S3 默认掩码）</h3>
+        <h3>健康史（默认掩码展示）</h3>
         <dl className="summary-grid summary-grid--compact">
           {healthRows.map((row) => (
             <div key={row.label}>

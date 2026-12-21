@@ -22,7 +22,7 @@ function describeError(error: unknown): { message: string; detail?: string } {
     if (error.code === 'UNAUTHENTICATED') {
       return {
         message: '身份校验失败（401 UNAUTHENTICATED），未删除任何数据。',
-        detail: '请确认开发态身份是合法 UUID 后重试。',
+        detail: '请刷新页面重试；本次未删除任何数据。',
       };
     }
     return {

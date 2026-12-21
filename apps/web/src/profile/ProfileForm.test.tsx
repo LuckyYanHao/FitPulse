@@ -71,6 +71,14 @@ afterEach(() => {
 });
 
 describe('ProfileForm 建档流程', () => {
+  it('步骤文案与步骤条一致（含前置同意共 4 步）', () => {
+    renderCreate();
+
+    expect(screen.getByText(/第 1 \/ 4 步/)).toBeTruthy();
+    expect(screen.getByText(/共 4 步（含前置同意）/)).toBeTruthy();
+    expect(screen.queryByText(/简版共 3 步/)).toBeNull();
+  });
+
   it('前置同意未勾选时阻断并逐项提示', () => {
     renderCreate();
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   GeneratedPlan,
   PlanExercise,
@@ -92,10 +92,10 @@ function ExerciseRow({ exercise }: { exercise: PlanExercise }) {
         {alternatives ? <p className="exercise__alt">替代动作：{alternatives}</p> : null}
         {flags.length > 0 ? <p className="exercise__flags">安全限制：{flags.join('、')}</p> : null}
       </td>
-      <td>{exercise.sets} 组</td>
-      <td>{formatVolume(exercise)}</td>
-      <td>{formatIntensity(exercise.intensity)}</td>
-      <td>{formatRest(exercise.restSec)}</td>
+      <td data-label="组数">{exercise.sets} 组</td>
+      <td data-label="次数 / 时长">{formatVolume(exercise)}</td>
+      <td data-label="强度">{formatIntensity(exercise.intensity)}</td>
+      <td data-label="休息">{formatRest(exercise.restSec)}</td>
     </tr>
   );
 }
@@ -206,12 +206,25 @@ function WeekSchedule({ week }: { week: PlanWeek }) {
 /** 计划只读视图：所有强度、限制与依据均直接展示服务端字段，端侧不复算规则 */
 export function PlanView({ plan, onRefresh, onRegenerate, busy }: PlanViewProps) {
   const [activeWeek, setActiveWeek] = useState(plan.weeks[0]?.weekIndex ?? 1);
+  const weekTabRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const executable = plan.executable !== false;
   const week = plan.weeks.find((item) => item.weekIndex === activeWeek) ?? plan.weeks[0];
   const generatorNote =
     plan.generator === 'rule_baseline'
       ? '个性化生成暂不可用，已为你提供标准安全模板；该模板同样通过安全规则引擎校验。'
       : null;
+
+  // 周切换条在窄屏会横向滚动：保证当前选中周始终可见
+  const currentWeekIndex = week?.weekIndex;
+  useEffect(() => {
+    if (currentWeekIndex === undefined) {
+      return;
+    }
+    weekTabRefs.current[currentWeekIndex]?.scrollIntoView?.({
+      block: 'nearest',
+      inline: 'nearest',
+    });
+  }, [currentWeekIndex]);
 
   return (
     <div className="plan-view">
@@ -363,20 +376,26 @@ export function PlanView({ plan, onRefresh, onRegenerate, busy }: PlanViewProps)
           <span className="muted">每 4 周一个中周期，第 4 周为减量周</span>
         </div>
 
-        <div className="plan-weeks" role="group" aria-label="选择计划周">
-          {plan.weeks.map((item) => (
-            <button
-              key={item.weekIndex}
-              type="button"
-              className={`plan-week-tab${item.weekIndex === week?.weekIndex ? ' is-active' : ''}`}
-              aria-pressed={item.weekIndex === week?.weekIndex}
-              onClick={() => setActiveWeek(item.weekIndex)}
-            >
-              <span className="plan-week-tab__index">第 {item.weekIndex} 周</span>
-              <span className="plan-week-tab__phase">{PHASE_LABELS[item.phase]}</span>
-            </button>
-          ))}
+        <div className="plan-weeks-wrap">
+          <div className="plan-weeks" role="group" aria-label="选择计划周">
+            {plan.weeks.map((item) => (
+              <button
+                key={item.weekIndex}
+                type="button"
+                ref={(node) => {
+                  weekTabRefs.current[item.weekIndex] = node;
+                }}
+                className={`plan-week-tab${item.weekIndex === week?.weekIndex ? ' is-active' : ''}`}
+                aria-pressed={item.weekIndex === week?.weekIndex}
+                onClick={() => setActiveWeek(item.weekIndex)}
+              >
+                <span className="plan-week-tab__index">第 {item.weekIndex} 周</span>
+                <span className="plan-week-tab__phase">{PHASE_LABELS[item.phase]}</span>
+              </button>
+            ))}
+          </div>
         </div>
+        <p className="plan-weeks__hint">周切换条可左右滑动，当前周会保持可见。</p>
 
         {week ? <WeekSchedule week={week} /> : <p className="muted">计划暂无周安排。</p>}
         <p className="plan-rpe-hint">{RPE_HINT}</p>

@@ -232,6 +232,16 @@ describe('PlanPage 计划入口与空态', () => {
     expect(screen.getByText('RPE 4–5')).toBeTruthy();
     expect(screen.getByText('60 秒')).toBeTruthy();
     expect(screen.getByText('替代动作：椅子辅助深蹲')).toBeTruthy();
+    // 周切换条给出可滑动提示，并在窄屏保持当前周可见
+    expect(screen.getByText(/周切换条可左右滑动/)).toBeTruthy();
+    expect(screen.getByRole('group', { name: '选择计划周' })).toBeTruthy();
+    // 处方单元格带 data-label，移动端卡片化后仍能看清组数 / 次数 / 强度 / 休息
+    const labels = Array.from(
+      document.querySelectorAll('.exercise-table td[data-label]'),
+    ).map((node) => node.getAttribute('data-label'));
+    expect(labels).toEqual(
+      expect.arrayContaining(['组数', '次数 / 时长', '强度', '休息']),
+    );
     expect(screen.getByText('按每周 3 次、每次 45 分钟安排，优先保留热身与冷身。')).toBeTruthy();
     expect(screen.getAllByRole('note').some((node) => node.textContent?.includes('不构成医疗诊断'))).toBe(
       true,

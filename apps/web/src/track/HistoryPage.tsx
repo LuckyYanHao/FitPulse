@@ -65,7 +65,7 @@ function describeError(error: unknown): { message: string; detail?: string } {
     if (error.code === 'UNAUTHENTICATED') {
       return {
         message: '身份校验失败（401 UNAUTHENTICATED）',
-        detail: '请确认开发态身份是合法 UUID，且后端以 AUTH_HEADER 模式启动。',
+        detail: '请刷新页面重试；如仍无法访问，请联系支持。',
       };
     }
     if (error.code === 'VALIDATION_ERROR') {
@@ -438,11 +438,8 @@ export function HistoryPage() {
         <header className="profile-head">
           <div>
             <h1>训练历史 · 详情</h1>
-            <p className="muted">
-              R-TRACK-001 F-10 · 只读记录，不支持修改；数据以服务端会话快照为准。
-            </p>
+            <p className="muted">只读记录，不支持修改；数据以服务端会话快照为准。</p>
           </div>
-          <span className="stage-tag">阶段 1 · MVP</span>
         </header>
 
         <IdentityBar userId={userId} onApply={applyIdentity} />
@@ -482,10 +479,9 @@ export function HistoryPage() {
         <div>
           <h1>训练历史</h1>
           <p className="muted">
-            R-TRACK-001 F-10 · 仅展示已结束会话，按开始时间倒序；列表为摘要，点击查看只读详情。
+            仅展示已结束会话，按开始时间倒序；列表为摘要，点击查看只读详情。
           </p>
         </div>
-        <span className="stage-tag">阶段 1 · MVP</span>
       </header>
 
       <IdentityBar userId={userId} onApply={applyIdentity} />

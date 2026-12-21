@@ -41,19 +41,27 @@ body {
   padding: 40px 0 56px;
 }
 
+/* 页头分两行：品牌行 + 导航行；导航始终单行、可横向滚动，避免窄屏换行把页头撑高 */
 .masthead {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 26px;
+}
+
+.masthead__top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 28px;
+  gap: 10px 16px;
 }
 
 .brand {
   display: flex;
   align-items: center;
   gap: 14px;
+  min-width: 0;
 }
 
 .brand__mark {
@@ -69,13 +77,14 @@ body {
   box-shadow: 0 10px 22px -14px rgba(13, 148, 136, 0.9);
 }
 
-.brand h1 {
+.brand__name {
   margin: 0;
   font-size: 1.35rem;
+  font-weight: 700;
   letter-spacing: -0.01em;
 }
 
-.brand p {
+.brand__tagline {
   margin: 3px 0 0;
   color: var(--muted);
   font-size: 0.85rem;
@@ -182,6 +191,7 @@ body {
 
 button {
   flex: none;
+  min-height: 44px;
   padding: 9px 16px;
   border: 1px solid rgba(15, 118, 110, 0.35);
   border-radius: 10px;
@@ -374,6 +384,22 @@ button:disabled {
     padding: 24px 0 40px;
   }
 
+  .masthead {
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+
+  /* 页头只保留品牌与导航：阶段徽标属次要信息，窄屏收起以控制页头高度 */
+  .stage-tag {
+    display: none;
+  }
+
+  .brand__mark {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+
   .status-card {
     padding: 18px;
   }
@@ -396,25 +422,58 @@ button:disabled {
    沿用既有主题变量与卡片语言，仅扩展表单、步骤、提示与弹层样式。
    ========================================================================== */
 
+/* 导航：单行 + 横向滚动；触控目标 ≥44px，窄屏切换短标签 */
 .tabs {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: nowrap;
+  align-self: flex-start;
   gap: 4px;
+  max-width: 100%;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.72);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
 }
 
 .tab {
-  padding: 7px 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-height: 44px;
+  padding: 8px 16px;
   border-radius: 999px;
   color: var(--muted);
   font-size: 0.84rem;
   font-weight: 600;
+  white-space: nowrap;
   text-decoration: none;
   transition:
     background 0.15s ease,
     color 0.15s ease;
+}
+
+.tab__text--short {
+  display: none;
+}
+
+/* 窄屏切短标签（必须写在 .tab__text--short 之后，否则被上方 display:none 覆盖） */
+@media (max-width: 560px) {
+  .tab__text--full {
+    display: none;
+  }
+
+  .tab__text--short {
+    display: inline;
+  }
+
+  .tab {
+    padding: 8px 12px;
+  }
 }
 
 .tab:hover {
@@ -498,6 +557,7 @@ button:disabled {
 }
 
 button.link {
+  min-height: 0;
   padding: 0;
   border: 0;
   background: none;
@@ -515,24 +575,30 @@ button.link:hover {
 /* ---------------------------------------------------------------- 身份 */
 
 .identity {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 18px;
+  padding: 12px 16px;
   border: 1px dashed var(--line);
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.72);
 }
 
-.identity__head {
+.identity__summary {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
 }
 
-.identity__head strong {
+.identity__summary strong {
   font-size: 0.86rem;
+}
+
+.identity__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .identity__row {
@@ -557,6 +623,7 @@ button.link:hover {
 
 .input {
   width: 100%;
+  min-height: 44px;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -745,9 +812,10 @@ button.link:hover {
 
 .select--mini {
   width: auto;
-  min-width: 92px;
-  padding: 6px 8px;
-  font-size: 0.78rem;
+  min-width: 104px;
+  min-height: 44px;
+  padding: 8px 10px;
+  font-size: 0.8rem;
 }
 
 .form-grid {
@@ -847,6 +915,18 @@ button.link:hover {
   color: #7c2d12;
   font-size: 0.78rem;
   line-height: 1.6;
+}
+
+details.contract-note > summary {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+details.contract-note > p {
+  margin: 6px 0 0;
 }
 
 /* ---------------------------------------------------------------- 步骤与布局 */
@@ -1088,6 +1168,11 @@ button.link:hover {
   box-shadow: var(--shadow);
 }
 
+.summary__title {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+}
+
 .summary__head {
   display: flex;
   flex-wrap: wrap;
@@ -1156,6 +1241,8 @@ button.link:hover {
 .badge {
   display: inline-flex;
   align-items: center;
+  flex: none;
+  white-space: nowrap;
   padding: 3px 9px;
   border-radius: 999px;
   font-size: 0.72rem;
@@ -1302,6 +1389,28 @@ button.link:hover {
   display: flex;
   gap: 8px;
   margin-top: 10px;
+}
+
+/* 技术详情：错误码 / 请求 ID 折叠展示，默认不占用用户可见文案 */
+.alert__tech {
+  margin-top: 8px;
+  font-size: 0.76rem;
+  opacity: 0.85;
+}
+
+.alert__tech > summary {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.alert__tech span {
+  margin-top: 4px;
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
 }
 
 /* ---------------------------------------------------------------- 弹层 */
@@ -1706,11 +1815,47 @@ a.button--ghost:hover {
 
 /* ---------------------------------------------------------------- 周与训练日 */
 
+.plan-weeks-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+/* 周切换条：横向可滚动 + 右缘渐隐提示，避免被硬裁后无任何可滚动线索 */
+.plan-weeks-wrap::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 34px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), var(--surface) 75%);
+  pointer-events: none;
+}
+
 .plan-weeks {
   display: flex;
   gap: 8px;
   padding: 4px 2px 8px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.plan-weeks__hint {
+  display: none;
+  margin: 2px 0 10px;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+/* 仅在周切换条可能出现横向滚动的宽度下提示可滑动 */
+@media (max-width: 900px) {
+  .plan-weeks__hint {
+    display: block;
+  }
 }
 
 .plan-week-tab {
@@ -1718,12 +1863,14 @@ a.button--ghost:hover {
   flex-direction: column;
   gap: 2px;
   min-width: 92px;
+  min-height: 44px;
   padding: 9px 12px;
   border: 1px solid #dbe4ec;
   border-radius: 10px;
   background: #f8fafc;
   color: var(--ink);
   text-align: left;
+  scroll-snap-align: start;
 }
 
 .plan-week-tab:hover:not(:disabled) {
@@ -2164,6 +2311,68 @@ a.button--ghost:hover {
   .summary__actions a.button {
     flex: 1;
   }
+
+  /* 移动端把处方表转成卡片，组数 / 次数 / 强度 / 休息无需横向拖拽即可看到 */
+  .exercise-table-wrap {
+    overflow-x: visible;
+  }
+
+  .exercise-table {
+    min-width: 0;
+  }
+
+  .exercise-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .exercise-table,
+  .exercise-table tbody,
+  .exercise-table tr,
+  .exercise-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .exercise-table tr {
+    margin-bottom: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #fbfdfe;
+  }
+
+  .exercise-table tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .exercise-table td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 0;
+    border: 0;
+    white-space: normal;
+    font-size: 0.82rem;
+  }
+
+  .exercise-table td:first-child {
+    display: block;
+    padding: 0 0 6px;
+  }
+
+  .exercise-table td:nth-child(n + 2)::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
 }
 
 /* ---------- R-TRACK-001 训练执行与记录 ---------- */
@@ -2174,8 +2383,9 @@ a.button--ghost:hover {
 }
 
 .button--small {
-  padding: 6px 10px;
-  font-size: 0.78rem;
+  min-height: 44px;
+  padding: 8px 14px;
+  font-size: 0.82rem;
 }
 
 .start-card,
@@ -2204,6 +2414,11 @@ a.button--ghost:hover {
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
+}
+
+.start-card__head h2 {
+  margin: 0 0 4px;
+  font-size: 1.1rem;
 }
 
 .start-card__head h3,
@@ -2359,8 +2574,7 @@ a.button--ghost:hover {
   font-size: 0.84rem;
 }
 
-.track-set__recorded,
-.track-set__actions {
+.track-set__recorded {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2368,19 +2582,58 @@ a.button--ghost:hover {
   font-size: 0.82rem;
 }
 
+/* 完成本组与「跳过」分区：间距 + 分隔，避免误触跳过或选错原因 */
+.track-set__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.track-set__complete {
+  min-width: 108px;
+}
+
+.track-set__skip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  padding: 6px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.track-set__skip-reason {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* 组间休息：sticky 计时条，滚动时始终可见；语义色用 teal/info 而非警告琥珀 */
 .rest-timer {
+  position: sticky;
+  top: 12px;
+  z-index: 30;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  border-left: 5px solid var(--warn);
-  background: linear-gradient(135deg, #fffbeb, #ffffff);
+  border-left: 5px solid var(--brand);
+  background: linear-gradient(135deg, #ecfdf5, #ffffff);
+  box-shadow: 0 18px 34px -26px rgba(15, 118, 110, 0.75);
+  backdrop-filter: blur(6px);
 }
 
 .rest-timer.is-done {
   border-left-color: var(--ok);
-  background: linear-gradient(135deg, #ecfdf5, #ffffff);
+  background: linear-gradient(135deg, #dcfce7, #ffffff);
 }
 
 .rest-timer__body {
@@ -2489,6 +2742,29 @@ a.button--ghost:hover {
   font-size: 0.92rem;
 }
 
+.track-result__basis {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.track-result__explain {
+  margin: 0 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.track-weekly__basis {
+  margin: 0 0 6px;
+}
+
 .terminal {
   border-left: 5px solid var(--warn);
 }
@@ -2534,6 +2810,30 @@ a.button--ghost:hover {
 
   .rest-timer__value {
     font-size: 1.6rem;
+  }
+
+  .rest-timer {
+    top: 8px;
+    padding: 12px 14px;
+    gap: 10px;
+  }
+
+  .rest-timer__actions {
+    width: 100%;
+  }
+
+  .rest-timer__actions .button {
+    flex: 1;
+  }
+
+  .track-set__complete,
+  .track-set__skip {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .track-set__skip {
+    justify-content: space-between;
   }
 
   .track-hero__actions {
