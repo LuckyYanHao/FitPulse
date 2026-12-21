@@ -343,6 +343,7 @@ paths:
         - L1：疼痛 1–3（非胸部）→ 继续但提示降负荷。
         `effectiveLevel=max(clientLevel, serverLevel)`，只升不降；
         离线只接受 `symptomDetailLost=true` 的安全停止标记，携带 S3 明细 → 400 CLIENT_PAYLOAD_INVALID。
+        无疼痛、无 RPE、无症状时为空反馈 → `400 EMPTY_FEEDBACK`，不得返回 `recorded=false` 假成功。
       parameters:
         - $ref: '#/components/parameters/SessionId'
       requestBody:
@@ -1419,6 +1420,7 @@ components:
                 - RECOVERY_PLAN_UNAVAILABLE
                 - REPLACEMENT_NOT_ALLOWED
                 - CLIENT_PAYLOAD_INVALID
+                - EMPTY_FEEDBACK
                 - RECORDING_UNAVAILABLE
                 - RULESET_CHANGED
                 - PLAN_GENERATION_UNAVAILABLE

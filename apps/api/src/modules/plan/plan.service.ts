@@ -7,7 +7,10 @@ import type { AppConfig } from '../../config/configuration';
 import { ProfileRepository } from '../profile/profile.repository';
 import type { Profile } from '../profile/domain/profile.types';
 import { stableStringify } from '../profile/domain/risk-digest';
-import { evaluateConstraints } from './domain/constraint.engine';
+import {
+  evaluateConstraints,
+  requiresMedicalClearanceForProfile,
+} from './domain/constraint.engine';
 import { generateBaselinePlan, PLAN_PROMPT_VERSION } from './domain/baseline.generator';
 import { validatePlan } from './domain/plan.validator';
 import { resolveStartGate } from './domain/start-gate';
@@ -72,6 +75,7 @@ export class PlanService {
       }
 
       const constraints = this.evaluate(profile, ruleset);
+      const profileRequiresMedicalClearance = requiresMedicalClearanceForProfile(profile, ruleset);
       const requestDigest = this.digest({
         profileId: profile.id,
         profileVersion: profile.version,
@@ -97,7 +101,12 @@ export class PlanService {
           }
           this.logger.log(`幂等命中 planId=${existing.id} profileId=${maskId(profile.id)}`);
           return {
-            plan: this.withStartGate(existing, profile.version, ruleset.rulesetVersion),
+            plan: this.withStartGate(
+              existing,
+              profile.version,
+              ruleset.rulesetVersion,
+              profileRequiresMedicalClearance,
+            ),
             reused: true,
           };
         }
@@ -117,7 +126,12 @@ export class PlanService {
       if (reusable) {
         this.logger.log(`同输入复用 planId=${reusable.id} profileId=${maskId(profile.id)}`);
         return {
-          plan: this.withStartGate(reusable, profile.version, ruleset.rulesetVersion),
+          plan: this.withStartGate(
+            reusable,
+            profile.version,
+            ruleset.rulesetVersion,
+            profileRequiresMedicalClearance,
+          ),
           reused: true,
         };
       }
@@ -165,7 +179,12 @@ export class PlanService {
         `计划生成完成 planId=${plan.id} profileId=${maskId(profile.id)} version=${profile.version} generator=${plan.generator} level=${plan.restrictionLevel} ruleset=${ruleset.rulesetVersion} matchedRules=${constraints.matchedRuleIds.join(',')}`,
       );
       return {
-        plan: this.withStartGate(plan, profile.version, ruleset.rulesetVersion),
+        plan: this.withStartGate(
+          plan,
+          profile.version,
+          ruleset.rulesetVersion,
+          profileRequiresMedicalClearance,
+        ),
         reused: false,
       };
     } finally {
@@ -190,7 +209,12 @@ export class PlanService {
     const view = stale
       ? { ...plan, executable: false, staleNotice: '画像已更新，建议重新生成' }
       : { ...plan, executable: true };
-    return this.withStartGate(view, profile?.version ?? null, ruleset.rulesetVersion);
+    return this.withStartGate(
+      view,
+      profile?.version ?? null,
+      ruleset.rulesetVersion,
+      profile ? requiresMedicalClearanceForProfile(profile, ruleset) : false,
+    );
   }
 
   async getById(userId: string, planId: string): Promise<GeneratedPlan> {
@@ -209,7 +233,12 @@ export class PlanService {
         : plan.generationMeta.rulesetVersion !== ruleset.rulesetVersion
           ? { ...plan, executable: false, staleNotice: '安全规则已更新，请重新生成' }
           : { ...plan, executable: true };
-    return this.withStartGate(view, profile?.version ?? null, ruleset.rulesetVersion);
+    return this.withStartGate(
+      view,
+      profile?.version ?? null,
+      ruleset.rulesetVersion,
+      profile ? requiresMedicalClearanceForProfile(profile, ruleset) : false,
+    );
   }
 
   /** 叠加执行准入字段（不落库，仅在响应期计算） */
@@ -217,8 +246,13 @@ export class PlanService {
     plan: GeneratedPlan,
     profileVersion: number | null,
     rulesetVersion: string,
+    profileRequiresMedicalClearance: boolean,
   ): GeneratedPlan {
-    const gate = resolveStartGate(plan, { profileVersion, rulesetVersion });
+    const gate = resolveStartGate(plan, {
+      profileVersion,
+      rulesetVersion,
+      profileRequiresMedicalClearance,
+    });
     return {
       ...plan,
       startAllowed: gate.startAllowed,

@@ -14,7 +14,10 @@ import type {
   ProfileWritableState,
   RiskCode,
   RiskFlag,
+  RiskHistoryEvent,
+  RiskHistorySource,
   RiskSeverity,
+  RiskSeverityLevel,
   Sex,
   SpecialCategories,
 } from '../domain/profile.types';
@@ -69,6 +72,18 @@ export interface RiskFlagRow {
   source_fields: string[];
 }
 
+export interface RiskHistoryRow {
+  id: string;
+  risk_ruleset_version: string;
+  risk_evaluated_at: Date | string;
+  risk_digest: string | null;
+  max_severity: RiskSeverityLevel;
+  requires_medical_clearance: boolean;
+  risk_codes: RiskCode[];
+  source: RiskHistorySource;
+  created_at: Date | string;
+}
+
 interface SensitivePayload {
   health?: Partial<HealthProfile>;
   specialCategories?: Partial<SpecialCategories>;
@@ -78,6 +93,7 @@ export function mapRowToProfile(
   row: ProfileRow,
   flagRows: RiskFlagRow[],
   cipher: FieldCipherService,
+  riskHistory: RiskHistoryEvent[] = [],
 ): Profile {
   const payload = decodePayload(row, cipher);
 
@@ -98,6 +114,7 @@ export function mapRowToProfile(
     specialCategories: mapSpecialCategories(payload?.specialCategories),
     consent: mapConsent(row),
     riskFlags: flagRows.map(mapRiskFlag),
+    riskHistory: riskHistory,
     riskRulesetVersion: row.risk_ruleset_version,
     riskEvaluatedAt: row.risk_evaluated_at ? toIsoString(row.risk_evaluated_at) : null,
     riskDigest: row.risk_digest,
@@ -206,6 +223,20 @@ function mapRiskFlag(row: RiskFlagRow): RiskFlag {
     requiresMedicalClearance: row.requires_medical_clearance,
     requiresGuardianConsent: row.requires_guardian_consent,
     sourceFields: row.source_fields,
+  };
+}
+
+export function mapRiskHistoryRow(row: RiskHistoryRow): RiskHistoryEvent {
+  return {
+    id: row.id,
+    riskRulesetVersion: row.risk_ruleset_version,
+    riskEvaluatedAt: toIsoString(row.risk_evaluated_at),
+    riskDigest: row.risk_digest,
+    maxSeverity: row.max_severity,
+    requiresMedicalClearance: row.requires_medical_clearance,
+    riskCodes: row.risk_codes,
+    source: row.source,
+    createdAt: toIsoString(row.created_at),
   };
 }
 

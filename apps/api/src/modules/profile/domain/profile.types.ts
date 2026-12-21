@@ -175,6 +175,28 @@ export interface RiskFlag {
   sourceFields: string[];
 }
 
+export type RiskSeverityLevel = RiskSeverity | 'none';
+
+export type RiskHistorySource = 'profile_created' | 'profile_updated' | 'migration_backfill';
+
+/**
+ * 追加式风险评估历史（R-TRACK-004 P0-02）。
+ * 每次画像写入（含空风险结果）追加一条，只增不改；门禁按「当前风险 + 窗口内历史最严等级」计算，
+ * 防止用户通过编辑画像自行清除医疗许可门槛。
+ */
+export interface RiskHistoryEvent {
+  id: string;
+  riskRulesetVersion: string;
+  riskEvaluatedAt: string;
+  /** 旧存量数据可能没有摘要（迁移前 risk_digest 允许 NULL） */
+  riskDigest: string | null;
+  maxSeverity: RiskSeverityLevel;
+  requiresMedicalClearance: boolean;
+  riskCodes: RiskCode[];
+  source: RiskHistorySource;
+  createdAt: string;
+}
+
 export interface Profile {
   id: string;
   userId: string;
@@ -190,6 +212,8 @@ export interface Profile {
   specialCategories: SpecialCategories;
   consent: ConsentRecord;
   riskFlags: RiskFlag[];
+  /** 近 90 天追加式风险评估历史（仓储读取时按窗口装载） */
+  riskHistory: RiskHistoryEvent[];
   /** 风险规则集版本（rules-v1 riskFlagIntegrity.requiredProfileRiskFields） */
   riskRulesetVersion: string | null;
   /** 风险评估时间（ISO 8601），计划侧据此判断 24h 时效性 */

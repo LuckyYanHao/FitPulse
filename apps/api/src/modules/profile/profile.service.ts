@@ -64,7 +64,7 @@ export class ProfileService {
   async create(userId: string, dto: CreateProfileDto, requestId: string | null): Promise<Profile> {
     const state = buildCreateState(dto);
     assertHealthRules(state);
-    assertConsentPolicy(state);
+    assertConsentPolicy(state, this.consentVersions());
 
     const { flags, risk } = evaluate(state, this.riskDigestSecret());
     const profile = await this.repository.create(state, flags, risk, userId, {
@@ -117,7 +117,7 @@ export class ProfileService {
 
     const next = mergeProfile(current, dto);
     assertHealthRules(next);
-    assertConsentPolicy(next);
+    assertConsentPolicy(next, this.consentVersions());
 
     const { flags, risk } = evaluate(next, this.riskDigestSecret());
     const audit: ProfileAuditContext = {
@@ -159,6 +159,22 @@ export class ProfileService {
       `画像删除 userId=${maskId(userId)} erased=${receipt.erased} alreadyErased=${receipt.alreadyErased} receiptId=${receipt.receiptId ?? 'none'}`,
     );
     return receipt;
+  }
+
+  /** 同意版本白名单：集中配置优先，未注入时读取环境变量，默认仅 v1 */
+  private consentVersions(): string[] {
+    const configured = this.config?.get('consentAllowedVersions', { infer: true });
+    if (configured && configured.length > 0) {
+      return configured;
+    }
+    const raw = process.env.CONSENT_ALLOWED_VERSIONS?.trim();
+    if (raw) {
+      return raw
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+    }
+    return ['v1'];
   }
 
   /** 风险摘要密钥：优先配置注入，其次环境变量（单测直接 new 时不依赖 Nest 配置） */
@@ -228,9 +244,29 @@ function evaluate(
 /**
  * 同意策略（A-06/A-07）：
  * - 写入 S3/S4 数据必须有敏感数据单独同意版本；
- * - 未成年必须有监护人同意版本。
+ * - 未成年必须有监护人同意版本；
+ * - 同意版本必须在集中配置的白名单内（未知版本不得写入）。
  */
-function assertConsentPolicy(state: ProfileWritableState): void {
+function assertConsentPolicy(state: ProfileWritableState, allowedVersions: string[]): void {
+  const versions: Array<{ field: string; value: string | null }> = [
+    { field: 'consent.dataProcessingVersion', value: state.consent.dataProcessingVersion },
+    {
+      field: 'consent.sensitiveProcessingVersion',
+      value: state.consent.sensitiveProcessingVersion,
+    },
+    { field: 'consent.guardianConsentVersion', value: state.consent.guardianConsentVersion },
+  ];
+  for (const item of versions) {
+    if (item.value !== null && !allowedVersions.includes(item.value)) {
+      throw ApiError.validation([
+        {
+          field: item.field,
+          message: `不支持的同意版本 ${item.value}，允许版本：${allowedVersions.join(', ')}`,
+        },
+      ]);
+    }
+  }
+
   if (hasAnySensitiveData(state) && state.consent.sensitiveProcessingVersion === null) {
     throw ApiError.consent(
       'consent.sensitiveProcessingVersion',

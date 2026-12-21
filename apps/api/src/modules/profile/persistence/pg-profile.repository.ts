@@ -11,7 +11,9 @@ import type {
   ProfileWritableState,
   RiskEvaluationMetadata,
   RiskFlag,
+  RiskHistoryEvent,
 } from '../domain/profile.types';
+import { RISK_HISTORY_WINDOW_MS, buildRiskHistoryEvent } from '../domain/risk-history';
 import type {
   ProfileAuditContext,
   ProfileErasureCounts,
@@ -19,8 +21,8 @@ import type {
   ProfileUpdateResult,
 } from '../profile.repository';
 import { ERASURE_SCOPE, ProfileRepository } from '../profile.repository';
-import { encodeSensitivePayload, mapRowToProfile } from './profile.mapper';
-import type { ProfileRow, RiskFlagRow } from './profile.mapper';
+import { encodeSensitivePayload, mapRiskHistoryRow, mapRowToProfile } from './profile.mapper';
+import type { ProfileRow, RiskFlagRow, RiskHistoryRow } from './profile.mapper';
 
 const SELECT_COLUMNS = `
   id, user_id, status, goal, goal_cycle_weeks, experience_level, sessions_per_week, session_minutes,
@@ -78,6 +80,14 @@ const UPDATE_PROFILE = `
 `;
 
 const UNIQUE_VIOLATION = '23505';
+
+const SELECT_RISK_HISTORY = `
+  SELECT id, risk_ruleset_version, risk_evaluated_at, risk_digest,
+         max_severity, requires_medical_clearance, risk_codes, source, created_at
+    FROM profile_risk_events
+   WHERE profile_id = $1 AND created_at >= $2
+   ORDER BY created_at DESC, id DESC
+`;
 
 @Injectable()
 export class PgProfileRepository extends ProfileRepository {
@@ -148,6 +158,14 @@ export class PgProfileRepository extends ProfileRepository {
       ]);
 
       await this.replaceRiskFlags(client, profileId, flags);
+      const riskHistory = await this.appendRiskHistory(
+        client,
+        profileId,
+        userId,
+        flags,
+        risk,
+        'profile_created',
+      );
       await this.appendAudit(client, {
         profileId,
         actorUserId: userId,
@@ -162,7 +180,7 @@ export class PgProfileRepository extends ProfileRepository {
         throw new Error('创建画像后未返回记录');
       }
       this.logger.log(`画像已创建 profileId=${maskId(profileId)} actor=${maskId(userId)}`);
-      return mapRowToProfile(row, toFlagRows(flags), this.cipher);
+      return mapRowToProfile(row, toFlagRows(flags), this.cipher, riskHistory);
     } catch (error) {
       await safeRollback(client);
       if (isUniqueViolation(error)) {
@@ -240,6 +258,14 @@ export class PgProfileRepository extends ProfileRepository {
       }
 
       await this.replaceRiskFlags(client, profileId, flags);
+      const riskHistory = await this.appendRiskHistory(
+        client,
+        profileId,
+        userId,
+        flags,
+        risk,
+        'profile_updated',
+      );
       await this.appendAudit(client, {
         profileId,
         actorUserId: userId,
@@ -250,7 +276,10 @@ export class PgProfileRepository extends ProfileRepository {
       await client.query('COMMIT');
 
       this.logger.log(`画像已更新 profileId=${maskId(profileId)} actor=${maskId(userId)}`);
-      return { status: 'updated', profile: mapRowToProfile(row, toFlagRows(flags), this.cipher) };
+      return {
+        status: 'updated',
+        profile: mapRowToProfile(row, toFlagRows(flags), this.cipher, riskHistory),
+      };
     } catch (error) {
       await safeRollback(client);
       throw error;
@@ -416,7 +445,56 @@ export class PgProfileRepository extends ProfileRepository {
          FROM profile_risk_flags WHERE profile_id = $1 ORDER BY code`,
       [row.id],
     );
-    return mapRowToProfile(row, flags.rows, this.cipher);
+    const riskHistory = await this.loadRiskHistory(this.pool, row.id);
+    return mapRowToProfile(row, flags.rows, this.cipher, riskHistory);
+  }
+
+  /** 追加一条风险评估历史（含空结果）；返回窗口内完整历史供本次响应使用 */
+  private async appendRiskHistory(
+    client: PoolClient,
+    profileId: string,
+    userId: string,
+    flags: RiskFlag[],
+    risk: RiskEvaluationMetadata,
+    source: RiskHistoryEvent['source'],
+  ): Promise<RiskHistoryEvent[]> {
+    const event = buildRiskHistoryEvent({
+      id: randomUUID(),
+      flags,
+      riskRulesetVersion: risk.riskRulesetVersion,
+      riskEvaluatedAt: risk.riskEvaluatedAt,
+      riskDigest: risk.riskDigest,
+      source,
+    });
+    await client.query(
+      `INSERT INTO profile_risk_events (
+         id, profile_id, user_id, risk_ruleset_version, risk_evaluated_at, risk_digest,
+         max_severity, requires_medical_clearance, risk_codes, source, created_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        event.id,
+        profileId,
+        userId,
+        event.riskRulesetVersion,
+        event.riskEvaluatedAt,
+        event.riskDigest,
+        event.maxSeverity,
+        event.requiresMedicalClearance,
+        event.riskCodes,
+        event.source,
+        event.createdAt,
+      ],
+    );
+    return this.loadRiskHistory(client, profileId);
+  }
+
+  private async loadRiskHistory(
+    executor: Pool | PoolClient,
+    profileId: string,
+  ): Promise<RiskHistoryEvent[]> {
+    const since = new Date(Date.now() - RISK_HISTORY_WINDOW_MS).toISOString();
+    const result = await executor.query<RiskHistoryRow>(SELECT_RISK_HISTORY, [profileId, since]);
+    return result.rows.map(mapRiskHistoryRow);
   }
 
   /** 风险标记整体重算，先删后插保证幂等（与 service 的计算结果一致） */

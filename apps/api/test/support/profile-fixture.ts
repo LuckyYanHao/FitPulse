@@ -28,6 +28,7 @@ export function buildProfile(overrides: Partial<Profile> = {}): Profile {
       updatedAt: now.toISOString(),
     },
     riskFlags: [],
+    riskHistory: [],
     riskRulesetVersion: 'risk-rules-v1',
     riskEvaluatedAt: now.toISOString(),
     riskDigest: 'a'.repeat(64),

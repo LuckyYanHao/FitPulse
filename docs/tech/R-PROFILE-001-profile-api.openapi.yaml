@@ -912,7 +912,10 @@ components:
           type: boolean
     ConsentInput:
       type: object
-      description: 同意记录。版本号形如 `v1`、`v2`，用于追溯用户同意的是哪一版告知文本。
+      description: |
+        同意记录。版本号形如 `v1`、`v2`，用于追溯用户同意的是哪一版告知文本。
+        仅允许服务端集中配置的版本白名单（默认 `v1`，可通过 `CONSENT_ALLOWED_VERSIONS` 调整）；
+        未知版本（如 `v0`、`v999`）→ `400 VALIDATION_ERROR`，不得写入。
       additionalProperties: false
       required: [dataProcessingVersion]
       properties:
