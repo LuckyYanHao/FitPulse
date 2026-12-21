@@ -1,5 +1,6 @@
 const api = require('../../utils/request');
 const trackView = require('../../utils/track-view');
+const auth = require('../../utils/auth');
 
 Page({
   data: {
@@ -17,6 +18,9 @@ Page({
   },
 
   onLoad(query) {
+    if (!auth.guardPage()) {
+      return;
+    }
     const params = query || {};
     const sessionId = params.id ? decodeURIComponent(params.id) : '';
     if (!sessionId) {

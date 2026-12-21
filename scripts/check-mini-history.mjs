@@ -24,6 +24,11 @@ globalThis.getApp = () => ({ globalData: { apiBaseUrl: 'http://localhost:3000' }
 
 globalThis.wx = {
   request(options) {
+    // 登录态守卫在页面进入时校验 /auth/me；该探针不属于历史列表断言范围
+    if (options.url.indexOf('/api/v1/auth/me') >= 0) {
+      options.success({ statusCode: 200, data: { id: 'user-1', email: 'qa@example.com' } });
+      return;
+    }
     const record = {
       url: options.url,
       method: (options.method || 'GET').toUpperCase(),
@@ -36,8 +41,14 @@ globalThis.wx = {
     }
     options.success(result);
   },
-  getStorageSync: () => '11111111-1111-4111-8111-111111111111',
+  getStorageSync: (key) =>
+    key === 'fitpulse:auth:access-token'
+      ? 'access-token-stub'
+      : key === 'fitpulse:auth:refresh-token'
+        ? 'refresh-token-stub'
+        : '11111111-1111-4111-8111-111111111111',
   setStorageSync() {},
+  removeStorageSync() {},
   stopPullDownRefresh() {},
   showToast() {},
   showLoading() {},
@@ -46,6 +57,7 @@ globalThis.wx = {
   redirectTo() {},
   navigateBack() {},
   reLaunch() {},
+  showModal() {},
 };
 
 globalThis.Page = (config) => {

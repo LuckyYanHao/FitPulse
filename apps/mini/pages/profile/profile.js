@@ -1,5 +1,6 @@
 const api = require('../../utils/request');
 const profileForm = require('../../utils/profile-form');
+const auth = require('../../utils/auth');
 
 const CURRENT_YEAR = new Date().getFullYear();
 
@@ -87,6 +88,9 @@ Page({
   },
 
   onLoad(query) {
+    if (!auth.guardPage()) {
+      return;
+    }
     if (query && query.mode === 'edit') {
       this.setData({ mode: 'edit' });
     }
@@ -236,9 +240,9 @@ Page({
         blocked: true,
         loadErrorCode: error.code || 'UNAUTHENTICATED',
         loadError:
-          '身份校验未通过（401）：' +
-          (error.message || '缺少有效的身份信息') +
-          '。请确认 API 已以 AUTH_MODE=header 启动后重试。',
+          '登录状态已失效（401）：' +
+          (error.message || '缺少有效的登录态') +
+          '。请重新登录后重试。',
       });
       return;
     }
@@ -562,11 +566,11 @@ Page({
       page.setData({
         submitting: false,
         submitError:
-          '身份校验未通过（401）：' +
-          (error.message || '缺少有效的身份信息') +
-          '。请确认 API 已以 AUTH_MODE=header 启动。已填写内容保留在本页。',
+          '登录状态已失效（401）：' +
+          (error.message || '缺少有效的登录态') +
+          '。请重新登录；已填写内容保留在本页。',
       });
-      wx.showToast({ title: '身份校验失败', icon: 'none' });
+      wx.showToast({ title: '登录已失效', icon: 'none' });
       return;
     }
 

@@ -853,9 +853,9 @@ function guideStartError(code, details) {
     case 'UNAUTHENTICATED':
       return {
         kind: 'retry',
-        title: '身份校验失败',
-        message: '缺少有效的身份信息（401）。',
-        hint: '请确认登录态或本地联调身份配置后重试。',
+        title: '登录状态已失效',
+        message: '缺少有效的登录态（401）。',
+        hint: '登录状态已失效，请重新登录后重试。',
       };
     case 'VALIDATION_ERROR':
       return {
@@ -962,8 +962,8 @@ function guideTrackError(code, details, context) {
     case 'UNAUTHENTICATED':
       return {
         kind: 'retry',
-        title: '身份校验失败',
-        message: '缺少有效的身份信息（401）。',
+        title: '登录状态已失效',
+        message: '缺少有效的登录态（401）。',
         hint: '请重新进入后再试。',
       };
     default:

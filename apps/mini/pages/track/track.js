@@ -10,6 +10,7 @@
  */
 const api = require('../../utils/request');
 const trackView = require('../../utils/track-view');
+const auth = require('../../utils/auth');
 
 /** 休息计时刷新间隔（PRD TM-03：仅用于触发重绘，剩余时间以时间戳计算） */
 const REST_TICK_MS = 500;
@@ -137,6 +138,9 @@ Page({
   },
 
   onLoad(query) {
+    if (!auth.guardPage()) {
+      return;
+    }
     const params = query || {};
     this.records = {};
     this.pendingReplacement = {};
@@ -240,11 +244,11 @@ Page({
     }
     this.setData({
       status: 'error',
-      errorTitle: code === 'UNAUTHENTICATED' ? '身份校验失败' : '训练会话读取失败',
+      errorTitle: code === 'UNAUTHENTICATED' ? '登录状态已失效' : '训练会话读取失败',
       errorMessage: body.message || '训练服务暂时不可用，请稍后重试。',
       errorHint:
         code === 'UNAUTHENTICATED'
-          ? '请确认登录态或本地联调身份配置后重试。'
+          ? '登录状态已失效，请重新登录后重试。'
           : '记录未丢失：已同步的组记录由服务端保存。',
       errorActions: [{ key: 'retry', label: '重试', kind: 'primary' }],
     });

@@ -1,5 +1,6 @@
 const api = require('../../utils/request');
 const historyView = require('../../utils/history-view');
+const auth = require('../../utils/auth');
 
 function bodyError(response) {
   return (response && response.data && response.data.error) || {};
@@ -44,6 +45,9 @@ Page({
   },
 
   onLoad() {
+    if (!auth.guardPage()) {
+      return;
+    }
     this.window = historyView.buildRangeWindow('all');
     this.nextCursor = '';
     this.requesting = false;

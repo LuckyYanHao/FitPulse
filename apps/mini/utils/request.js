@@ -1,45 +1,30 @@
 /**
- * 统一请求封装：后续接入登录态、重试、错误码映射时只改这里。
- * 说明：小程序端不直接持有任何密钥；接口鉴权走登录态（阶段 1 接入）。
+ * 统一请求封装（R-USER-001 登录态接入）。
+ * 说明：小程序端不直接持有任何密钥；接口鉴权走服务端签发的访问令牌。
  *
- * 契约：docs/tech/R-PROFILE-001-profile-api.openapi.yaml
- * - 身份：请求头 X-User-Id（UUID）。当前为过渡方案（ADR-001 D4），
- *   小程序侧暂时生成并持久化一个设备级 UUID，待 R-USER-001 接入微信登录后替换。
+ * 契约：docs/tech/R-PROFILE-001-profile-api.openapi.yaml、README 6.4 账号与会话
+ * - 身份：请求头 `Authorization: Bearer <accessToken>`；开发态不再使用 X-User-Id。
+ * - 401：登录/注册/刷新/登出以外的请求先单飞刷新 refresh token，
+ *   成功后续传一次原请求；刷新失败清理本地令牌并跳登录页。
  * - 追踪：请求头 X-Request-Id（1-64 位 [A-Za-z0-9._:-]），服务端回显。
- * - 健康数据禁止缓存，页面侧不持久化接口响应明文。
+ * - 健康数据禁止缓存，页面侧不持久化接口响应明文；令牌不写日志。
  */
+const authStore = require('./auth-store');
+const authNavigation = require('./auth-navigation');
+
 const DEFAULT_TIMEOUT = 5000;
+const REFRESH_PATH = '/api/v1/auth/refresh';
 
-const USER_ID_STORAGE_KEY = 'fitpulse:user-id';
+/** 这些路径的 401 代表凭据本身无效，不能再用 refresh token 续期，避免死循环 */
+const AUTH_PATHS_WITHOUT_REFRESH = [
+  '/api/v1/auth/login',
+  '/api/v1/auth/register',
+  REFRESH_PATH,
+  '/api/v1/auth/logout',
+];
 
-/** 生成 UUID v4（仅用于开发态过渡身份，不含任何用户信息） */
-function createUserId() {
-  const template = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx';
-  return template.replace(/[xy]/g, function (char) {
-    const random = (Math.random() * 16) | 0;
-    const value = char === 'x' ? random : (random & 0x3) | 0x8;
-    return value.toString(16);
-  });
-}
-
-/** 设备级过渡身份：持久化在本地缓存，多次进入保持一致 */
-function getUserId() {
-  let userId = '';
-  try {
-    userId = wx.getStorageSync(USER_ID_STORAGE_KEY) || '';
-  } catch (error) {
-    userId = '';
-  }
-  if (!userId) {
-    userId = createUserId();
-    try {
-      wx.setStorageSync(USER_ID_STORAGE_KEY, userId);
-    } catch (error) {
-      // 缓存不可用时退化为会话级身份，仅影响开发联调
-    }
-  }
-  return userId;
-}
+/** 同一时刻只允许一次刷新请求（单飞），其余 401 共享其结果 */
+let refreshInFlight = null;
 
 /** 调用方追踪 ID：便于与服务端 X-Request-Id、审计日志对齐 */
 function createRequestId() {
@@ -49,9 +34,12 @@ function createRequestId() {
 function buildHeaders(extraHeaders) {
   const headers = {
     'content-type': 'application/json',
-    'X-User-Id': getUserId(),
     'X-Request-Id': createRequestId(),
   };
+  const accessToken = authStore.getAccessToken();
+  if (accessToken) {
+    headers.Authorization = 'Bearer ' + accessToken;
+  }
   const extra = extraHeaders || {};
   Object.keys(extra).forEach(function (key) {
     headers[key] = extra[key];
@@ -59,19 +47,22 @@ function buildHeaders(extraHeaders) {
   return headers;
 }
 
-function request(path, options) {
-  const opts = options || {};
+function resolveBaseUrl() {
   let app = null;
   try {
     app = getApp();
   } catch (error) {
     app = null;
   }
-  const baseUrl = (app && app.globalData && app.globalData.apiBaseUrl) || '';
+  return (app && app.globalData && app.globalData.apiBaseUrl) || '';
+}
 
+/** 裸请求：不做 401 拦截，供刷新令牌与正式请求共用 */
+function send(path, options) {
+  const opts = options || {};
   return new Promise(function (resolve, reject) {
     wx.request({
-      url: baseUrl + path,
+      url: resolveBaseUrl() + path,
       method: opts.method || 'GET',
       data: opts.data,
       timeout: opts.timeout || DEFAULT_TIMEOUT,
@@ -84,6 +75,105 @@ function request(path, options) {
       },
     });
   });
+}
+
+function shouldSkipRefresh(path) {
+  return AUTH_PATHS_WITHOUT_REFRESH.indexOf(path) >= 0;
+}
+
+/** 登录态终态失效：清令牌 + 跳登录页，并给出可识别的错误供页面静默处理 */
+function authenticationExpired() {
+  authStore.clearSession();
+  authNavigation.redirectToLogin();
+  const error = new Error('登录状态已失效，请重新登录');
+  error.isAuthError = true;
+  error.statusCode = 401;
+  return error;
+}
+
+function performRefresh() {
+  const refreshToken = authStore.getRefreshToken();
+  if (!refreshToken) {
+    return Promise.reject(authenticationExpired());
+  }
+  return send(REFRESH_PATH, {
+    method: 'POST',
+    data: { refreshToken: refreshToken },
+    timeout: 8000,
+  }).then(
+    function (res) {
+      if (res.statusCode === 200 && res.data && res.data.accessToken && res.data.refreshToken) {
+        authStore.saveTokens(res.data);
+        return res.data;
+      }
+      throw authenticationExpired();
+    },
+    function () {
+      // 刷新阶段网络失败同样按登录态失效处理，避免停留在一半失效的状态
+      throw authenticationExpired();
+    },
+  );
+}
+
+/** 单飞刷新：并发 401 只发一次 /auth/refresh */
+function refreshSession() {
+  if (!refreshInFlight) {
+    refreshInFlight = performRefresh().then(
+      function (tokens) {
+        refreshInFlight = null;
+        return tokens;
+      },
+      function (error) {
+        refreshInFlight = null;
+        throw error;
+      },
+    );
+  }
+  return refreshInFlight;
+}
+
+function request(path, options) {
+  return send(path, options).then(function (res) {
+    if (res.statusCode !== 401 || shouldSkipRefresh(path)) {
+      return res;
+    }
+    return refreshSession().then(function () {
+      // 续传一次；若再次 401 直接交给调用方，避免无限重试
+      return send(path, options);
+    });
+  });
+}
+
+/* ------------------------------ 账号与会话 ------------------------------ */
+
+function login(email, password) {
+  return request('/api/v1/auth/login', {
+    method: 'POST',
+    data: { email: email, password: password },
+    timeout: 8000,
+  });
+}
+
+function register(email, password) {
+  return request('/api/v1/auth/register', {
+    method: 'POST',
+    data: { email: email, password: password },
+    timeout: 8000,
+  });
+}
+
+/** 登出仅凭 refresh token，幂等；access token 过期时仍可调用 */
+function logout(refreshToken) {
+  return request('/api/v1/auth/logout', {
+    method: 'POST',
+    data: { refreshToken: refreshToken },
+    timeout: 8000,
+  });
+}
+
+/** 当前账号；401 由请求层统一刷新/跳登录 */
+function getMe() {
+  return request('/api/v1/auth/me');
 }
 
 function getHealth() {
@@ -230,9 +320,12 @@ function getWeeklyTrainingStats(weeks) {
 
 module.exports = {
   request: request,
+  login: login,
+  register: register,
+  logout: logout,
+  getMe: getMe,
   getHealth: getHealth,
   getReadiness: getReadiness,
-  getUserId: getUserId,
   createProfile: createProfile,
   getMyProfile: getMyProfile,
   getProfileById: getProfileById,

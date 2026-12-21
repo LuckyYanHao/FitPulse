@@ -1,6 +1,7 @@
 const api = require('../../utils/request');
 const historyView = require('../../utils/history-view');
 const trackView = require('../../utils/track-view');
+const auth = require('../../utils/auth');
 
 function bodyError(response) {
   return (response && response.data && response.data.error) || {};
@@ -19,6 +20,9 @@ Page({
   },
 
   onLoad(query) {
+    if (!auth.guardPage()) {
+      return;
+    }
     const params = query || {};
     const sessionId = params.id ? decodeURIComponent(params.id) : '';
     if (!sessionId) {
