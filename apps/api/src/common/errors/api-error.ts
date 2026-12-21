@@ -30,6 +30,9 @@ export type ApiErrorCode =
   | 'SESSION_IN_PROGRESS'
   | 'SESSION_STATE_CONFLICT'
   | 'SESSION_SAFETY_COOLDOWN'
+  | 'SAFETY_ACK_REQUIRED'
+  | 'SAFETY_EVENT_CHANGED'
+  | 'RECOVERY_PLAN_UNAVAILABLE'
   | 'REPLACEMENT_NOT_ALLOWED'
   | 'CLIENT_PAYLOAD_INVALID'
   | 'RECORDING_UNAVAILABLE'
@@ -53,6 +56,19 @@ export interface ApiErrorDetail {
   effectiveLevel?: string | null;
   sessionStatus?: string;
   safetyEventId?: string;
+  /** 安全冷却窗口：0_24h / 24_72h */
+  window?: string;
+  /** 最近一次 L3 事件的 server_recorded_at（冷却唯一基准） */
+  eventAt?: string;
+  /** SAFETY_EVENT_CHANGED：当前最近 L3 事件与请求绑定事件 */
+  latestSafetyEventId?: string | null;
+  requestedSafetyEventId?: string;
+  /** 安全处置动作：abort_session 等 */
+  action?: string;
+  /** 是否完成打卡（finish 命中 L3 时为 false） */
+  sessionCompleted?: boolean;
+  /** 事件已提交但会话更新失败，后台重试中 */
+  sessionUpdatePending?: boolean;
 }
 
 /**
@@ -154,16 +170,18 @@ export class ApiError extends HttpException {
 
   /** 执行准入拦截：携带稳定阻断码，端侧按码引导（不解析文案） */
   static startBlocked(reasons: string[]): ApiError {
-    const details = (reasons.length > 0 ? reasons : ['MEDICAL_CLEARANCE_REQUIRED']).map((reason) => ({
-      field: 'startBlockReasons',
-      message:
-        reason === 'MEDICAL_CLEARANCE_REQUIRED'
-          ? '当前画像需要先取得医疗许可，暂不能开始训练'
-          : reason === 'PROFILE_CHANGED'
-            ? '画像已更新，请重新生成计划后再开始'
-            : '安全规则已更新，请重新生成计划后再开始',
-      reason,
-    }));
+    const details = (reasons.length > 0 ? reasons : ['MEDICAL_CLEARANCE_REQUIRED']).map(
+      (reason) => ({
+        field: 'startBlockReasons',
+        message:
+          reason === 'MEDICAL_CLEARANCE_REQUIRED'
+            ? '当前画像需要先取得医疗许可，暂不能开始训练'
+            : reason === 'PROFILE_CHANGED'
+              ? '画像已更新，请重新生成计划后再开始'
+              : '安全规则已更新，请重新生成计划后再开始',
+        reason,
+      }),
+    );
     return new ApiError('START_BLOCKED', '当前计划不允许开始训练', 409, details);
   }
 
@@ -180,10 +198,14 @@ export class ApiError extends HttpException {
     return new ApiError('SESSION_STATE_CONFLICT', message, 409, details);
   }
 
-  /** L3 后 0–24h：硬阻断 training 会话（PRD §9.5.2） */
+  /**
+   * L3 后 0–24h：硬阻断 training 会话（PRD v0.3 §9.5.2，N-02）。
+   * 基准为最近一次 L3 安全事件的 server_recorded_at，不再读会话 endedAt/abortedAt。
+   */
   static safetyCooldown(input: {
     retryAfterSec: number;
-    lastSafetyStopAt: string | null;
+    eventAt: string | null;
+    eventId: string | null;
     effectiveLevel?: string | null;
   }): ApiError {
     return new ApiError(
@@ -191,13 +213,73 @@ export class ApiError extends HttpException {
       '你最近一次训练因不适终止，建议先休息；24 小时内不能开始训练',
       409,
       [
-        { field: 'sessionSafetyCooldown', message: '冷却期内不可开始训练', reason: 'RECENT_SAFETY_STOP' },
+        {
+          field: 'sessionSafetyCooldown',
+          message: '冷却期内不可开始训练',
+          reason: 'RECENT_SAFETY_STOP',
+          safetyEventId: input.eventId ?? undefined,
+          eventAt: input.eventAt ?? undefined,
+          effectiveLevel: input.effectiveLevel ?? 'L3',
+          window: '0_24h',
+        },
         {
           field: 'retryAfterSec',
           message: '冷却剩余秒数',
           retryAfterSec: input.retryAfterSec,
-          lastSafetyStopAt: input.lastSafetyStopAt,
+          eventAt: input.eventAt ?? undefined,
           effectiveLevel: input.effectiveLevel ?? 'L3',
+          safetyEventId: input.eventId ?? undefined,
+        },
+      ],
+    );
+  }
+
+  /** N-03：24–72h 窗口未显式确认（缺失或 false）→ 400，不得自动重试 */
+  static safetyAckRequired(input: { eventId: string; eventAt: string }): ApiError {
+    return new ApiError(
+      'SAFETY_ACK_REQUIRED',
+      '你最近一次训练因不适终止，开始前需要确认已了解风险。',
+      400,
+      [
+        {
+          field: 'safetyStopAcknowledged',
+          message: '24–72h 窗口内必须显式确认已了解风险',
+          window: '24_72h',
+          safetyEventId: input.eventId,
+          eventAt: input.eventAt,
+          reason: 'SAFETY_ACK_REQUIRED',
+        },
+      ],
+    );
+  }
+
+  /** N-03：确认绑定的 L3 事件已不是最近事件 → 409，要求重新确认 */
+  static safetyEventChanged(input: {
+    latestEventId: string | null;
+    requestedEventId: string;
+  }): ApiError {
+    return new ApiError('SAFETY_EVENT_CHANGED', '安全事件已更新，请重新确认。', 409, [
+      {
+        field: 'acknowledgedSafetyEventId',
+        message: '确认绑定的事件已不是最近 L3 事件',
+        latestSafetyEventId: input.latestEventId,
+        requestedSafetyEventId: input.requestedEventId,
+        reason: 'SAFETY_EVENT_CHANGED',
+      },
+    ]);
+  }
+
+  /** AR-07：冷却期计划中无任何合规恢复动作 → 409，仅建议休息 */
+  static recoveryPlanUnavailable(): ApiError {
+    return new ApiError(
+      'RECOVERY_PLAN_UNAVAILABLE',
+      '今日仅建议休息：计划中没有符合恢复训练安全要求的动作。',
+      409,
+      [
+        {
+          field: 'sessionType',
+          message: '恢复训练动作全部被服务端裁剪，不得回退原训练',
+          reason: 'RECOVERY_PLAN_UNAVAILABLE',
         },
       ],
     );
@@ -218,18 +300,13 @@ export class ApiError extends HttpException {
   }
 
   static replacementNotAllowed(reason?: string, message?: string): ApiError {
-    return new ApiError(
-      'REPLACEMENT_NOT_ALLOWED',
-      message ?? '替换动作未通过服务端安全复核',
-      409,
-      [
-        {
-          field: 'performedExerciseId',
-          message: '仅允许计划内 alternatives，且需同 pattern、器械不升档、强度不高于原动作',
-          reason,
-        },
-      ],
-    );
+    return new ApiError('REPLACEMENT_NOT_ALLOWED', message ?? '替换动作未通过服务端安全复核', 409, [
+      {
+        field: 'performedExerciseId',
+        message: '仅允许计划内 alternatives，且需同 pattern、器械不升档、强度不高于原动作',
+        reason,
+      },
+    ]);
   }
 
   /** 记录服务不可用（fail-closed，不伪造成功） */

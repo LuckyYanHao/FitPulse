@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FitPulse 训练执行与记录 API（R-TRACK-001）
-  version: 2.0.0
+  version: 2.1.0
   description: |
     训练执行与记录服务端契约：开始训练、组记录、不适上报、结束打卡、会话查询与周统计。
 
@@ -30,6 +30,26 @@ info:
     - 离线：服务端只接受「安全停止标记」补传（`symptomDetailLost=true`，不得携带 S3 明细），
       补传按 CK-01～CK-14 复验；S3 明文字段不落客户端、不接受端侧回传。
 
+    **v0.3 安全闭环（安全评审 v1.1 N-01～N-04，契约 2.1.0）**
+    - N-01 清单签名：`safetyTriggerManifest` 增加 `signature`、`signatureAlgorithm`（Ed25519 / ECDSA P-256）、
+      `keyId`、`issuedAt`、`redFlags` 全量与 `checksumAlgorithm`；服务端对
+      `version + "\n" + checksum + "\n" + canonical(body)` 签名，端侧按内置公钥固定列表与轮换窗口验签。
+      `keyId` 未知/验签失败/规则缺口 → 端侧丢弃清单并回退 `safety-trigger-baseline-v1`，按 L3 执行；
+      清单上限 64KB，超限视为无效。
+    - N-02 冷却唯一数据源：最近一次 `effectiveLevel=L3` 安全事件的 `server_recorded_at`，
+      不再读会话 `status`/`endedAt`/`abortedAt`；杀进程、`abort` 失败、`auto_closed` 均不回滚事件。
+      `feedback`/`finish` 先以独立事务提交事件再更新会话；事件提交后会话更新失败返回 200 +
+      `sessionUpdatePending=true`，事件写入失败返回 503。
+    - N-03 24–72h 二次确认：`POST /training-sessions` 必须在窗口内携带 `safetyStopAcknowledged=true`，
+      缺失/false → 400 `SAFETY_ACK_REQUIRED`；`acknowledgedSafetyEventId` 与最近 L3 事件不一致 →
+      409 `SAFETY_EVENT_CHANGED`；通过后落 `safetyStopAcknowledgedAt` 与 `acknowledgedSafetyEventId`。
+    - N-04 结束打卡安全前置：`finish` 自带 `painScore`/`painArea`/`symptomCodes` 必须先过与 `feedback`
+      同一版本红旗判定器；命中 L3 不得 `completed`，先提交事件、再置 `aborted`，返回
+      409 `SESSION_STATE_CONFLICT`（`details.reason=FINISH_SAFETY_STOP`）；命中 L2 可完成但必须留事件。
+    - `active_recovery` 裁剪：仅返回服务端白名单（`recovery_allowed`）动作，RPE≤3、HR≤60%、
+      ≤20 分钟、1–2 组×8–12 次、休息 60–90 秒；响应带 `recoveryTrimmed`/`trimmedExerciseIds`/
+      `recoveryPolicyVersion`；无合规动作 → 409 `RECOVERY_PLAN_UNAVAILABLE`。
+
     **默认值（PRD 未决项，已按此实现）**
     - 有效完成阈值 80%（TBD-03）；结束打卡未记录组按 `skipped` 落库，不默认完成（AC-10）。
     - 周统计按 Asia/Shanghai 自然周（周一为起点），计划第 1 周锚定计划创建时间所在周（TBD-09）。
@@ -52,9 +72,13 @@ paths:
       description: |
         基于计划 `weekIndex`/`dayOfWeek` 创建训练会话，写入 plan/profile/ruleset 版本快照。
         - 服务端复算执行准入，`startAllowed=false` → `409 START_BLOCKED`；
-        - L3 后 0–24h 创建 `training` 会话 → `409 SESSION_SAFETY_COOLDOWN`（details 带 `retryAfterSec`）；
-          24–72h 允许创建并返回 `safetyCooldownNotice=true`、`continuedAfterSafetyStop=true`；
+        - L3 后 0–24h 创建 `training` 会话 → `409 SESSION_SAFETY_COOLDOWN`
+          （details 带 `safetyEventId`、`eventAt`、`retryAfterSec`，基准为事件 `server_recorded_at`）；
+          24–72h 必须携带 `safetyStopAcknowledged=true`，缺失/false → `400 SAFETY_ACK_REQUIRED`，
+          `acknowledgedSafetyEventId` 与最近 L3 事件不一致 → `409 SAFETY_EVENT_CHANGED`；
+        - L3 后 0–24h 仍允许裁剪后的 `active_recovery`（AR-01～AR-08）；
         - 服务端自校验触发清单 checksum，失败 → `503 RECORDING_UNAVAILABLE`（fail-closed）；
+          签名失败/keyId 未知/规则缺口 → 回退内置基线，清单标记 `degraded=true`；
         - 同一用户同时只允许一场 `in_progress` 会话，重复开始 → `409 SESSION_IN_PROGRESS`（details 带 sessionId）；
         - 可选 `Idempotency-Key`：同键重放返回同一会话（200）。
       parameters:
@@ -84,13 +108,40 @@ paths:
               schema:
                 $ref: '#/components/schemas/TrainingSession'
         '400':
-          $ref: '#/components/responses/ValidationError'
+          description: 参数校验失败，或 24–72h 窗口缺少安全确认
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                validation:
+                  value:
+                    error:
+                      code: VALIDATION_ERROR
+                      message: 请求参数校验失败
+                      details:
+                        - field: weekIndex
+                          message: 计划中不存在该周
+                      requestId: req-0
+                safetyAckRequired:
+                  value:
+                    error:
+                      code: SAFETY_ACK_REQUIRED
+                      message: 你最近一次训练因不适终止，开始前需要确认已了解风险。
+                      details:
+                        - field: safetyStopAcknowledged
+                          message: 24–72h 窗口内必须显式确认已了解风险
+                          window: 24_72h
+                          safetyEventId: 5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d
+                          eventAt: 2026-12-20T10:00:00.000Z
+                          reason: SAFETY_ACK_REQUIRED
+                      requestId: req-02
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: 执行准入拦截 / 已有进行中会话 / 计划休息日
+          description: 执行准入拦截 / 安全冷却 / 确认事件变化 / 恢复动作不可用 / 已有进行中会话
           content:
             application/json:
               schema:
@@ -106,6 +157,46 @@ paths:
                           message: 当前画像需要先取得医疗许可，暂不能开始训练
                           reason: MEDICAL_CLEARANCE_REQUIRED
                       requestId: req-1
+                safetyCooldown:
+                  value:
+                    error:
+                      code: SESSION_SAFETY_COOLDOWN
+                      message: 你最近一次训练因不适终止，建议先休息；24 小时内不能开始训练
+                      details:
+                        - field: sessionSafetyCooldown
+                          message: 冷却期内不可开始训练
+                          reason: RECENT_SAFETY_STOP
+                          safetyEventId: 5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d
+                          eventAt: 2026-12-21T00:00:00.000Z
+                          effectiveLevel: L3
+                          window: 0_24h
+                        - field: retryAfterSec
+                          message: 冷却剩余秒数
+                          retryAfterSec: 7200
+                          effectiveLevel: L3
+                      requestId: req-2
+                safetyEventChanged:
+                  value:
+                    error:
+                      code: SAFETY_EVENT_CHANGED
+                      message: 安全事件已更新，请重新确认。
+                      details:
+                        - field: acknowledgedSafetyEventId
+                          message: 确认绑定的事件已不是最近 L3 事件
+                          latestSafetyEventId: 7c6d1e2f-3a4b-4c5d-8e9f-0a1b2c3d4e5f
+                          requestedSafetyEventId: 5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d
+                          reason: SAFETY_EVENT_CHANGED
+                      requestId: req-3
+                recoveryPlanUnavailable:
+                  value:
+                    error:
+                      code: RECOVERY_PLAN_UNAVAILABLE
+                      message: 今日仅建议休息：计划中没有符合恢复训练安全要求的动作。
+                      details:
+                        - field: sessionType
+                          message: 恢复训练动作全部被服务端裁剪，不得回退原训练
+                          reason: RECOVERY_PLAN_UNAVAILABLE
+                      requestId: req-4
                 sessionInProgress:
                   value:
                     error:
@@ -115,7 +206,9 @@ paths:
                         - field: sessionId
                           message: 未结束的会话
                           sessionId: 0f1b6a3e-2a4a-4a5b-9a5a-0f1b6a3e2a4a
-                      requestId: req-2
+                      requestId: req-5
+        '503':
+          $ref: '#/components/responses/RecordingUnavailable'
 
   /training-sessions/current:
     get:
@@ -238,6 +331,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/RecordingUnavailable'
 
   /training-sessions/{id}/finish:
     post:
@@ -246,10 +341,15 @@ paths:
       summary: 结束打卡（完成度 + 打卡结果）
       description: |
         - `Idempotency-Key` 必填；同键重放返回同一打卡结果；
+        - **先过红旗判定器（N-04/FN-01）**：`painScore`/`painArea`/`symptomCodes` 与 `feedback` 同一版本规则；
+        - 命中 L3 → 先以独立事务提交事件、再置 `aborted`，返回 `409 SESSION_STATE_CONFLICT`
+          （`details.reason=FINISH_SAFETY_STOP`、`action=abort_session`、`sessionCompleted=false`），
+          不得产出 completed；会话更新失败不回滚事件；
+        - 命中 L2 → 允许完成但必须写入 L2 事件，响应带 `effectiveLevel=L2` 与 `safetyNotice`；
+        - 命中 L1/有症状 → 正常完成但同样留痕；
         - `version` 必须与当前会话版本一致，否则 `409 VERSION_CONFLICT`（details 带 currentVersion）；
         - 存在未处理 L3 事件 → `409 SESSION_STATE_CONFLICT`，details 含 `effectiveLevel=L3`、`safetyEventId`；
-        - 本次上报命中 L3（含未知症状码）时先落安全事件并终止，再返回 409，不产出 completed；
-        - 未记录组按 `skipped` 落库；完成度 = 完成组 ÷ 计划组（恢复日完成打卡记 1）。
+        - 未记录组按 `skipped` 落库；完成度 = 完成组 ÷ 计划组（`active_recovery` 为 null）。
       parameters:
         - $ref: '#/components/parameters/SessionId'
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
@@ -273,11 +373,40 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: 版本冲突或会话状态冲突
+          description: 版本冲突、会话状态冲突，或本次上报命中 L3 红旗
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                finishSafetyStop:
+                  value:
+                    error:
+                      code: SESSION_STATE_CONFLICT
+                      message: 你上报的症状需要立即停止训练，本次打卡未完成。
+                      details:
+                        - field: effectiveLevel
+                          message: 本次上报触发 L3 安全终止
+                          reason: FINISH_SAFETY_STOP
+                          action: abort_session
+                          effectiveLevel: L3
+                          sessionStatus: aborted
+                          sessionCompleted: false
+                          safetyEventId: 8e7d6c5b-4a39-4827-9160-5f4e3d2c1b0a
+                          sessionUpdatePending: false
+                      requestId: req-04
+                versionConflict:
+                  value:
+                    error:
+                      code: VERSION_CONFLICT
+                      message: 会话版本已变化，请刷新后重试
+                      details:
+                        - field: version
+                          message: 版本不一致
+                          currentVersion: 13
+                      requestId: req-05
+        '503':
+          $ref: '#/components/responses/RecordingUnavailable'
 
   /training-stats/weekly:
     get:
@@ -359,6 +488,17 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    RecordingUnavailable:
+      description: 记录服务/数据库不可用（fail-closed，不伪造成功）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: RECORDING_UNAVAILABLE
+              message: 训练记录服务暂不可用，请稍后重试
+              requestId: req-503
 
   schemas:
     StartSessionRequest:
@@ -384,6 +524,17 @@ components:
         localDate:
           type: string
           pattern: '^\d{4}-\d{2}-\d{2}$'
+        safetyStopAcknowledged:
+          type: boolean
+          description: |
+            N-03：最近 L3 事件处于 24–72h 窗口时必填且必须为 true；
+            缺失/false → 400 SAFETY_ACK_REQUIRED；0–24h 传任何值均 409 SESSION_SAFETY_COOLDOWN。
+        acknowledgedSafetyEventId:
+          type: string
+          format: uuid
+          description: |
+            N-03：可选绑定最近 L3 事件 ID；传入时必须等于当前最近 L3 事件，
+            否则 409 SAFETY_EVENT_CHANGED。
 
     RecordSetRequest:
       type: object
@@ -669,6 +820,9 @@ components:
         - safetyCopyVersion
         - safetyTriggerManifest
         - sessionCompleted
+        - latestSafetyEvent
+        - safetyCooldown
+        - recoveryTrimmed
         - version
         - exercises
       properties:
@@ -692,7 +846,11 @@ components:
         plannedSets: { type: integer }
         completedSets: { type: integer }
         skippedSets: { type: integer }
-        completionRate: { type: number, minimum: 0, maximum: 1 }
+        completionRate:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+          description: active_recovery 与无主训练动作为 null（PRD 10.1/10.2、AR-08）
         startedAt: { type: string, format: date-time }
         endedAt: { type: [string, 'null'], format: date-time }
         durationSec: { type: [integer, 'null'] }
@@ -744,6 +902,39 @@ components:
           enum: [client, server, max, null]
         continuedAfterSafetyStop: { type: boolean }
         safetyCooldownNotice: { type: boolean }
+        safetyStopAcknowledgedAt:
+          type: [string, 'null']
+          format: date-time
+          description: N-03：24–72h 窗口内用户确认时间
+        acknowledgedSafetyEventId:
+          type: [string, 'null']
+          format: uuid
+          description: N-03：用户确认绑定的最近 L3 事件 ID
+        latestSafetyEvent:
+          type: [object, 'null']
+          description: 最近一次安全事件（不含症状明细）
+          required: [id, effectiveLevel, serverRecordedAt]
+          properties:
+            id: { type: string, format: uuid }
+            effectiveLevel: { type: string, enum: [L1, L2, L3] }
+            serverRecordedAt: { type: string, format: date-time }
+        safetyCooldown:
+          type: object
+          required: [window, eventId, retryAfterSec]
+          properties:
+            window: { type: string, enum: [none, '0_24h', '24_72h'] }
+            eventId: { type: [string, 'null'], format: uuid }
+            retryAfterSec: { type: integer, minimum: 0 }
+        recoveryTrimmed:
+          type: boolean
+          description: AR-06：active_recovery 是否按服务端白名单裁剪
+        recoveryPolicyVersion:
+          type: [string, 'null']
+          example: recovery-policy-v1
+        trimmedExerciseIds:
+          type: array
+          description: 被剔除的动作 ID（不含健康值）
+          items: { type: string }
         version: { type: integer }
         exercises:
           type: array
@@ -768,7 +959,7 @@ components:
             plannedSets: { type: integer }
             completedSets: { type: integer }
             skippedSets: { type: integer }
-            completionRate: { type: number }
+            completionRate: { type: [number, 'null'] }
 
     FeedbackResponse:
       type: object
@@ -805,6 +996,9 @@ components:
           type: string
           enum: [in_progress, completed, aborted, skipped, auto_closed]
         recorded: { type: boolean }
+        sessionUpdatePending:
+          type: boolean
+          description: N-02：事件已提交但会话更新失败，服务端后台重试；端侧按 L3 停止
         recordedAt: { type: string, format: date-time }
 
     FinishResult:
@@ -833,7 +1027,11 @@ components:
         plannedSets: { type: integer }
         completedSets: { type: integer }
         skippedSets: { type: integer }
-        completionRate: { type: number, minimum: 0, maximum: 1 }
+        completionRate:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+          description: active_recovery 与无主训练动作为 null
         validCompletion: { type: boolean, description: 有效完成阈值默认 80% }
         durationSec: { type: integer }
         sessionRpe: { type: integer }
@@ -842,6 +1040,9 @@ components:
           type: [string, 'null']
           enum: [L1, L2, L3, null]
         safetyTriggered: { type: boolean }
+        safetyNotice:
+          type: [string, 'null']
+          description: FN-03：finish 命中 L2 时的安全提示文案
         stopReason:
           type: [string, 'null']
           enum: [red_flag, user_quit, timeout, plan_stale, null]
@@ -855,7 +1056,14 @@ components:
       required:
         - version
         - baselineVersion
+        - checksumAlgorithm
         - checksum
+        - signatureAlgorithm
+        - keyId
+        - signature
+        - issuedAt
+        - degraded
+        - redFlags
         - symptomCodes
         - painRules
         - copyRefs
@@ -863,11 +1071,44 @@ components:
       properties:
         version: { type: string, example: safety-trigger-v1 }
         baselineVersion: { type: string, example: safety-trigger-baseline-v1 }
+        checksumAlgorithm: { type: string, enum: ['SHA-256'] }
         checksum:
           type: string
           pattern: '^sha256:[0-9a-f]{64}$'
-          description: 规范化内容 SHA-256；校验失败时服务端拒绝开始
-        symptomCodes:
+          description: 规范化内容 SHA-256；checksum 不一致时服务端 fail-closed 拒绝开始
+        signatureAlgorithm:
+          type: [string, 'null']
+          enum: [Ed25519, ECDSA_P-256, null]
+          description: N-01：签名算法；降级清单为 null
+        keyId:
+          type: [string, 'null']
+          description: N-01：签名密钥 ID，必须在端侧固定公钥列表内
+        signature:
+          type: [string, 'null']
+          pattern: '^base64:'
+          description: N-01：对 version + "\n" + checksum + "\n" + canonical(body) 的签名
+        issuedAt:
+          type: [string, 'null']
+          format: date-time
+          description: N-01：签发时间，必须落在 keyId 轮换窗口内（重叠期 ≥90 天）
+        degraded:
+          type: boolean
+          description: 服务端自检失败时的降级清单；端侧必须丢弃并只用内置基线
+        redFlags:
+          type: array
+          description: N-01：红旗全量（含部位与人群限定）
+          items:
+            type: object
+            required: [code, level, areas, populations]
+            properties:
+              code: { type: string }
+              level: { type: string, enum: [L3] }
+              areas:
+                type: array
+                items: { type: string }
+              populations:
+                type: array
+                items: { type: string }
           type: array
           items: { type: string }
         symptomRules:
@@ -884,7 +1125,7 @@ components:
             properties:
               min: { type: integer }
               max: { type: integer }
-              level: { type: string, enum: [L1, L2, L3] }
+              level: { type: string, enum: [none, L1, L2, L3] }
         areaRules:
           type: array
           items:
@@ -1004,6 +1245,9 @@ components:
                 - SESSION_IN_PROGRESS
                 - SESSION_STATE_CONFLICT
                 - SESSION_SAFETY_COOLDOWN
+                - SAFETY_ACK_REQUIRED
+                - SAFETY_EVENT_CHANGED
+                - RECOVERY_PLAN_UNAVAILABLE
                 - REPLACEMENT_NOT_ALLOWED
                 - CLIENT_PAYLOAD_INVALID
                 - RECORDING_UNAVAILABLE
@@ -1030,6 +1274,26 @@ components:
                   retryAfterSec:
                     type: integer
                     description: 冷却剩余秒数（0–24h 硬阻断）
+                  eventAt:
+                    type: string
+                    format: date-time
+                    description: N-02：最近 L3 事件 server_recorded_at（冷却唯一基准）
+                  window:
+                    type: string
+                    enum: ['0_24h', '24_72h']
+                  latestSafetyEventId:
+                    type: [string, 'null']
+                    format: uuid
+                  requestedSafetyEventId:
+                    type: string
+                    format: uuid
+                  action:
+                    type: string
+                    enum: [abort_session]
+                  sessionCompleted:
+                    type: boolean
+                  sessionUpdatePending:
+                    type: boolean
                   lastSafetyStopAt:
                     type: [string, 'null']
                     format: date-time

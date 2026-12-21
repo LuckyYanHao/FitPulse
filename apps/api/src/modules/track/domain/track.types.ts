@@ -88,6 +88,8 @@ export const SAFETY_TRIGGER_VERSION = 'safety-trigger-v1';
 export const SAFETY_TRIGGER_BASELINE_VERSION = 'safety-trigger-baseline-v1';
 /** 安全文案版本（PRD v0.2 §9.6，随会话快照） */
 export const SAFETY_COPY_VERSION = 'safety-copy-v1';
+/** 冷却期 active_recovery 动作裁剪策略版本（PRD v0.3 §9.5.3 AR-06） */
+export const RECOVERY_POLICY_VERSION = 'recovery-policy-v1';
 
 /** 等级来源：客户端 / 服务端 / 两端取最大值（PRD §9.4.4） */
 export const SAFETY_LEVEL_SOURCES = ['client', 'server', 'max'] as const;
@@ -136,8 +138,13 @@ export interface WorkoutSessionRecord {
   plannedSets: number;
   completedSets: number;
   skippedSets: number;
-  completionRate: number;
+  /** 组维度完成度；`active_recovery` 与无主训练动作为 null（PRD 10.1/10.2） */
+  completionRate: number | null;
   status: SessionStatus;
+  /** 是否完成打卡（会话维度，与组完成度解耦） */
+  sessionCompleted: boolean;
+  /** 触发终止/打卡判定的安全事件 ID（若有） */
+  safetyEventId: string | null;
   startedAt: string;
   endedAt: string | null;
   durationSec: number | null;
@@ -163,6 +170,16 @@ export interface WorkoutSessionRecord {
   continuedAfterSafetyStop: boolean;
   /** 本次开始是否处于 L3 后 24–72h 窗口 */
   safetyCooldownNotice: boolean;
+  /** N-03：24–72h 窗口内用户确认时间 */
+  safetyStopAcknowledgedAt: string | null;
+  /** N-03：用户确认时绑定的最近 L3 事件 ID */
+  acknowledgedSafetyEventId: string | null;
+  /** N-02 配套：active_recovery 是否按白名单裁剪 */
+  recoveryTrimmed: boolean;
+  /** 恢复裁剪策略版本 */
+  recoveryPolicyVersion: string | null;
+  /** 被剔除的动作 ID（不含健康值） */
+  trimmedExerciseIds: string[];
   version: number;
   idempotencyKey: string | null;
 }
@@ -192,12 +209,23 @@ export type SafetyLevel = (typeof SAFETY_LEVELS)[number];
 export const SAFETY_ACTIONS = ['continued', 'stopped_exercise', 'aborted_session'] as const;
 export type SafetyAction = (typeof SAFETY_ACTIONS)[number];
 
+/** 安全事件来源（PRD v0.3 §15.3） */
+export const SAFETY_EVENT_SOURCES = [
+  'feedback',
+  'finish',
+  'offline_sync',
+  'legacy_migration',
+] as const;
+export type SafetyEventSource = (typeof SAFETY_EVENT_SOURCES)[number];
+
 export interface WorkoutSafetyEventRecord {
   id: string;
   sessionId: string;
   userId: string;
   eventType: 'pain' | 'symptom';
   level: SafetyLevel;
+  /** 写后不可下调的最终等级（= level，单列以满足冷却索引） */
+  effectiveLevel: SafetyLevel;
   clientLevel: SafetyLevel | null;
   serverLevel: SafetyLevel;
   levelSource: SafetyLevelSource | null;
@@ -211,7 +239,12 @@ export interface WorkoutSafetyEventRecord {
   symptomDetailLost: boolean;
   reasonCategory: string | null;
   clientSeq: string | null;
+  /** 幂等键：feedback:<sessionId>:<eventId> / finish:<sessionId>:<key> */
+  eventKey: string | null;
+  source: SafetyEventSource;
   occurredAt: string;
+  /** 服务端事务提交时间：冷却唯一基准（N-02） */
+  serverRecordedAt: string;
 }
 
 export interface TrainingSetView {
@@ -236,7 +269,7 @@ export interface TrainingProgress {
   plannedSets: number;
   completedSets: number;
   skippedSets: number;
-  completionRate: number;
+  completionRate: number | null;
 }
 
 export interface TrainingSessionView extends TrainingProgress {
@@ -278,6 +311,23 @@ export interface TrainingSessionView extends TrainingProgress {
   levelSource: SafetyLevelSource | null;
   continuedAfterSafetyStop: boolean;
   safetyCooldownNotice: boolean;
+  safetyStopAcknowledgedAt: string | null;
+  acknowledgedSafetyEventId: string | null;
+  /** 最近一次安全事件（含冷却基准 server_recorded_at，不含症状明细） */
+  latestSafetyEvent: {
+    id: string;
+    effectiveLevel: SafetyLevel;
+    serverRecordedAt: string;
+  } | null;
+  /** 冷却状态：window=none/hard_block/confirm */
+  safetyCooldown: {
+    window: 'none' | '0_24h' | '24_72h';
+    eventId: string | null;
+    retryAfterSec: number;
+  };
+  recoveryTrimmed: boolean;
+  recoveryPolicyVersion: string | null;
+  trimmedExerciseIds: string[];
   version: number;
   exercises: SessionExerciseSnapshot[];
   sets?: TrainingSetView[];
@@ -291,13 +341,16 @@ export interface FinishResult {
   plannedSets: number;
   completedSets: number;
   skippedSets: number;
-  completionRate: number;
+  /** `active_recovery` 与无主训练动作为 null（PRD 10.1/10.2） */
+  completionRate: number | null;
   validCompletion: boolean;
   durationSec: number;
   sessionRpe: number;
   endedAt: string;
   effectiveLevel: SafetyLevel | null;
   safetyTriggered: boolean;
+  /** finish 命中 L2 时的安全提示文案（FN-03）；未命中为 null */
+  safetyNotice: string | null;
   stopReason: StopReason | null;
   safetyTriggerVersion: string;
   safetyCopyVersion: string;

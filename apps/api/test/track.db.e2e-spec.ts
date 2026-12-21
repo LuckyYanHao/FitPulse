@@ -11,7 +11,7 @@ import { PG_POOL } from '../src/database/database.module';
  *
  * 前置：
  *   1) RUN_DB_TESTS=1；
- *   2) DATABASE_URL 指向已执行迁移（0008、0009）的 PostgreSQL。
+ *   2) DATABASE_URL 指向已执行迁移（0008～0010）的 PostgreSQL。
  *
  * 覆盖：会话落库与版本快照、组记录幂等、S3 加密列、红旗终止、
  * L3 冷却与终态、离线安全停止标记、结束打卡完成度与 skipped 补齐、
@@ -35,7 +35,7 @@ interface PlanSessionRef {
   alternative: string | null;
 }
 
-describeDb('训练执行与记录真库 e2e（需要 PostgreSQL + 0008 迁移）', () => {
+describeDb('训练执行与记录真库 e2e（需要 PostgreSQL + 0008～0010 迁移）', () => {
   let app: INestApplication;
   let pool: Pool;
 
@@ -318,15 +318,48 @@ describeDb('训练执行与记录真库 e2e（需要 PostgreSQL + 0008 迁移）
     expect(finish.body.error.details[0].effectiveLevel).toBe('L3');
     expect(finish.body.error.details[0].safetyEventId).toBeDefined();
 
-    // 24–72h：服务端时间回拨 30h，允许开始但强制提示
-    await pool.query(
-      `UPDATE workout_sessions SET ended_at = now() - interval '30 hours' WHERE id = $1`,
+    // 24–72h：冷却基准为事件 server_recorded_at（N-02），回拨 30h 后允许开始但强制确认
+    const event = await pool.query<{ id: string }>(
+      `SELECT id FROM workout_safety_events
+        WHERE session_id = $1 AND effective_level = 'L3'
+        ORDER BY server_recorded_at DESC LIMIT 1`,
       [sessionId],
     );
-    const confirm = await start(USER_COOLDOWN, ref);
+    expect(event.rowCount).toBe(1);
+    await pool.query(
+      `UPDATE workout_safety_events SET server_recorded_at = now() - interval '30 hours'
+        WHERE id = $1`,
+      [event.rows[0]?.id],
+    );
+    const missingAck = await start(USER_COOLDOWN, ref);
+    expect(missingAck.status).toBe(400);
+    expect(missingAck.body.error.code).toBe('SAFETY_ACK_REQUIRED');
+
+    const confirm = await request(app.getHttpServer())
+      .post('/api/v1/training-sessions')
+      .set('X-User-Id', USER_COOLDOWN)
+      .send({
+        planId: ref.planId,
+        weekIndex: ref.weekIndex,
+        dayOfWeek: ref.dayOfWeek,
+        safetyStopAcknowledged: true,
+        acknowledgedSafetyEventId: event.rows[0]?.id,
+      });
     expect(confirm.status).toBe(201);
     expect(confirm.body.safetyCooldownNotice).toBe(true);
     expect(confirm.body.continuedAfterSafetyStop).toBe(true);
+    expect(confirm.body.acknowledgedSafetyEventId).toBe(event.rows[0]?.id);
+
+    const ackRow = await pool.query<{
+      safety_stop_acknowledged_at: Date | null;
+      acknowledged_safety_event_id: string | null;
+    }>(
+      `SELECT safety_stop_acknowledged_at, acknowledged_safety_event_id
+         FROM workout_sessions WHERE id = $1`,
+      [confirm.body.id],
+    );
+    expect(ackRow.rows[0]?.safety_stop_acknowledged_at).not.toBeNull();
+    expect(ackRow.rows[0]?.acknowledged_safety_event_id).toBe(event.rows[0]?.id);
   });
 
   it('离线安全停止标记：只落标记与原因分类，不接受 S3 明文', async () => {

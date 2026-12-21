@@ -13,9 +13,11 @@ import type { RecordSetDto } from './dto/record-set.dto';
 import type { StartSessionDto } from './dto/start-session.dto';
 import { resolveCompletionRate, isValidCompletion } from './domain/completion';
 import { resolveSafetyCooldown } from './domain/cooldown';
+import { trimRecoverySession } from './domain/recovery';
 import { validateReplacement } from './domain/replacement';
 import {
   buildSafetyTriggerManifest,
+  isManifestIntegrityFailure,
   maxSafetyLevel,
   validateSafetyTriggerManifest,
 } from './domain/safety-manifest';
@@ -42,7 +44,9 @@ import type {
   WorkoutSessionRecord,
   WorkoutSetRecord,
 } from './domain/track.types';
+import type { SafetyCooldownDecision } from './domain/cooldown';
 import { TrainingSessionRepository } from './training-session.repository';
+import type { LatestSafetyEventRow } from './training-session.repository';
 
 const IDEMPOTENCY_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -60,7 +64,7 @@ export interface RecordSetResult {
     plannedSets: number;
     completedSets: number;
     skippedSets: number;
-    completionRate: number;
+    completionRate: number | null;
   };
 }
 
@@ -78,6 +82,8 @@ export interface FeedbackResult {
   safetyCopyVersion: string;
   sessionStatus: SessionStatus;
   recorded: boolean;
+  /** 事件已提交但会话更新失败，服务端后台重试（N-02） */
+  sessionUpdatePending: boolean;
   recordedAt: string;
 }
 
@@ -128,13 +134,8 @@ export class TrainingSessionService {
     if (idempotencyKey) {
       const existing = await this.sessions.findByIdempotencyKey(userId, idempotencyKey);
       if (existing) {
-        return { session: this.toView(existing), reused: true };
+        return { session: await this.toViewWithContext(existing), reused: true };
       }
-    }
-
-    const active = await this.sessions.findActiveByUserId(userId);
-    if (active) {
-      throw ApiError.sessionInProgress(active.id);
     }
 
     const plan = await this.plans.getById(userId, dto.planId);
@@ -165,44 +166,127 @@ export class TrainingSessionService {
       ]);
     }
 
-    const snapshot = buildSessionSnapshot(session);
-    const plannedSets = countPlannedSets(snapshot);
-    if (session.sessionType === 'training' && plannedSets === 0) {
-      throw new ApiError('INTERNAL_ERROR', '计划数据异常，请重新生成计划', 500);
-    }
-
-    // 触发清单完整性自校验：checksum/基线/冷却任一失效都拒绝开始（fail-closed）
+    // 触发清单完整性自校验（N-01）：
+    // - checksum 不一致 = 服务端内容损坏/被篡改，fail-closed 拒绝开始（沿用 v0.2 要求）；
+    // - 签名失败/keyId 未知/规则缺口 = 回退内置基线：下发降级清单让端侧丢弃，
+    //   服务端判定器始终以基线常量执行（未知症状码仍 L3），不阻断开始。
     const manifest = buildSafetyTriggerManifest();
     const manifestCheck = validateSafetyTriggerManifest(manifest);
+    let deliveredManifest = manifest;
     if (!manifestCheck.valid) {
+      if (isManifestIntegrityFailure(manifestCheck)) {
+        this.logger.error(
+          `安全触发清单 checksum 校验失败，拒绝开始 planId=${plan.id} reasons=${manifestCheck.reasons.join(',')}`,
+        );
+        throw ApiError.recordingUnavailable('安全触发清单校验失败，暂不能开始训练');
+      }
       this.logger.error(
-        `安全触发清单校验失败，拒绝开始计划 planId=${plan.id} reasons=${manifestCheck.reasons.join(',')}`,
+        `trigger_manifest_invalid：回退内置基线 planId=${plan.id} reasons=${manifestCheck.reasons.join(',')}`,
       );
-      throw ApiError.recordingUnavailable('安全触发清单校验失败，暂不能开始训练');
+      deliveredManifest = { ...manifest, degraded: true };
     }
 
-    // L3 后冷却：0–24h 硬阻断，24–72h 二次确认（仅 training 会话）
+    // 冷却唯一数据源：最近一次 L3 安全事件的 server_recorded_at（N-02），
+    // 不读会话 status/endedAt/abortedAt；无事件即无冷却。
+    const latestSafetyEvent = await this.sessions.findLatestSafetyEvent(userId);
+    let cooldown: SafetyCooldownDecision = { mode: 'none' };
+    if (latestSafetyEvent) {
+      cooldown = resolveSafetyCooldown(latestSafetyEvent.serverRecordedAt);
+    }
+
+    const population = buildSafetyPopulation(profile?.riskFlags ?? []);
+    let constraints: PlanConstraints | null = null;
+    try {
+      if (profile) {
+        constraints = evaluateConstraints(profile, ruleset);
+      }
+    } catch {
+      constraints = null;
+    }
+
     let safetyCooldownNotice = false;
     let continuedAfterSafetyStop = false;
-    if (session.sessionType === 'training') {
-      const lastStop = await this.sessions.findLastSafetyStop(userId);
-      if (lastStop) {
-        const cooldown = resolveSafetyCooldown(lastStop.endedAt);
-        if (cooldown.mode === 'hard_block') {
-          this.logger.warn(
-            `安全冷却拦截 userId=${maskId(userId)} retryAfterSec=${cooldown.retryAfterSec}`,
-          );
-          throw ApiError.safetyCooldown({
-            retryAfterSec: cooldown.retryAfterSec,
-            lastSafetyStopAt: cooldown.lastSafetyStopAt,
-            effectiveLevel: lastStop.effectiveLevel ?? 'L3',
-          });
-        }
-        if (cooldown.mode === 'confirm') {
-          safetyCooldownNotice = true;
-          continuedAfterSafetyStop = true;
-        }
+    let safetyStopAcknowledgedAt: string | null = null;
+    let acknowledgedSafetyEventId: string | null = null;
+
+    if (latestSafetyEvent && cooldown.mode === 'hard_block') {
+      if (session.sessionType === 'training') {
+        this.logger.warn(
+          `安全冷却拦截 userId=${maskId(userId)} eventId=${latestSafetyEvent.eventId} retryAfterSec=${cooldown.retryAfterSec}`,
+        );
+        throw ApiError.safetyCooldown({
+          retryAfterSec: cooldown.retryAfterSec,
+          eventAt: latestSafetyEvent.serverRecordedAt,
+          eventId: latestSafetyEvent.eventId,
+          effectiveLevel: latestSafetyEvent.effectiveLevel,
+        });
       }
+      // 0–24h 仅允许裁剪后的 active_recovery
+      safetyCooldownNotice = true;
+      continuedAfterSafetyStop = true;
+    } else if (latestSafetyEvent && cooldown.mode === 'confirm') {
+      // 24–72h：必须显式确认并绑定最近 L3 事件（N-03）
+      if (dto.safetyStopAcknowledged !== true) {
+        throw ApiError.safetyAckRequired({
+          eventId: latestSafetyEvent.eventId,
+          eventAt: latestSafetyEvent.serverRecordedAt,
+        });
+      }
+      if (
+        dto.acknowledgedSafetyEventId &&
+        dto.acknowledgedSafetyEventId !== latestSafetyEvent.eventId
+      ) {
+        throw ApiError.safetyEventChanged({
+          latestEventId: latestSafetyEvent.eventId,
+          requestedEventId: dto.acknowledgedSafetyEventId,
+        });
+      }
+      safetyCooldownNotice = true;
+      continuedAfterSafetyStop = true;
+      safetyStopAcknowledgedAt = new Date().toISOString();
+      acknowledgedSafetyEventId = latestSafetyEvent.eventId;
+    } else if (
+      dto.acknowledgedSafetyEventId &&
+      dto.acknowledgedSafetyEventId !== (latestSafetyEvent?.eventId ?? null)
+    ) {
+      // >72h 仍校验绑定：传入的事件必须仍是最近 L3 事件
+      throw ApiError.safetyEventChanged({
+        latestEventId: latestSafetyEvent?.eventId ?? null,
+        requestedEventId: dto.acknowledgedSafetyEventId,
+      });
+    }
+
+    // 冷却优先于“已有进行中会话”：杀进程/abort 失败留下的 in_progress 不得掩盖冷却（AC-36）
+    const active = await this.sessions.findActiveByUserId(userId);
+    if (active) {
+      throw ApiError.sessionInProgress(active.id);
+    }
+
+    // active_recovery 服务端白名单裁剪（AR-01～AR-08）：无合规动作即 409，不得回退原训练
+    let snapshot = buildSessionSnapshot(session);
+    let plannedSets = countPlannedSets(snapshot);
+    let recoveryTrimmed = false;
+    let recoveryPolicyVersion: string | null = null;
+    let trimmedExerciseIds: string[] = [];
+    if (session.sessionType === 'active_recovery') {
+      const trim = trimRecoverySession({ snapshot, constraints, population });
+      if (trim.snapshot.exercises.length === 0) {
+        this.logger.warn(
+          `恢复训练无可执行动作 userId=${maskId(userId)} planId=${plan.id} policy=${trim.policyVersion}`,
+        );
+        throw ApiError.recoveryPlanUnavailable();
+      }
+      snapshot = trim.snapshot;
+      // 恢复日不做组记录：plannedSets=0、completionRate=null（PRD 10.2 / AR-08）
+      plannedSets = 0;
+      recoveryTrimmed = trim.trimmed;
+      recoveryPolicyVersion = trim.policyVersion;
+      trimmedExerciseIds = trim.trimmedExerciseIds;
+      this.logger.log(
+        `恢复训练裁剪 sessionType=active_recovery original=${snapshot.exercises.length} trimmed=${trim.trimmedExerciseIds.length} policy=${trim.policyVersion}`,
+      );
+    } else if (plannedSets === 0) {
+      throw new ApiError('INTERNAL_ERROR', '计划数据异常，请重新生成计划', 500);
     }
 
     const record: WorkoutSessionRecord = {
@@ -222,8 +306,10 @@ export class TrainingSessionService {
       plannedSets,
       completedSets: 0,
       skippedSets: 0,
-      completionRate: 0,
+      completionRate: null,
       status: 'in_progress',
+      sessionCompleted: false,
+      safetyEventId: null,
       startedAt: new Date().toISOString(),
       endedAt: null,
       durationSec: null,
@@ -244,6 +330,11 @@ export class TrainingSessionService {
       levelSource: null,
       continuedAfterSafetyStop,
       safetyCooldownNotice,
+      safetyStopAcknowledgedAt,
+      acknowledgedSafetyEventId,
+      recoveryTrimmed,
+      recoveryPolicyVersion,
+      trimmedExerciseIds,
       version: 1,
       idempotencyKey,
     };
@@ -261,7 +352,7 @@ export class TrainingSessionService {
         ? await this.sessions.findByIdempotencyKey(userId, idempotencyKey)
         : null;
       if (existing) {
-        return { session: this.toView(existing), reused: true };
+        return { session: await this.toViewWithContext(existing), reused: true };
       }
       throw ApiError.sessionStateConflict('会话创建冲突，请重试');
     }
@@ -269,7 +360,14 @@ export class TrainingSessionService {
     this.logger.log(
       `开始训练 sessionId=${outcome.session.id} planId=${plan.id} week=${dto.weekIndex} day=${dto.dayOfWeek} plannedSets=${plannedSets}`,
     );
-    return { session: this.toView(outcome.session), reused: false };
+    return {
+      session: this.toView(outcome.session, {
+        manifest: deliveredManifest,
+        latestSafetyEvent,
+        cooldown,
+      }),
+      reused: false,
+    };
   }
 
   /** 组记录：按 exerciseId+setIndex 幂等；替换动作仅允许 alternatives/白名单 */
@@ -448,75 +546,98 @@ export class TrainingSessionService {
         ? null
         : this.encrypt(JSON.stringify(dto.symptomCodes), `${session.id}:symptomCodes`);
 
-    await this.sessions.appendSafetyEvent({
-      id: eventId,
-      sessionId: session.id,
-      userId,
-      eventType: dto.type ?? (dto.symptomCodes && dto.symptomCodes.length > 0 ? 'symptom' : 'pain'),
-      level: triage.level,
-      clientLevel: triage.clientLevel === 'none' ? null : triage.clientLevel,
-      serverLevel: triage.serverLevel,
-      levelSource: triage.levelSource,
-      messageCode: triage.messageCode,
-      painScore: markerOnly ? null : (dto.painScore ?? null),
-      painAreaEnc,
-      symptomCodesEnc,
-      action: triage.action,
-      continuedAfterWarning: dto.continuedAfterWarning ?? false,
-      symptomDetailLost: markerOnly,
-      reasonCategory: dto.reasonCategory ?? null,
-      clientSeq: dto.clientSeq ?? null,
-      occurredAt,
-    });
-
-    if (triage.level !== 'none') {
-      // 等级只升不降：即使会话已是 L2，也不会被本次 L1 覆盖
-      await this.sessions.escalateSafetyLevel({
+    const serverRecordedAt = new Date().toISOString();
+    const shouldRecord = triage.level !== 'none';
+    // N-02：L3 事件先以独立事务提交（appendSafetyEvent 为独立写），再更新会话；
+    // 事件提交后会话更新失败/进程被杀/auto_closed 均不回滚事件，冷却仍生效。
+    if (shouldRecord) {
+      await this.commitSafetyEvent({
+        id: eventId,
         sessionId: session.id,
         userId,
+        eventType:
+          dto.type ?? (dto.symptomCodes && dto.symptomCodes.length > 0 ? 'symptom' : 'pain'),
         level: triage.level,
-        source: triage.levelSource,
+        effectiveLevel: triage.level,
+        clientLevel: triage.clientLevel === 'none' ? null : triage.clientLevel,
+        serverLevel: triage.serverLevel,
+        levelSource: triage.levelSource,
+        messageCode: triage.messageCode,
+        painScore: markerOnly ? null : (dto.painScore ?? null),
+        painAreaEnc,
+        symptomCodesEnc,
+        action: triage.action,
+        continuedAfterWarning: dto.continuedAfterWarning ?? false,
+        symptomDetailLost: markerOnly,
+        reasonCategory: dto.reasonCategory ?? null,
+        clientSeq: dto.clientSeq ?? null,
+        eventKey: `feedback:${session.id}:${eventId}`,
+        source: markerOnly ? 'offline_sync' : 'feedback',
+        occurredAt,
+        serverRecordedAt,
       });
     }
 
     let status: SessionStatus = session.status;
+    let sessionUpdatePending = false;
     const effectiveLevel = maxSafetyLevel(session.effectiveLevel ?? 'none', triage.level);
-    if (effectiveLevel === 'L3') {
-      const endedAt = new Date().toISOString();
-      const aborted = await this.sessions.abort({
-        sessionId: session.id,
-        userId,
-        patch: {
-          endedAt,
-          durationSec: elapsedSeconds(session.startedAt, endedAt),
-          stopReason: 'red_flag',
-          completedSets: session.completedSets,
-          skippedSets: Math.max(session.plannedSets - session.completedSets, 0),
-          completionRate: resolveCompletionRate(
-            session.sessionType,
-            'aborted',
-            session.completedSets,
-            session.plannedSets,
-          ),
-          sessionRpe: dto.sessionRpe ?? session.sessionRpe,
-          painScore: markerOnly ? session.painScore : (dto.painScore ?? session.painScore),
-          painAreaEnc: painAreaEnc ?? session.painAreaEnc,
-          symptomCodesEnc: symptomCodesEnc ?? session.symptomCodesEnc,
-        },
-      });
-      if (!aborted) {
-        throw ApiError.sessionStateConflict('会话已结束，不能再上报不适');
+    try {
+      if (triage.level !== 'none') {
+        // 等级只升不降：即使会话已是 L2，也不会被本次 L1 覆盖
+        await this.sessions.escalateSafetyLevel({
+          sessionId: session.id,
+          userId,
+          level: triage.level,
+          source: triage.levelSource,
+        });
       }
-      status = 'aborted';
-      this.logger.warn(
-        `安全终止 sessionId=${session.id} level=${effectiveLevel} source=${triage.levelSource ?? 'server'} code=${triage.messageCode ?? 'none'}`,
+
+      if (effectiveLevel === 'L3') {
+        const endedAt = new Date().toISOString();
+        const aborted = await this.sessions.abort({
+          sessionId: session.id,
+          userId,
+          patch: {
+            endedAt,
+            durationSec: elapsedSeconds(session.startedAt, endedAt),
+            stopReason: 'red_flag',
+            completedSets: session.completedSets,
+            skippedSets: Math.max(session.plannedSets - session.completedSets, 0),
+            completionRate: resolveCompletionRate(
+              session.sessionType,
+              'aborted',
+              session.completedSets,
+              session.plannedSets,
+            ),
+            sessionRpe: dto.sessionRpe ?? session.sessionRpe,
+            painScore: markerOnly ? session.painScore : (dto.painScore ?? session.painScore),
+            painAreaEnc: painAreaEnc ?? session.painAreaEnc,
+            symptomCodesEnc: symptomCodesEnc ?? session.symptomCodesEnc,
+            effectiveLevel: 'L3',
+            levelSource: triage.levelSource,
+            safetyEventId: eventId,
+          },
+        });
+        if (!aborted) {
+          throw new Error('会话已结束，无法置 aborted');
+        }
+        status = 'aborted';
+        this.logger.warn(
+          `安全终止 sessionId=${session.id} level=${effectiveLevel} source=${triage.levelSource ?? 'server'} code=${triage.messageCode ?? 'none'}`,
+        );
+      } else if (dto.sessionRpe !== undefined) {
+        await this.sessions.updateMetrics({
+          sessionId: session.id,
+          userId,
+          sessionRpe: dto.sessionRpe,
+        });
+      }
+    } catch (error) {
+      // 事件已提交：返回 200 + sessionUpdatePending，交由后台重试，不返回 503
+      sessionUpdatePending = true;
+      this.logger.error(
+        `安全事件已提交但会话更新失败 sessionId=${session.id} eventId=${eventId} reason=${(error as Error).message}`,
       );
-    } else if (dto.sessionRpe !== undefined) {
-      await this.sessions.updateMetrics({
-        sessionId: session.id,
-        userId,
-        sessionRpe: dto.sessionRpe,
-      });
     }
 
     return {
@@ -532,9 +653,25 @@ export class TrainingSessionService {
       safetyTriggerVersion: session.safetyTriggerVersion,
       safetyCopyVersion: session.safetyCopyVersion,
       sessionStatus: status,
-      recorded: true,
+      recorded: shouldRecord,
+      sessionUpdatePending,
       recordedAt: occurredAt,
     };
+  }
+
+  /**
+   * 提交安全事件（独立事务）：失败即整个上报失败，返回 503（FN-07 / N-02）。
+   * 成功后事件立即成为冷却基准，不依赖会话是否成功更新。
+   */
+  private async commitSafetyEvent(event: WorkoutSafetyEventRecord): Promise<void> {
+    try {
+      await this.sessions.appendSafetyEvent(event);
+    } catch (error) {
+      this.logger.error(
+        `安全事件写入失败 sessionId=${event.sessionId} eventId=${event.id} reason=${(error as Error).message}`,
+      );
+      throw ApiError.recordingUnavailable('不适记录暂未保存成功，请稍后重试');
+    }
   }
 
   /** 结束打卡：未记录组按 skipped 落库，返回打卡结果（幂等键 + 版本校验） */
@@ -576,15 +713,13 @@ export class TrainingSessionService {
       }
       throw ApiError.sessionStateConflict('会话已结束，请勿重复打卡');
     }
-    if (session.version !== dto.version) {
-      throw ApiError.versionConflict(session.version);
-    }
 
     const sets = await this.sessions.listSets(session.id);
     const completedSets = sets.filter((item) => item.status === 'completed').length;
     const profile = await this.profiles.findByUserId(userId);
     const population = buildSafetyPopulation(profile?.riskFlags ?? []);
     const priorL2Count = events.filter((event) => event.level === 'L2').length;
+    // FN-01：finish 携带的疼痛/症状必须先过与 feedback 同一版本的红旗判定器
     const triage = triageSafety({ ...dto, population, priorL2Count });
     const endedAt = new Date().toISOString();
     const painAreaEnc = this.encrypt(
@@ -596,15 +731,17 @@ export class TrainingSessionService {
       `${session.id}:symptomCodes`,
     );
 
-    // 结束打卡时上报红旗：先落事件并终止，再返回 409（不得产出 completed）
+    // FN-02：命中 L3 → 不得 completed。先以独立事务提交 L3 事件，再置 aborted，
+    // 最后返回 409；会话更新失败不回滚已提交事件（冷却仍生效）。
     if (triage.level === 'L3') {
       const eventId = randomUUID();
-      await this.sessions.appendSafetyEvent({
+      await this.commitSafetyEvent({
         id: eventId,
         sessionId: session.id,
         userId,
         eventType: dto.symptomCodes && dto.symptomCodes.length > 0 ? 'symptom' : 'pain',
         level: 'L3',
+        effectiveLevel: 'L3',
         clientLevel: null,
         serverLevel: 'L3',
         levelSource: triage.levelSource,
@@ -615,49 +752,110 @@ export class TrainingSessionService {
         action: 'aborted_session',
         continuedAfterWarning: false,
         symptomDetailLost: false,
-        reasonCategory: null,
+        reasonCategory: 'finish_scan',
         clientSeq: null,
+        eventKey: `finish:${session.id}:${idempotencyKey}`,
+        source: 'finish',
         occurredAt: endedAt,
+        serverRecordedAt: endedAt,
       });
-      await this.sessions.escalateSafetyLevel({
-        sessionId: session.id,
-        userId,
-        level: 'L3',
-        source: triage.levelSource,
-      });
-      await this.sessions.abort({
-        sessionId: session.id,
-        userId,
-        patch: {
-          endedAt,
-          durationSec: elapsedSeconds(session.startedAt, endedAt),
-          stopReason: 'red_flag',
-          completedSets,
-          skippedSets: Math.max(session.plannedSets - completedSets, 0),
-          completionRate: resolveCompletionRate(
-            session.sessionType,
-            'aborted',
+      let sessionStatus: SessionStatus = session.status;
+      let sessionUpdatePending = false;
+      try {
+        await this.sessions.escalateSafetyLevel({
+          sessionId: session.id,
+          userId,
+          level: 'L3',
+          source: triage.levelSource,
+        });
+        const aborted = await this.sessions.abort({
+          sessionId: session.id,
+          userId,
+          patch: {
+            endedAt,
+            durationSec: elapsedSeconds(session.startedAt, endedAt),
+            stopReason: 'red_flag',
             completedSets,
-            session.plannedSets,
-          ),
-          sessionRpe: dto.sessionRpe,
-          painScore: dto.painScore,
-          painAreaEnc,
-          symptomCodesEnc,
-        },
-      });
-      throw ApiError.sessionStateConflict('本次训练已因安全原因终止，请先完成安全确认。', [
+            skippedSets: Math.max(session.plannedSets - completedSets, 0),
+            completionRate: resolveCompletionRate(
+              session.sessionType,
+              'aborted',
+              completedSets,
+              session.plannedSets,
+            ),
+            sessionRpe: dto.sessionRpe,
+            painScore: dto.painScore,
+            painAreaEnc,
+            symptomCodesEnc,
+            effectiveLevel: 'L3',
+            levelSource: triage.levelSource,
+            safetyEventId: eventId,
+          },
+        });
+        if (aborted) {
+          sessionStatus = 'aborted';
+        } else {
+          sessionUpdatePending = true;
+        }
+      } catch (error) {
+        sessionUpdatePending = true;
+        this.logger.error(
+          `finish L3 事件已提交但会话更新失败 sessionId=${session.id} eventId=${eventId} reason=${(error as Error).message}`,
+        );
+      }
+      this.logger.warn(
+        `finish 命中红旗拒绝打卡 sessionId=${session.id} eventId=${eventId} code=${triage.messageCode ?? 'none'}`,
+      );
+      throw ApiError.sessionStateConflict('你上报的症状需要立即停止训练，本次打卡未完成。', [
         {
           field: 'effectiveLevel',
           message: '本次上报触发 L3 安全终止',
+          reason: 'FINISH_SAFETY_STOP',
+          action: 'abort_session',
           effectiveLevel: 'L3',
-          sessionStatus: 'aborted',
+          sessionStatus,
+          sessionCompleted: false,
           safetyEventId: eventId,
+          sessionUpdatePending,
         },
       ]);
     }
 
-    const safetyTriggered = triage.level === 'L2';
+    if (session.version !== dto.version) {
+      throw ApiError.versionConflict(session.version);
+    }
+
+    // FN-03/FN-04：L2 允许完成但必须留事件；L1/有症状同样留痕。
+    // 事件先提交，再置 completed，避免“先完成再补事件”（FN-07）。
+    let finishSafetyEventId: string | null = null;
+    if (triage.level !== 'none') {
+      finishSafetyEventId = randomUUID();
+      await this.commitSafetyEvent({
+        id: finishSafetyEventId,
+        sessionId: session.id,
+        userId,
+        eventType: dto.symptomCodes && dto.symptomCodes.length > 0 ? 'symptom' : 'pain',
+        level: triage.level,
+        effectiveLevel: triage.level,
+        clientLevel: null,
+        serverLevel: triage.serverLevel,
+        levelSource: 'server',
+        messageCode: triage.messageCode,
+        painScore: dto.painScore,
+        painAreaEnc,
+        symptomCodesEnc,
+        action: triage.action,
+        continuedAfterWarning: false,
+        symptomDetailLost: false,
+        reasonCategory: 'finish_scan',
+        clientSeq: null,
+        eventKey: `finish:${session.id}:${idempotencyKey}`,
+        source: 'finish',
+        occurredAt: endedAt,
+        serverRecordedAt: endedAt,
+      });
+    }
+
     const status: SessionStatus = 'completed';
     const completionRate = resolveCompletionRate(
       session.sessionType,
@@ -668,12 +866,23 @@ export class TrainingSessionService {
     const skippedSets = Math.max(session.plannedSets - completedSets, 0);
     const missing = listMissingSets(session, sets, endedAt);
 
+    // 等级只升不降：先提升会话等级，finish 返回值才能带上 effectiveLevel（FN-03）
+    if (triage.level !== 'none') {
+      await this.sessions.escalateSafetyLevel({
+        sessionId: session.id,
+        userId,
+        level: triage.level,
+        source: 'server',
+      });
+    }
+
     const outcome = await this.sessions.finish({
       sessionId: session.id,
       userId,
       expectedVersion: dto.version,
       patch: {
         status,
+        sessionCompleted: true,
         endedAt,
         durationSec: elapsedSeconds(session.startedAt, endedAt),
         sessionRpe: dto.sessionRpe,
@@ -684,6 +893,7 @@ export class TrainingSessionService {
         skippedSets,
         completionRate,
         stopReason: null,
+        safetyEventId: finishSafetyEventId,
         idempotencyKey,
       },
       skippedSets: missing,
@@ -699,38 +909,10 @@ export class TrainingSessionService {
       throw ApiError.versionConflict(outcome.currentVersion);
     }
 
-    if (triage.level !== 'none') {
-      await this.sessions.appendSafetyEvent({
-        id: randomUUID(),
-        sessionId: session.id,
-        userId,
-        eventType: dto.symptomCodes && dto.symptomCodes.length > 0 ? 'symptom' : 'pain',
-        level: triage.level,
-        clientLevel: null,
-        serverLevel: triage.serverLevel,
-        levelSource: 'server',
-        messageCode: triage.messageCode,
-        painScore: dto.painScore,
-        painAreaEnc,
-        symptomCodesEnc,
-        action: triage.action,
-        continuedAfterWarning: false,
-        symptomDetailLost: false,
-        reasonCategory: null,
-        clientSeq: null,
-        occurredAt: endedAt,
-      });
-      await this.sessions.escalateSafetyLevel({
-        sessionId: session.id,
-        userId,
-        level: triage.level,
-        source: 'server',
-      });
-    }
-
     const result = buildFinishResult(outcome.session);
+    result.safetyNotice = triage.level === 'L2' ? triage.message : null;
     this.logger.log(
-      `训练打卡 sessionId=${session.id} status=${result.status} completed=${result.completedSets}/${result.plannedSets} rate=${result.completionRate} safety=${safetyTriggered}`,
+      `训练打卡 sessionId=${session.id} status=${result.status} completed=${result.completedSets}/${result.plannedSets} rate=${result.completionRate} safety=${triage.level}`,
     );
     return result;
   }
@@ -789,7 +971,10 @@ export class TrainingSessionService {
       const plannedSessions = planWeek ? planWeek.sessions.length : 0;
       const completedSessions = inWeek.filter((row) => row.status === 'completed').length;
       const validCompletedSessions = inWeek.filter(
-        (row) => row.status === 'completed' && row.completionRate >= VALID_COMPLETION_TARGET,
+        (row) =>
+          row.status === 'completed' &&
+          row.completionRate !== null &&
+          row.completionRate >= VALID_COMPLETION_TARGET,
       ).length;
       const durations = inWeek
         .filter((row) => row.status === 'completed' || row.status === 'aborted')
@@ -949,7 +1134,7 @@ export class TrainingSessionService {
       this.sessions.listSets(session.id),
       this.sessions.listSafetyEvents(session.id),
     ]);
-    const view = this.toView(session);
+    const view = await this.toViewWithContext(session);
     const highestPain = events.reduce(
       (max, event) => Math.max(max, event.painScore ?? 0),
       session.painScore ?? 0,
@@ -961,7 +1146,22 @@ export class TrainingSessionService {
     };
   }
 
-  private toView(session: WorkoutSessionRecord): TrainingSessionView {
+  /** 读取时补充冷却上下文：最近 L3 事件 + 冷却窗口 + 清单 */
+  private async toViewWithContext(session: WorkoutSessionRecord): Promise<TrainingSessionView> {
+    const latest = await this.sessions.findLatestSafetyEvent(session.userId);
+    const cooldown: SafetyCooldownDecision = latest
+      ? resolveSafetyCooldown(latest.serverRecordedAt)
+      : { mode: 'none' };
+    return this.toView(session, {
+      manifest: buildSafetyTriggerManifest(),
+      latestSafetyEvent: latest,
+      cooldown,
+    });
+  }
+
+  private toView(session: WorkoutSessionRecord, context?: SessionViewContext): TrainingSessionView {
+    const latest = context?.latestSafetyEvent ?? null;
+    const cooldown = context?.cooldown ?? { mode: 'none' as const };
     return {
       id: session.id,
       sessionId: session.id,
@@ -996,12 +1196,34 @@ export class TrainingSessionService {
       disclaimerVersion: session.disclaimerVersion,
       safetyTriggerVersion: session.safetyTriggerVersion,
       safetyCopyVersion: session.safetyCopyVersion,
-      safetyTriggerManifest: buildSafetyTriggerManifest(),
-      sessionCompleted: session.status === 'completed',
+      safetyTriggerManifest: context?.manifest ?? buildSafetyTriggerManifest(),
+      sessionCompleted: session.sessionCompleted,
       effectiveLevel: session.effectiveLevel,
       levelSource: session.levelSource,
       continuedAfterSafetyStop: session.continuedAfterSafetyStop,
       safetyCooldownNotice: session.safetyCooldownNotice,
+      safetyStopAcknowledgedAt: session.safetyStopAcknowledgedAt,
+      acknowledgedSafetyEventId: session.acknowledgedSafetyEventId,
+      latestSafetyEvent: latest
+        ? {
+            id: latest.eventId,
+            effectiveLevel: latest.effectiveLevel as SafetyLevel,
+            serverRecordedAt: latest.serverRecordedAt,
+          }
+        : null,
+      safetyCooldown: {
+        window:
+          cooldown.mode === 'hard_block'
+            ? '0_24h'
+            : cooldown.mode === 'confirm'
+              ? '24_72h'
+              : 'none',
+        eventId: latest?.eventId ?? null,
+        retryAfterSec: cooldown.mode === 'hard_block' ? cooldown.retryAfterSec : 0,
+      },
+      recoveryTrimmed: session.recoveryTrimmed,
+      recoveryPolicyVersion: session.recoveryPolicyVersion,
+      trimmedExerciseIds: session.trimmedExerciseIds,
       version: session.version,
       exercises: session.snapshot.exercises,
     };
@@ -1039,6 +1261,12 @@ export class TrainingSessionService {
       return [];
     }
   }
+}
+
+interface SessionViewContext {
+  manifest: ReturnType<typeof buildSafetyTriggerManifest>;
+  latestSafetyEvent: LatestSafetyEventRow | null;
+  cooldown: SafetyCooldownDecision;
 }
 
 interface FeedbackInput extends SafetyInput {
@@ -1116,7 +1344,7 @@ function buildFeedbackResult(
     eventId: event.id,
     clientLevel: event.clientLevel,
     serverLevel: event.serverLevel,
-    effectiveLevel: event.level,
+    effectiveLevel: event.effectiveLevel,
     levelSource: event.levelSource,
     action: event.action,
     messageCode: event.messageCode,
@@ -1126,6 +1354,7 @@ function buildFeedbackResult(
     safetyCopyVersion: SAFETY_COPY_VERSION,
     sessionStatus,
     recorded: true,
+    sessionUpdatePending: false,
     recordedAt: event.occurredAt,
   };
 }
@@ -1194,6 +1423,7 @@ function buildFinishResult(session: WorkoutSessionRecord): FinishResult {
       session.effectiveLevel === 'L2' ||
       session.effectiveLevel === 'L3' ||
       session.stopReason === 'red_flag',
+    safetyNotice: null,
     stopReason: session.stopReason,
     safetyTriggerVersion: session.safetyTriggerVersion,
     safetyCopyVersion: session.safetyCopyVersion,

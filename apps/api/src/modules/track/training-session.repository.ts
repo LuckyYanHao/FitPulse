@@ -20,6 +20,7 @@ export type RecordSetOutcome =
 
 export interface SessionTerminalPatch {
   status: 'completed' | 'aborted' | 'skipped' | 'auto_closed';
+  sessionCompleted: boolean;
   endedAt: string;
   durationSec: number;
   sessionRpe: number;
@@ -28,8 +29,9 @@ export interface SessionTerminalPatch {
   symptomCodesEnc: string | null;
   completedSets: number;
   skippedSets: number;
-  completionRate: number;
+  completionRate: number | null;
   stopReason: StopReason | null;
+  safetyEventId: string | null;
   idempotencyKey: string | null;
 }
 
@@ -45,26 +47,29 @@ export interface AbortPatch {
   stopReason: StopReason;
   completedSets: number;
   skippedSets: number;
-  completionRate: number;
+  completionRate: number | null;
   sessionRpe: number | null;
   painScore: number | null;
   painAreaEnc: string | null;
   symptomCodesEnc: string | null;
   effectiveLevel?: SafetyLevel | null;
   levelSource?: SafetyLevelSource | null;
+  safetyEventId?: string | null;
 }
 
-export interface SafetyStopRow {
+/** 最近一次 L3 安全事件（冷却唯一数据源，N-02） */
+export interface LatestSafetyEventRow {
+  eventId: string;
   sessionId: string;
-  /** 服务端 endedAt；缺失时回退 abortedAt（PRD §9.5.2 窗口基准） */
-  endedAt: string | null;
-  effectiveLevel: string | null;
+  /** 服务端事务提交时间，冷却唯一基准 */
+  serverRecordedAt: string;
+  effectiveLevel: string;
 }
 
 export interface SessionStatsRow {
   id: string;
   status: string;
-  completionRate: number;
+  completionRate: number | null;
   durationSec: number | null;
   completedSets: number;
   sessionRpe: number | null;
@@ -138,8 +143,8 @@ export abstract class TrainingSessionRepository {
     eventId: string,
   ): Promise<WorkoutSafetyEventRecord | null>;
 
-  /** 最近一次 L3 安全终止（冷却窗口基准，服务端时间） */
-  abstract findLastSafetyStop(userId: string): Promise<SafetyStopRow | null>;
+  /** 最近一次 L3 安全事件（冷却窗口唯一基准，N-02；不读会话状态/endedAt） */
+  abstract findLatestSafetyEvent(userId: string): Promise<LatestSafetyEventRow | null>;
 
   /** 会话安全等级只升不降（PRD §9.4.4） */
   abstract escalateSafetyLevel(input: {

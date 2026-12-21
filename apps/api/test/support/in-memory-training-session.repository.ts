@@ -7,9 +7,9 @@ import type {
   AbortPatch,
   CreateSessionOutcome,
   FinishOutcome,
+  LatestSafetyEventRow,
   RecordSetInput,
   RecordSetOutcome,
-  SafetyStopRow,
   SessionStatsRow,
   SessionTerminalPatch,
 } from '../../src/modules/track/training-session.repository';
@@ -20,6 +20,10 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
   readonly sessions = new Map<string, WorkoutSessionRecord>();
   readonly sets = new Map<string, Map<string, WorkoutSetRecord>>();
   readonly events: WorkoutSafetyEventRecord[] = [];
+  /** 故障注入：模拟事件已提交、会话更新失败（N-02 sessionUpdatePending） */
+  failNextSessionUpdate = false;
+  /** 故障注入：模拟事件写入失败，整个上报返回 503（N-02/FN-07） */
+  failNextEventAppend = false;
 
   async create(session: WorkoutSessionRecord): Promise<CreateSessionOutcome> {
     const active = [...this.sessions.values()].find(
@@ -100,7 +104,7 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
     session.skippedSets = all.filter((item) => item.status === 'skipped').length;
     session.completionRate =
       session.plannedSets === 0
-        ? 0
+        ? null
         : Math.round((session.completedSets / session.plannedSets) * 10_000) / 10_000;
     this.sessions.set(session.id, session);
     return {
@@ -141,6 +145,10 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
     userId: string;
     patch: AbortPatch;
   }): Promise<WorkoutSessionRecord | null> {
+    if (this.failNextSessionUpdate) {
+      this.failNextSessionUpdate = false;
+      throw new Error('模拟会话更新失败（事件已提交）');
+    }
     const session = this.sessions.get(input.sessionId);
     if (!session || session.userId !== input.userId || session.status !== 'in_progress') {
       return null;
@@ -181,6 +189,13 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
   }
 
   async appendSafetyEvent(event: WorkoutSafetyEventRecord): Promise<void> {
+    if (this.failNextEventAppend) {
+      this.failNextEventAppend = false;
+      throw new Error('模拟安全事件写入失败');
+    }
+    if (event.eventKey && this.events.some((item) => item.eventKey === event.eventKey)) {
+      return;
+    }
     this.events.push(structuredClone(event));
   }
 
@@ -194,24 +209,18 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
     return found ? structuredClone(found) : null;
   }
 
-  async findLastSafetyStop(userId: string): Promise<SafetyStopRow | null> {
-    const stopped = [...this.sessions.values()]
-      .filter(
-        (session) =>
-          session.userId === userId &&
-          session.status === 'aborted' &&
-          session.stopReason === 'red_flag',
-      )
-      .sort((left, right) =>
-        (right.endedAt ?? right.startedAt).localeCompare(left.endedAt ?? left.startedAt),
-      )[0];
-    if (!stopped) {
+  async findLatestSafetyEvent(userId: string): Promise<LatestSafetyEventRow | null> {
+    const latest = this.events
+      .filter((event) => event.userId === userId && event.effectiveLevel === 'L3')
+      .sort((left, right) => right.serverRecordedAt.localeCompare(left.serverRecordedAt))[0];
+    if (!latest) {
       return null;
     }
     return {
-      sessionId: stopped.id,
-      endedAt: stopped.endedAt,
-      effectiveLevel: stopped.effectiveLevel,
+      eventId: latest.id,
+      sessionId: latest.sessionId,
+      serverRecordedAt: latest.serverRecordedAt,
+      effectiveLevel: latest.effectiveLevel,
     };
   }
 
@@ -282,6 +291,8 @@ export class InMemoryTrainingSessionRepository extends TrainingSessionRepository
 
 function applyTerminal(session: WorkoutSessionRecord, patch: SessionTerminalPatch): void {
   session.status = patch.status;
+  session.sessionCompleted = patch.sessionCompleted;
+  session.safetyEventId = patch.safetyEventId;
   session.endedAt = patch.endedAt;
   session.durationSec = patch.durationSec;
   session.sessionRpe = patch.sessionRpe;
@@ -298,6 +309,10 @@ function applyTerminal(session: WorkoutSessionRecord, patch: SessionTerminalPatc
 
 function applyAbort(session: WorkoutSessionRecord, patch: AbortPatch): void {
   session.status = 'aborted';
+  session.sessionCompleted = false;
+  if (patch.safetyEventId) {
+    session.safetyEventId = patch.safetyEventId;
+  }
   session.endedAt = patch.endedAt;
   session.durationSec = patch.durationSec;
   session.stopReason = patch.stopReason;

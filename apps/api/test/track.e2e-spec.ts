@@ -87,6 +87,17 @@ interface PlanSessionRef {
 }
 
 function findTrainingSession(plan: Record<string, unknown>): PlanSessionRef {
+  return findSessionByType(plan, 'training');
+}
+
+function findRecoverySession(plan: Record<string, unknown>): PlanSessionRef {
+  return findSessionByType(plan, 'active_recovery');
+}
+
+function findSessionByType(
+  plan: Record<string, unknown>,
+  sessionType: 'training' | 'active_recovery',
+): PlanSessionRef {
   const weeks = plan.weeks as Array<{
     weekIndex: number;
     sessions: Array<{
@@ -103,7 +114,7 @@ function findTrainingSession(plan: Record<string, unknown>): PlanSessionRef {
   }>;
   for (const week of weeks) {
     for (const session of week.sessions) {
-      if (session.sessionType !== 'training') {
+      if (session.sessionType !== sessionType) {
         continue;
       }
       const main = session.blocks.find((block) => block.type === 'main');
@@ -121,7 +132,7 @@ function findTrainingSession(plan: Record<string, unknown>): PlanSessionRef {
       };
     }
   }
-  throw new Error('计划中未找到训练日');
+  throw new Error(`计划中未找到 ${sessionType} 训练日`);
 }
 
 async function startSession(
@@ -563,16 +574,36 @@ describe('训练执行与记录 HTTP 契约 (e2e)', () => {
     expect(blocked.status).toBe(409);
     expect(blocked.body.error.code).toBe('SESSION_SAFETY_COOLDOWN');
     expect(blocked.body.error.details[0].reason).toBe('RECENT_SAFETY_STOP');
+    expect(blocked.body.error.details[0].safetyEventId).toBeDefined();
+    expect(blocked.body.error.details[0].eventAt).toBeDefined();
     expect(blocked.body.error.details[1].retryAfterSec).toBeGreaterThan(0);
 
-    const stored = context.sessions.sessions.get(sessionId);
-    expect(stored).toBeDefined();
-    stored!.endedAt = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
+    // 冷却基准改为事件 server_recorded_at（N-02），回拨最近 L3 事件到 30h 前
+    const event = context.sessions.events.find(
+      (item) => item.sessionId === sessionId && item.effectiveLevel === 'L3',
+    );
+    expect(event).toBeDefined();
+    event!.serverRecordedAt = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
 
-    const confirm = await startSession(context, ref);
+    const missingAck = await startSession(context, ref);
+    expect(missingAck.status).toBe(400);
+    expect(missingAck.body.error.code).toBe('SAFETY_ACK_REQUIRED');
+
+    const confirm = await request(context.app.getHttpServer())
+      .post('/api/v1/training-sessions')
+      .set('X-User-Id', USER_ID)
+      .send({
+        planId: ref.planId,
+        weekIndex: ref.weekIndex,
+        dayOfWeek: ref.dayOfWeek,
+        safetyStopAcknowledged: true,
+        acknowledgedSafetyEventId: event!.id,
+      });
     expect(confirm.status).toBe(201);
     expect(confirm.body.safetyCooldownNotice).toBe(true);
     expect(confirm.body.continuedAfterSafetyStop).toBe(true);
+    expect(confirm.body.safetyStopAcknowledgedAt).toBeDefined();
+    expect(confirm.body.acknowledgedSafetyEventId).toBe(event!.id);
   });
 
   it('离线安全停止标记：只接受标记，夹带 S3 明文字段返回 400', async () => {
@@ -633,5 +664,187 @@ describe('训练执行与记录 HTTP 契约 (e2e)', () => {
     expect(overreach.status).toBe(400);
     expect(overreach.body.error.code).toBe('CLIENT_PAYLOAD_INVALID');
     expect(overreach.body.error.details[0].reason).toBe('RP-10');
+  });
+
+  it('N-01：清单下发 signature/signatureAlgorithm/keyId/issuedAt 与红旗全量', async () => {
+    const ref = await bootstrapPlan();
+    const response = await startSession(context, ref);
+    expect(response.status).toBe(201);
+    const manifest = response.body.safetyTriggerManifest;
+    expect(manifest.signatureAlgorithm).toBe('Ed25519');
+    expect(manifest.keyId).toBeTruthy();
+    expect(manifest.signature).toMatch(/^base64:/);
+    expect(manifest.issuedAt).toBeTruthy();
+    expect(manifest.checksumAlgorithm).toBe('SHA-256');
+    expect(manifest.degraded).toBe(false);
+    expect(manifest.redFlags).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'chest_pain', level: 'L3', areas: ['chest'] }),
+        expect.objectContaining({ code: 'pregnancy_red_flag', level: 'L3' }),
+      ]),
+    );
+    expect(manifest.painRules).toEqual(
+      expect.arrayContaining([expect.objectContaining({ min: 0, max: 0, level: 'none' })]),
+    );
+  });
+
+  it('N-02：L3 事件为冷却唯一基准，会话 auto_closed 不影响冷却', async () => {
+    const ref = await bootstrapPlan();
+    const started = await startSession(context, ref);
+    const sessionId = started.body.id as string;
+    await request(context.app.getHttpServer())
+      .post(`/api/v1/training-sessions/${sessionId}/feedback`)
+      .set('X-User-Id', USER_ID)
+      .send({ symptomCodes: ['chest_pain'], painScore: 2 });
+
+    // 模拟杀进程后会话被 auto_closed：无 aborted 行也不能放行
+    const stored = context.sessions.sessions.get(sessionId);
+    expect(stored).toBeDefined();
+    stored!.status = 'auto_closed';
+    stored!.endedAt = null;
+
+    const blocked = await startSession(context, ref);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.code).toBe('SESSION_SAFETY_COOLDOWN');
+    expect(blocked.body.error.details[0].safetyEventId).toBe(
+      context.sessions.events.find((event) => event.sessionId === sessionId)?.id,
+    );
+  });
+
+  it('N-02：事件已提交但会话更新失败返回 200 + sessionUpdatePending，冷却仍生效', async () => {
+    const ref = await bootstrapPlan();
+    const started = await startSession(context, ref);
+    context.sessions.failNextSessionUpdate = true;
+
+    const feedback = await request(context.app.getHttpServer())
+      .post(`/api/v1/training-sessions/${started.body.id}/feedback`)
+      .set('X-User-Id', USER_ID)
+      .send({ symptomCodes: ['chest_pain'], painScore: 3 });
+    expect(feedback.status).toBe(201);
+    expect(feedback.body.recorded).toBe(true);
+    expect(feedback.body.sessionUpdatePending).toBe(true);
+    expect(feedback.body.effectiveLevel).toBe('L3');
+    expect(feedback.body.sessionStatus).toBe('in_progress');
+
+    // 会话仍是 in_progress，但冷却必须优先于 SESSION_IN_PROGRESS
+    const blocked = await startSession(context, ref);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.code).toBe('SESSION_SAFETY_COOLDOWN');
+  });
+
+  it('N-03：24–72h 事件变化返回 409 SAFETY_EVENT_CHANGED', async () => {
+    const ref = await bootstrapPlan();
+    const started = await startSession(context, ref);
+    await request(context.app.getHttpServer())
+      .post(`/api/v1/training-sessions/${started.body.id}/feedback`)
+      .set('X-User-Id', USER_ID)
+      .send({ symptomCodes: ['chest_pain'], painScore: 2 });
+    const event = context.sessions.events.find(
+      (item) => item.sessionId === started.body.id && item.effectiveLevel === 'L3',
+    );
+    event!.serverRecordedAt = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
+
+    const changed = await request(context.app.getHttpServer())
+      .post('/api/v1/training-sessions')
+      .set('X-User-Id', USER_ID)
+      .send({
+        planId: ref.planId,
+        weekIndex: ref.weekIndex,
+        dayOfWeek: ref.dayOfWeek,
+        safetyStopAcknowledged: true,
+        acknowledgedSafetyEventId: '11111111-1111-4111-8111-111111111111',
+      });
+    expect(changed.status).toBe(409);
+    expect(changed.body.error.code).toBe('SAFETY_EVENT_CHANGED');
+    expect(changed.body.error.details[0].latestSafetyEventId).toBe(event!.id);
+  });
+
+  it('N-04：finish 上报胸痛返回 409 FINISH_SAFETY_STOP，不得 completed', async () => {
+    const ref = await bootstrapPlan();
+    const started = await startSession(context, ref);
+    const sessionId = started.body.id as string;
+
+    const finished = await finishSession(context, sessionId, 1, 'finish-n04-l3', {
+      sessionRpe: 6,
+      painScore: 5,
+      painArea: 'chest',
+      symptomCodes: ['chest_pain'],
+    });
+    expect(finished.status).toBe(409);
+    expect(finished.body.error.code).toBe('SESSION_STATE_CONFLICT');
+    expect(finished.body.error.details[0]).toMatchObject({
+      reason: 'FINISH_SAFETY_STOP',
+      action: 'abort_session',
+      effectiveLevel: 'L3',
+      sessionStatus: 'aborted',
+      sessionCompleted: false,
+      sessionUpdatePending: false,
+    });
+    expect(finished.body.error.details[0].safetyEventId).toBeDefined();
+
+    const detail = await request(context.app.getHttpServer())
+      .get(`/api/v1/training-sessions/${sessionId}`)
+      .set('X-User-Id', USER_ID);
+    expect(detail.body.status).toBe('aborted');
+    expect(detail.body.sessionCompleted).toBe(false);
+    expect(detail.body.stopReason).toBe('red_flag');
+    expect(detail.body.effectiveLevel).toBe('L3');
+    expect(context.sessions.events.filter((event) => event.sessionId === sessionId)).toHaveLength(
+      1,
+    );
+  });
+
+  it('N-04：finish 上报 L2 可完成但必须留事件并返回 safetyNotice', async () => {
+    const ref = await bootstrapPlan();
+    const started = await startSession(context, ref);
+    const sessionId = started.body.id as string;
+
+    const finished = await finishSession(context, sessionId, 1, 'finish-n04-l2', {
+      sessionRpe: 6,
+      painScore: 5,
+      painArea: 'lower_back',
+      symptomCodes: [],
+    });
+    expect(finished.status).toBe(201);
+    expect(finished.body.status).toBe('completed');
+    expect(finished.body.sessionCompleted).toBe(true);
+    expect(finished.body.effectiveLevel).toBe('L2');
+    expect(finished.body.safetyNotice).toContain('中度疼痛');
+
+    const events = context.sessions.events.filter((event) => event.sessionId === sessionId);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ effectiveLevel: 'L2', source: 'finish' });
+  });
+
+  it('AR：冷却期 active_recovery 按白名单裁剪，plannedSets=0 且返回策略版本', async () => {
+    const profile = await createProfile(context, USER_ID, {
+      goal: 'general_fitness',
+      schedule: { sessionsPerWeek: 6, sessionMinutes: 45 },
+    });
+    const plan = await createPlan(context, profile.version as number);
+    const training = findTrainingSession(plan);
+    const recovery = findRecoverySession(plan);
+
+    const started = await startSession(context, training);
+    expect(started.status).toBe(201);
+    await request(context.app.getHttpServer())
+      .post(`/api/v1/training-sessions/${started.body.id}/feedback`)
+      .set('X-User-Id', USER_ID)
+      .send({ symptomCodes: ['chest_pain'], painScore: 2 });
+    const event = context.sessions.events.find(
+      (item) => item.sessionId === started.body.id && item.effectiveLevel === 'L3',
+    );
+    event!.serverRecordedAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+
+    const recoveryStarted = await startSession(context, recovery);
+    expect(recoveryStarted.status).toBe(201);
+    expect(recoveryStarted.body.sessionType).toBe('active_recovery');
+    expect(recoveryStarted.body.plannedSets).toBe(0);
+    expect(recoveryStarted.body.completionRate).toBeNull();
+    expect(recoveryStarted.body.recoveryPolicyVersion).toBe('recovery-policy-v1');
+    expect(typeof recoveryStarted.body.recoveryTrimmed).toBe('boolean');
+    expect(Array.isArray(recoveryStarted.body.trimmedExerciseIds)).toBe(true);
+    expect(recoveryStarted.body.exercises.length).toBeGreaterThan(0);
+    expect(recoveryStarted.body.safetyCooldown.window).toBe('0_24h');
   });
 });
