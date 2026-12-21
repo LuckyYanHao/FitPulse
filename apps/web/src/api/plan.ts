@@ -12,6 +12,11 @@
 import type { Goal, ValidationErrorDetail } from './profile';
 
 export type PlanStatus = 'active' | 'superseded';
+/** 执行准入阻断码（R-PLAN-001 v1.4）：端侧只按码引导，不解析文案 */
+export type StartBlockReason =
+  | 'MEDICAL_CLEARANCE_REQUIRED'
+  | 'PROFILE_CHANGED'
+  | 'RULESET_CHANGED';
 export type PlanGenerator = 'llm' | 'rule_baseline';
 export type PlanPhase = 'adaptation' | 'accumulation' | 'deload';
 export type SessionType = 'training' | 'active_recovery';
@@ -115,6 +120,9 @@ export interface GeneratedPlan {
   disclaimer: string;
   /** 契约要求返回；缺失时按可执行处理（服务端读取时才动态计算） */
   executable?: boolean;
+  /** 执行准入：只有 true 才允许开始训练；与 executable 解耦 */
+  startAllowed?: boolean;
+  startBlockReasons?: StartBlockReason[];
   staleNotice?: string;
   version: number;
   createdAt: string;

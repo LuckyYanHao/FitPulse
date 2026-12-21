@@ -5,6 +5,7 @@ import type { ProfileView } from '../api/profile';
 import { ProfileApiError, fetchMyProfile } from '../api/profile';
 import { loadUserId, persistUserId } from '../lib/identity';
 import { IdentityBar } from '../profile/ui';
+import { StartTrainingCard } from '../track/StartTrainingCard';
 import { GOAL_LABELS } from './constants';
 import { PlanView } from './PlanView';
 
@@ -540,12 +541,15 @@ export function PlanPage() {
       ) : null}
 
       {status === 'plan' && plan ? (
-        <PlanView
-          plan={plan}
-          onRefresh={() => void refreshDetail()}
-          onRegenerate={() => void regenerateFromLatestProfile()}
-          busy={busy !== null}
-        />
+        <>
+          <StartTrainingCard plan={plan} userId={userId} />
+          <PlanView
+            plan={plan}
+            onRefresh={() => void refreshDetail()}
+            onRegenerate={() => void regenerateFromLatestProfile()}
+            busy={busy !== null}
+          />
+        </>
       ) : null}
     </div>
   );

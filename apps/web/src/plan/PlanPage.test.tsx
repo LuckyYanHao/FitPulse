@@ -233,7 +233,9 @@ describe('PlanPage 计划入口与空态', () => {
     expect(screen.getByText('60 秒')).toBeTruthy();
     expect(screen.getByText('替代动作：椅子辅助深蹲')).toBeTruthy();
     expect(screen.getByText('按每周 3 次、每次 45 分钟安排，优先保留热身与冷身。')).toBeTruthy();
-    expect(screen.getByRole('note').textContent).toContain('不构成医疗诊断');
+    expect(screen.getAllByRole('note').some((node) => node.textContent?.includes('不构成医疗诊断'))).toBe(
+      true,
+    );
     expect(screen.getAllByText('标准安全模板').length).toBeGreaterThan(0);
   });
 
