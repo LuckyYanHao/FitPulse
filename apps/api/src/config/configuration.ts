@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { isIP } from 'node:net';
 
 /**
  * 应用配置：集中读取环境变量并在启动期完成校验（fail fast）。
@@ -9,6 +10,8 @@ export type AuthMode = 'header' | 'jwt';
 export interface AppConfig {
   nodeEnv: string;
   port: number;
+  /** API 监听地址；默认 0.0.0.0（容器/本地开发），生产直连主机建议 127.0.0.1 */
+  apiHost: string;
   appVersion: string;
   webOrigin: string;
   databaseUrl: string;
@@ -50,6 +53,7 @@ export interface AppConfig {
 
 const DEFAULTS = {
   port: 3000,
+  apiHost: '0.0.0.0',
   appVersion: '0.1.0',
   webOrigin: 'http://localhost:5173',
   dependencyTimeoutMs: 1500,
@@ -70,6 +74,7 @@ export default (): AppConfig => {
   return {
     nodeEnv,
     port: readInt('API_PORT', DEFAULTS.port, { min: 1, max: 65535 }),
+    apiHost: readApiHost(),
     appVersion: process.env.APP_VERSION?.trim() || DEFAULTS.appVersion,
     webOrigin: process.env.WEB_ORIGIN?.trim() || DEFAULTS.webOrigin,
     databaseUrl: readRequired('DATABASE_URL'),
@@ -158,6 +163,30 @@ function readLlmInt(
   }
   const value = Number(raw);
   return Number.isInteger(value) && value >= range.min && value <= range.max ? value : fallback;
+}
+
+/** 主机名：1–253 个字符，标签 1–63，允许 localhost / 内部域名，不接受端口、协议、路径 */
+const HOSTNAME_PATTERN =
+  /^(?=.{1,253}$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
+
+/**
+ * API 监听地址：仅接受 IPv4/IPv6 或主机名。
+ * - 默认 `0.0.0.0`，兼容容器端口映射与本地开发；
+ * - 生产直连主机时应在 .env 显式设为 `127.0.0.1`，由 Nginx/网关对外提供服务；
+ * - 非法值（带协议、端口、路径或空白）直接拒绝启动，避免实际监听地址与部署预期不一致；
+ * - 错误信息不回显原值，避免异常配置进入日志。
+ */
+function readApiHost(): string {
+  const raw = process.env.API_HOST?.trim();
+  if (!raw) {
+    return DEFAULTS.apiHost;
+  }
+  if (isIP(raw) !== 0 || HOSTNAME_PATTERN.test(raw)) {
+    return raw;
+  }
+  throw new Error(
+    '[config] API_HOST 必须是合法的 IPv4/IPv6 地址或主机名（如 0.0.0.0 / 127.0.0.1 / ::1），已拒绝启动',
+  );
 }
 
 function readBoolean(key: string, fallback: boolean): boolean {

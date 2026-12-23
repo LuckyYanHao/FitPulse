@@ -253,6 +253,7 @@ pnpm --filter @fitpulse/api db:bind-demo-users -- --password '<强密码>'
 | ----------------------------------------------------- | ------ | -------------------------------- | -------------------------------------------------------------- |
 | `NODE_ENV`                                            | 否     | `development`                    | 运行环境标识                                                   |
 | `API_PORT`                                            | 否     | `3000`                           | API 监听端口                                                   |
+| `API_HOST`                                            | 否     | `0.0.0.0`                        | API 监听地址（IPv4/IPv6/主机名）；生产直连主机建议 `127.0.0.1` |
 | `APP_VERSION`                                         | 否     | `0.1.0`                          | 探针输出的版本号                                               |
 | `WEB_ORIGIN`                                          | 否     | `http://localhost:5173`          | CORS 白名单，逗号分隔                                          |
 | `DEPENDENCY_TIMEOUT_MS`                               | 否     | `1500`                           | 探针超时（100–30000）                                          |
@@ -274,6 +275,22 @@ pnpm --filter @fitpulse/api db:bind-demo-users -- --password '<强密码>'
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | 否     | `fitpulse` / 占位值 / `fitpulse` | 仅供 compose 使用                                              |
 
 配置加载优先级：`apps/api/.env.local` > `apps/api/.env` > 仓库根 `.env` > 进程环境变量（已存在的进程变量优先）。
+
+**API 监听地址（`API_HOST`）**
+
+- 默认 `0.0.0.0`（所有网卡），兼容容器端口映射与本地开发；生产直接部署在主机时应显式设置 `API_HOST=127.0.0.1`，由 Nginx/网关反向代理对外，避免 API 直接监听公网。
+- 只接受 IPv4/IPv6 地址或主机名；带协议、端口、路径或空白的值（如 `http://127.0.0.1`、`127.0.0.1:3000`）会**拒绝启动**。
+- 启动日志会打印实际绑定地址，可直接用 `ss` 复核：
+
+```bash
+# .env: API_HOST=127.0.0.1
+pnpm dev:api
+# → API 已启动: http://127.0.0.1:3000/api/v1/health（监听 127.0.0.1:3000，由 API_HOST 控制）
+ss -ltnp | grep ':3000'   # 仅 127.0.0.1:3000，非本机无法访问
+
+# .env: API_HOST=0.0.0.0（默认）
+ss -ltnp | grep ':3000'   # 0.0.0.0:3000，所有网卡可访问（需配合防火墙/安全组）
+```
 
 ## 8. 工程约定与设计取舍
 

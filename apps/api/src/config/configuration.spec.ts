@@ -11,6 +11,7 @@ describe('configuration', () => {
     process.env.PROFILE_ENCRYPTION_KEY = VALID_KEY;
     process.env.AUTH_JWT_SECRET = 'unit-test-only-jwt-secret-32chars-min';
     delete process.env.API_PORT;
+    delete process.env.API_HOST;
     delete process.env.DEPENDENCY_TIMEOUT_MS;
     delete process.env.AUTH_MODE;
     delete process.env.AUTH_ACCESS_TOKEN_TTL_SEC;
@@ -40,6 +41,7 @@ describe('configuration', () => {
     const config = configuration();
 
     expect(config.port).toBe(3000);
+    expect(config.apiHost).toBe('0.0.0.0');
     expect(config.dependencyTimeoutMs).toBe(1500);
     expect(config.webOrigin).toBe('http://localhost:5173');
     expect(config.profileEncryptionKeyVersion).toBe(1);
@@ -125,6 +127,34 @@ describe('configuration', () => {
     process.env.API_PORT = 'not-a-port';
 
     expect(() => configuration()).toThrow(/API_PORT/);
+  });
+
+  it('API_HOST 支持 IPv4 / IPv6 / 主机名，并原样用于监听', () => {
+    for (const host of ['127.0.0.1', '::1', 'localhost', 'api.internal']) {
+      process.env.API_HOST = host;
+      expect(configuration().apiHost).toBe(host);
+    }
+  });
+
+  it('API_HOST 为空白时回退默认 0.0.0.0', () => {
+    process.env.API_HOST = '   ';
+
+    expect(configuration().apiHost).toBe('0.0.0.0');
+  });
+
+  it('API_HOST 带协议/端口/路径/空白时拒绝启动且不回显原值', () => {
+    for (const host of [
+      'http://api.example.com',
+      '127.0.0.1:3000',
+      '/tmp/api.sock',
+      'api example.com',
+    ]) {
+      process.env.API_HOST = host;
+      expect(() => configuration()).toThrow(/API_HOST/);
+    }
+
+    process.env.API_HOST = 'http://secret-host.example';
+    expect(() => configuration()).not.toThrow(/secret-host\.example/);
   });
 
   it('缺少加密密钥时拒绝启动，且错误信息不回显密钥', () => {
