@@ -1,4 +1,7 @@
 {
   "navigationBarTitleText": "FitPulse 服务自检",
-  "enablePullDownRefresh": true
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "account-erasure": "/components/account-erasure/account-erasure"
+  }
 }

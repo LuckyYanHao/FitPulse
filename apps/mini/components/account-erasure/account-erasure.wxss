@@ -1,0 +1,174 @@
+/* 组件样式自包含：不依赖页面/app.wxss 的 class，保证两个入口视觉一致 */
+:host {
+  display: block;
+}
+
+.danger-zone {
+  margin-top: 24rpx;
+  padding: 32rpx;
+  border-radius: 24rpx;
+  border: 1rpx solid #fecaca;
+  background: #fffafa;
+  box-shadow: 0 12rpx 32rpx -24rpx rgba(15, 23, 42, 0.5);
+}
+
+.danger-zone__title {
+  margin-bottom: 16rpx;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #b91c1c;
+}
+
+.danger-zone__text {
+  display: block;
+  color: #64748b;
+  font-size: 24rpx;
+  line-height: 1.6;
+}
+
+.danger-zone__hint {
+  display: block;
+  margin-top: 16rpx;
+  color: #64748b;
+  font-size: 22rpx;
+  line-height: 1.6;
+}
+
+.danger-button {
+  margin-top: 20rpx;
+  background: #ffffff;
+  color: #b91c1c;
+  border: 1rpx solid rgba(185, 28, 28, 0.35);
+  border-radius: 14rpx;
+  font-size: 26rpx;
+}
+
+.danger-button::after {
+  border: none;
+}
+
+.erase-panel {
+  margin-top: 24rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid #fecaca;
+  background: #ffffff;
+}
+
+.erase-panel__title {
+  display: block;
+  margin-bottom: 12rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #b91c1c;
+}
+
+.erase-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  margin: 12rpx 0 20rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 12rpx;
+  background: #fef2f2;
+}
+
+.erase-scope__item {
+  font-size: 24rpx;
+  line-height: 1.6;
+  color: #7f1d1d;
+}
+
+.erase-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+  padding: 20rpx 0;
+  border-top: 1rpx solid #e2e8f0;
+}
+
+.erase-checkbox {
+  flex: none;
+  width: 40rpx;
+  height: 40rpx;
+  margin-top: 2rpx;
+  border: 2rpx solid #cbd5e1;
+  border-radius: 10rpx;
+  background: #ffffff;
+  color: #ffffff;
+  font-size: 26rpx;
+  line-height: 38rpx;
+  text-align: center;
+}
+
+.erase-checkbox--checked {
+  background: #b91c1c;
+  border-color: #b91c1c;
+}
+
+.erase-ack__text {
+  font-size: 24rpx;
+  line-height: 1.7;
+  color: #334155;
+}
+
+.erase-field {
+  padding-top: 20rpx;
+  border-top: 1rpx solid #e2e8f0;
+}
+
+.erase-field__label {
+  display: block;
+  margin-bottom: 12rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.erase-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 20rpx 24rpx;
+  border: 1rpx solid #e2e8f0;
+  border-radius: 14rpx;
+  background: #f8fafc;
+  font-size: 28rpx;
+  min-height: 44rpx;
+}
+
+.erase-error {
+  display: block;
+  margin-top: 16rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 12rpx;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 22rpx;
+  line-height: 1.6;
+  white-space: normal;
+}
+
+.erase-actions {
+  display: flex;
+  gap: 16rpx;
+  margin: 24rpx 0 16rpx;
+}
+
+.erase-button {
+  flex: 1;
+  margin: 0;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.erase-button::after {
+  border: none;
+}
+
+.erase-button--danger {
+  background: #b91c1c;
+  color: #ffffff;
+}

@@ -9,6 +9,9 @@
     <button class="ghost-button" bindtap="logout">退出登录</button>
   </view>
 
+  <!-- 数据危险区（R-USER-002）：未建档用户也能自助注销，与「我的画像」页共用同一组件 -->
+  <account-erasure />
+
   <view class="card">
     <view class="title">服务状态</view>
     <view class="status status--{{statusClass}}">

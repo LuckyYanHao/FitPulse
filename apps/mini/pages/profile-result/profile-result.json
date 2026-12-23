@@ -1,4 +1,7 @@
 {
   "navigationBarTitleText": "画像结果",
-  "enablePullDownRefresh": false
+  "enablePullDownRefresh": false,
+  "usingComponents": {
+    "account-erasure": "/components/account-erasure/account-erasure"
+  }
 }

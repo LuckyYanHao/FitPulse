@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
  * 小程序账号注销运行时断言（R-USER-002 / 安全复评 B-06 小程序缺口，无需微信开发者工具）。
- * 用最小 wx / Page 桩加载真实页面与工具代码，覆盖：
- * 危险区默认收起、勾选 + 确认词双重门禁、DELETE /auth/me 契约与鉴权头、
- * 成功/幂等回执清理登录态与缓存并 reLaunch 登录页、401/429/网络失败的可读提示且不清登录态。
+ * 用最小 wx / Component 桩加载真实组件与工具代码，覆盖：
+ * 双入口接线（首页「当前账号」+ 我的画像页）、组件默认收起、勾选 + 确认词双重门禁、
+ * DELETE /auth/me 契约与鉴权头、成功/幂等回执清理登录态与缓存并 reLaunch 登录页、
+ * 401/429/网络/5xx 失败的可读提示且端侧不清登录态。
  * 说明：本脚本只做逻辑层断言，真机渲染与交互仍需在微信开发者工具中验证。
  */
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,12 +18,15 @@ const miniRoot = join(repoRoot, 'apps', 'mini');
 const requireFromHere = createRequire(import.meta.url);
 
 const ERASURE_UTIL = join(miniRoot, 'utils/account-erasure.js');
-const RESULT_PAGE = join(miniRoot, 'pages/profile-result/profile-result.js');
+const COMPONENT_JS = join(miniRoot, 'components', 'account-erasure', 'account-erasure.js');
 
 const ACCESS_KEY = 'fitpulse:auth:access-token';
 const REFRESH_KEY = 'fitpulse:auth:refresh-token';
 const USER_KEY = 'fitpulse:auth:user';
 const LOGIN_PAGE = '/pages/login/login';
+const COMPONENT_TAG = 'account-erasure';
+const COMPONENT_PATH = '/components/account-erasure/account-erasure';
+const ENTRY_PAGES = ['pages/index/index', 'pages/profile-result/profile-result'];
 
 const state = {
   storage: new Map(),
@@ -30,13 +35,13 @@ const state = {
   respond: () => ({ statusCode: 200, data: {} }),
 };
 
-let capturedPage = null;
+let capturedComponent = null;
 let assertionCount = 0;
 
 globalThis.getApp = () => ({ globalData: { apiBaseUrl: 'http://localhost:3000' } });
-globalThis.getCurrentPages = () => [{ route: 'pages/profile-result/profile-result', options: {} }];
-globalThis.Page = (config) => {
-  capturedPage = config;
+globalThis.getCurrentPages = () => [{ route: 'pages/index/index', options: {} }];
+globalThis.Component = (config) => {
+  capturedComponent = config;
 };
 
 globalThis.wx = {
@@ -117,17 +122,18 @@ function clearMiniCache() {
   });
 }
 
-function createPage(modulePath) {
+function createComponent(modulePath) {
   clearMiniCache();
-  capturedPage = null;
+  capturedComponent = null;
   requireFromHere(modulePath);
-  if (!capturedPage) {
-    throw new Error('页面未调用 Page()：' + modulePath);
+  if (!capturedComponent) {
+    throw new Error('组件未调用 Component()：' + modulePath);
   }
-  const instance = { data: clone(capturedPage.data), setData };
-  Object.keys(capturedPage).forEach((key) => {
-    if (typeof capturedPage[key] === 'function') {
-      instance[key] = capturedPage[key];
+  const instance = { data: clone(capturedComponent.data), setData };
+  const methods = capturedComponent.methods || {};
+  Object.keys(methods).forEach((key) => {
+    if (typeof methods[key] === 'function') {
+      instance[key] = methods[key];
     }
   });
   return instance;
@@ -191,11 +197,56 @@ function fitpulseKeys() {
   return Array.from(state.storage.keys()).filter((key) => key.indexOf('fitpulse:') === 0);
 }
 
+function readPageFile(page, ext) {
+  return readFileSync(join(miniRoot, `${page}${ext}`), 'utf8');
+}
+
 /** 勾选并输入确认词，模拟用户完成二次确认 */
-function confirmOnPage(page) {
-  page.openErasure();
-  page.toggleErasureAck();
-  page.onErasurePhraseInput({ detail: { value: '注销我的账号' } });
+function confirmOnComponent(component) {
+  component.openPanel();
+  component.toggleAck();
+  component.onPhraseInput({ detail: { value: '注销我的账号' } });
+}
+
+/** 双入口接线：首页「当前账号」与我的画像页必须共用同一组件，不得各写一套 */
+function runWiringScenario() {
+  const componentDir = join(miniRoot, 'components', 'account-erasure');
+  ['.js', '.json', '.wxml', '.wxss'].forEach((ext) => {
+    check(
+      existsSync(join(componentDir, `account-erasure${ext}`)),
+      `接线：注销组件缺少 account-erasure${ext}`,
+    );
+  });
+
+  const componentConfig = JSON.parse(
+    readFileSync(join(componentDir, 'account-erasure.json'), 'utf8'),
+  );
+  equal(componentConfig.component, true, '接线：组件 json 应声明 component=true');
+
+  ENTRY_PAGES.forEach((page) => {
+    const pageConfig = JSON.parse(readPageFile(page, '.json'));
+    equal(
+      pageConfig.usingComponents && pageConfig.usingComponents[COMPONENT_TAG],
+      COMPONENT_PATH,
+      `接线：${page} 应注册注销组件`,
+    );
+    const wxml = readPageFile(page, '.wxml');
+    check(wxml.indexOf(`<${COMPONENT_TAG}`) >= 0, `接线：${page} 应挂载注销入口`);
+  });
+
+  const indexWxml = readPageFile('pages/index/index', '.wxml');
+  check(
+    indexWxml.indexOf('当前账号') >= 0 &&
+      indexWxml.indexOf('当前账号') < indexWxml.indexOf('<account-erasure'),
+    '接线：首页注销入口应位于「当前账号」卡片之后，未建档用户可直接触达',
+  );
+
+  const resultJs = readPageFile('pages/profile-result/profile-result', '.js');
+  const resultWxml = readPageFile('pages/profile-result/profile-result', '.wxml');
+  check(
+    resultJs.indexOf('submitErasure') < 0 && resultWxml.indexOf('erase-panel') < 0,
+    '接线：我的画像页不得保留第二套注销实现（应复用组件）',
+  );
 }
 
 async function runUtilScenario() {
@@ -228,45 +279,41 @@ async function runUtilScenario() {
 
 async function runGuardScenario() {
   resetScenario();
-  const page = createPage(RESULT_PAGE);
+  const component = createComponent(COMPONENT_JS);
 
-  equal(page.data.erasureOpen, false, '危险区：默认应收起，避免误触');
-  equal(page.data.erasureCanSubmit, false, '危险区：初始不可提交');
-  equal(
-    page.data.erasurePhraseHint,
-    '注销我的账号',
-    '危险区：确认词应与 Web 端一致（注销我的账号）',
-  );
+  equal(component.data.open, false, '危险区：默认应收起，避免误触');
+  equal(component.data.canSubmit, false, '危险区：初始不可提交');
+  equal(component.data.confirmPhrase, '注销我的账号', '危险区：确认词应为「注销我的账号」');
 
-  page.openErasure();
-  equal(page.data.erasureOpen, true, '危险区：点击入口应展开二次确认面板');
+  component.openPanel();
+  equal(component.data.open, true, '危险区：点击入口应展开二次确认面板');
 
   // 未勾选、未输入确认词：不允许提交且不发请求
-  page.submitErasure();
-  check(page.data.erasureError.length > 0, '门禁：未完成二次确认应提示原因');
+  component.submit();
+  check(component.data.error.length > 0, '门禁：未完成二次确认应提示原因');
   equal(state.requests.length, 0, '门禁：未完成二次确认不得发起注销请求');
 
   // 仅勾选仍不可提交
-  page.toggleErasureAck();
-  equal(page.data.erasureAck, true, '门禁：应记录勾选状态');
-  equal(page.data.erasureCanSubmit, false, '门禁：仅勾选不可提交');
-  page.submitErasure();
+  component.toggleAck();
+  equal(component.data.acknowledged, true, '门禁：应记录勾选状态');
+  equal(component.data.canSubmit, false, '门禁：仅勾选不可提交');
+  component.submit();
   equal(state.requests.length, 0, '门禁：仅勾选不得发起注销请求');
 
   // 确认词不完整仍不可提交
-  page.onErasurePhraseInput({ detail: { value: '注销' } });
-  equal(page.data.erasureCanSubmit, false, '门禁：确认词不完整不可提交');
-  page.submitErasure();
+  component.onPhraseInput({ detail: { value: '注销' } });
+  equal(component.data.canSubmit, false, '门禁：确认词不完整不可提交');
+  component.submit();
   equal(state.requests.length, 0, '门禁：确认词不完整不得发起注销请求');
 
   // 勾选 + 完整确认词才放行
-  page.onErasurePhraseInput({ detail: { value: '注销我的账号' } });
-  equal(page.data.erasureCanSubmit, true, '门禁：勾选且确认词一致才可提交');
+  component.onPhraseInput({ detail: { value: '注销我的账号' } });
+  equal(component.data.canSubmit, true, '门禁：勾选且确认词一致才可提交');
 
-  page.closeErasure();
-  equal(page.data.erasureOpen, false, '门禁：取消应收起面板');
-  equal(page.data.erasureAck, false, '门禁：取消应重置勾选');
-  equal(page.data.erasurePhrase, '', '门禁：取消应清空确认词');
+  component.closePanel();
+  equal(component.data.open, false, '门禁：取消应收起面板');
+  equal(component.data.acknowledged, false, '门禁：取消应重置勾选');
+  equal(component.data.phrase, '', '门禁：取消应清空确认词');
 }
 
 async function runSuccessScenario() {
@@ -274,11 +321,11 @@ async function runSuccessScenario() {
   seedSession();
   state.respond = () => ({ statusCode: 200, data: receipt() });
 
-  const page = createPage(RESULT_PAGE);
-  confirmOnPage(page);
-  page.submitErasure();
+  const component = createComponent(COMPONENT_JS);
+  confirmOnComponent(component);
+  component.submit();
 
-  equal(page.data.erasing, true, '成功：提交中应置为注销中，防止重复提交');
+  equal(component.data.busy, true, '成功：提交中应置为注销中，防止重复提交');
   await flush();
 
   equal(state.requests.length, 1, '成功：应只发起一次注销请求');
@@ -296,7 +343,7 @@ async function runSuccessScenario() {
   check(fitpulseKeys().length === 0, '成功：应清除全部 fitpulse: 登录态与缓存');
   equal(state.storage.get('wechat:session'), 'keep-me', '成功：不得误删非本应用缓存');
   equal(state.navigations[state.navigations.length - 1], LOGIN_PAGE, '成功：应 reLaunch 到登录页');
-  equal(page.data.erasureError, '', '成功：不应残留错误提示');
+  equal(component.data.error, '', '成功：不应残留错误提示');
 }
 
 async function runIdempotentScenario() {
@@ -307,9 +354,9 @@ async function runIdempotentScenario() {
     data: receipt({ erased: false, alreadyErased: true }),
   });
 
-  const page = createPage(RESULT_PAGE);
-  confirmOnPage(page);
-  page.submitErasure();
+  const component = createComponent(COMPONENT_JS);
+  confirmOnComponent(component);
+  component.submit();
   await flush();
 
   equal(state.requests.length, 1, '幂等：应发起一次注销请求');
@@ -341,9 +388,9 @@ async function runUnauthorizedScenario() {
     return errorResponse(401, 'UNAUTHENTICATED', '登录状态已失效');
   };
 
-  const page = createPage(RESULT_PAGE);
-  confirmOnPage(page);
-  page.submitErasure();
+  const component = createComponent(COMPONENT_JS);
+  confirmOnComponent(component);
+  component.submit();
   await flush();
 
   equal(state.requests.length, 3, '401：应先刷新令牌再续传一次注销请求');
@@ -356,10 +403,10 @@ async function runUnauthorizedScenario() {
     '401：续传应使用刷新后的令牌',
   );
 
-  check(page.data.erasureError.indexOf('401') >= 0, '401：提示应含状态码便于定位');
-  check(page.data.erasureError.indexOf('本次未删除任何数据') >= 0, '401：应明确本次未删除数据');
-  equal(page.data.erasing, false, '401：失败后应恢复可操作状态');
-  equal(page.data.erasureCanSubmit, true, '401：失败后允许重试');
+  check(component.data.error.indexOf('401') >= 0, '401：提示应含状态码便于定位');
+  check(component.data.error.indexOf('本次未删除任何数据') >= 0, '401：应明确本次未删除数据');
+  equal(component.data.busy, false, '401：失败后应恢复可操作状态');
+  equal(component.data.canSubmit, true, '401：失败后允许重试');
   equal(state.navigations.length, 0, '401：端侧不应跳转登录页');
   equal(state.storage.get(ACCESS_KEY), 'access-token-2', '401：端侧不得清理已刷新的登录态');
   check(state.storage.has(REFRESH_KEY), '401：refresh token 应保留');
@@ -370,17 +417,17 @@ async function runRateLimitedScenario() {
   seedSession();
   state.respond = () => errorResponse(429, 'RATE_LIMITED', '操作过于频繁，请稍后再试');
 
-  const page = createPage(RESULT_PAGE);
-  confirmOnPage(page);
-  page.submitErasure();
+  const component = createComponent(COMPONENT_JS);
+  confirmOnComponent(component);
+  component.submit();
   await flush();
 
   equal(state.requests.length, 1, '429：限流不应触发重试或刷新');
-  check(page.data.erasureError.indexOf('429') >= 0, '429：提示应含状态码');
-  check(page.data.erasureError.indexOf('未删除任何数据') >= 0, '429：应明确本次未删除数据');
+  check(component.data.error.indexOf('429') >= 0, '429：提示应含状态码');
+  check(component.data.error.indexOf('未删除任何数据') >= 0, '429：应明确本次未删除数据');
   equal(state.storage.get(ACCESS_KEY), 'access-token-1', '429：不得清理登录态');
   equal(state.navigations.length, 0, '429：不得跳转登录页');
-  equal(page.data.erasing, false, '429：失败后应恢复可操作状态');
+  equal(component.data.busy, false, '429：失败后应恢复可操作状态');
 }
 
 async function runNetworkScenario() {
@@ -388,18 +435,18 @@ async function runNetworkScenario() {
   seedSession();
   state.respond = () => ({ networkError: 'request:fail timeout' });
 
-  const page = createPage(RESULT_PAGE);
-  confirmOnPage(page);
-  page.submitErasure();
+  const component = createComponent(COMPONENT_JS);
+  confirmOnComponent(component);
+  component.submit();
   await flush();
 
   equal(state.requests.length, 1, '网络：失败不应自动重试');
-  check(page.data.erasureError.indexOf('网络连接失败') >= 0, '网络：应给出可读网络提示');
-  check(page.data.erasureError.indexOf('账号尚未注销') >= 0, '网络：应说明账号尚未注销');
+  check(component.data.error.indexOf('网络连接失败') >= 0, '网络：应给出可读网络提示');
+  check(component.data.error.indexOf('账号尚未注销') >= 0, '网络：应说明账号尚未注销');
   equal(state.storage.get(ACCESS_KEY), 'access-token-1', '网络：不得清理登录态');
   equal(state.navigations.length, 0, '网络：不得跳转登录页');
-  equal(page.data.erasing, false, '网络：失败后应恢复可操作状态');
-  equal(page.data.erasureCanSubmit, true, '网络：失败后允许重试');
+  equal(component.data.busy, false, '网络：失败后应恢复可操作状态');
+  equal(component.data.canSubmit, true, '网络：失败后允许重试');
 }
 
 async function runServerErrorScenario() {
@@ -407,18 +454,19 @@ async function runServerErrorScenario() {
   seedSession();
   state.respond = () => errorResponse(500, 'INTERNAL_ERROR', '服务暂时不可用');
 
-  const page = createPage(RESULT_PAGE);
-  confirmOnPage(page);
-  page.submitErasure();
+  const component = createComponent(COMPONENT_JS);
+  confirmOnComponent(component);
+  component.submit();
   await flush();
 
-  check(page.data.erasureError.indexOf('500') >= 0, '5xx：提示应含状态码');
-  check(page.data.erasureError.indexOf('账号尚未注销') >= 0, '5xx：应说明账号尚未注销');
+  check(component.data.error.indexOf('500') >= 0, '5xx：提示应含状态码');
+  check(component.data.error.indexOf('账号尚未注销') >= 0, '5xx：应说明账号尚未注销');
   equal(state.storage.get(ACCESS_KEY), 'access-token-1', '5xx：不得清理登录态');
   equal(state.navigations.length, 0, '5xx：不得跳转登录页');
 }
 
 const scenarios = [
+  ['双入口接线', runWiringScenario],
   ['注销工具', runUtilScenario],
   ['二次确认门禁', runGuardScenario],
   ['注销成功', runSuccessScenario],
