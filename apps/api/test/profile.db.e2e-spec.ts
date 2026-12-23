@@ -5,6 +5,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PG_POOL } from '../src/database/database.module';
+import { ensureTestUsers } from './support/db-test-users';
 
 /**
  * 真库联调 e2e（默认跳过）。
@@ -31,6 +32,8 @@ describeDb('健康画像真库 e2e（需要 PostgreSQL + 迁移）', () => {
     configureApp(app);
     await app.init();
     pool = app.get<Pool>(PG_POOL);
+    // 0017 起 profiles.user_id 有 users 外键：header 鉴权用例需先补齐账号行
+    await ensureTestUsers(pool, [USER_ID]);
 
     const tables = await pool.query<{ exists: boolean }>(
       `SELECT to_regclass('public.profiles') IS NOT NULL AS exists`,

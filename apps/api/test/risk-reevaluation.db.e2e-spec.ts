@@ -5,6 +5,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PG_POOL } from '../src/database/database.module';
+import { ensureTestUsers } from './support/db-test-users';
 import {
   FieldCipherService,
   sensitivePayloadAad,
@@ -60,6 +61,8 @@ describeDb('风险元数据自动重算真库 e2e（需要 PostgreSQL + 0014 迁
     configureApp(app);
     await app.init();
     pool = app.get<Pool>(PG_POOL);
+    // 0017 起 profiles.user_id 有 users 外键：header 鉴权用例需先补齐账号行
+    await ensureTestUsers(pool, USERS);
     await cleanup();
   });
 

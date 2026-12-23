@@ -290,7 +290,9 @@ describe('AuthService', () => {
       { ip: '127.0.0.1' },
     );
 
-    const receipt = await context.service.eraseAccount(session.user.id, 'erase-trace-001');
+    const receipt = await context.service.eraseAccount(session.user.id, 'erase-trace-001', {
+      ip: '127.0.0.1',
+    });
 
     expect(receipt).toMatchObject({
       userId: session.user.id,
@@ -311,7 +313,9 @@ describe('AuthService', () => {
     const meError = await captureError(context.service.getCurrentUser(session.user.id));
     expect(meError.getStatus()).toBe(401);
 
-    const replay = await context.service.eraseAccount(session.user.id, null);
+    const replay = await context.service.eraseAccount(session.user.id, null, {
+      ip: '127.0.0.1',
+    });
     expect(replay).toMatchObject({
       receiptId: receipt.receiptId,
       erased: false,
@@ -321,9 +325,28 @@ describe('AuthService', () => {
   });
 
   it('从未存在的账号注销返回 alreadyErased 且不写审计', async () => {
-    const receipt = await context.service.eraseAccount(randomUUID(), null);
+    const receipt = await context.service.eraseAccount(randomUUID(), null, { ip: '127.0.0.1' });
 
     expect(receipt).toMatchObject({ receiptId: null, erased: false, alreadyErased: true });
     expect(context.repository.accountErasures.size).toBe(0);
+  });
+
+  it('同一账号短时间内重复注销触发 429 RATE_LIMITED，不再进入级联删除事务', async () => {
+    const session = await context.service.register({
+      email: 'erase-limited@fitpulse.test',
+      password: PASSWORD,
+    });
+    const eraseContext = { ip: '10.0.0.9' };
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await context.service.eraseAccount(session.user.id, null, eraseContext);
+    }
+    const error = await captureError(
+      context.service.eraseAccount(session.user.id, null, eraseContext),
+    );
+
+    expect(error.code).toBe('RATE_LIMITED');
+    expect(error.getStatus()).toBe(429);
+    expect(error.details?.[0]?.retryAfterSec).toBeGreaterThan(0);
   });
 });

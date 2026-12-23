@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Client } from 'pg';
 
 /**
- * SEC-79：0015 up → down 2 → up 回滚演练（默认跳过）。
+ * SEC-79：0017 → 0016 → 0015 → 0014 回滚演练（默认跳过）。
  *
  * 安全约束：只在**拷贝库**执行，绝不触碰主库。
  * 启用方式：
@@ -15,6 +15,12 @@ import { Client } from 'pg';
  * 额外保护：
  * - 目标库 URL 必须与 DATABASE_URL 不同；
  * - 数据库名必须包含 copy / drill / sandbox 之一。
+ *
+ * 覆盖（R-USER-002 B-04）：
+ * - 0017 回滚：撤销 profiles 外键与审计触发器，审计行保留；
+ * - 0016 回滚：有注销审计时必须**拒绝**（避免销毁不可恢复的注销留痕），
+ *   归档清空后才允许回滚；
+ * - 0015/0014 回滚与重新 up 可恢复，append-only 触发器不被误关。
  */
 const drillEnabled = process.env.RUN_ROLLBACK_DRILL === '1';
 const describeDrill = drillEnabled ? describe : describe.skip;
@@ -51,10 +57,22 @@ function runMigrate(connectionString: string, ...args: string[]): void {
   });
 }
 
+/** 期望迁移失败：返回 stderr，供断言拒绝原因（迁移失败必须能被脚本感知） */
+function runMigrateExpectFailure(connectionString: string, ...args: string[]): string {
+  try {
+    runMigrate(connectionString, ...args);
+  } catch (error) {
+    const stderr = (error as { stderr?: Buffer }).stderr?.toString('utf8') ?? '';
+    return stderr || (error instanceof Error ? error.message : String(error));
+  }
+  throw new Error(`预期迁移失败但执行成功：db:migrate ${args.join(' ')}`);
+}
+
 describeDrill('迁移回滚演练（SEC-79，仅拷贝库）', () => {
   const profileId = randomUUID();
   const userId = randomUUID();
   const eventId = randomUUID();
+  const erasureId = randomUUID();
   let connectionString = '';
   let client: Client;
 
@@ -63,6 +81,17 @@ describeDrill('迁移回滚演练（SEC-79，仅拷贝库）', () => {
     client = new Client({ connectionString });
     await client.connect();
     runMigrate(connectionString, 'up');
+    // 0017 起 profiles.user_id 有 users 外键，演练数据必须有归属账号
+    await client.query(
+      `INSERT INTO users (id, email, password_hash, status)
+       VALUES ($1, $2, $3, 'active')
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        userId,
+        `rollback-drill-${userId}@fitpulse.test`,
+        '$argon2id$v=19$m=65536,t=3,p=4$ZHJpbGw$ZHJpbGw',
+      ],
+    );
     await client.query(
       `INSERT INTO profiles (
          id, user_id, goal, experience_level, sessions_per_week, session_minutes,
@@ -82,17 +111,64 @@ describeDrill('迁移回滚演练（SEC-79，仅拷贝库）', () => {
        )`,
       [eventId, profileId, userId, 'a'.repeat(64)],
     );
+    // 0016 回滚守卫的前置数据：写一条注销审计（append-only 只禁改删，不禁插入）
+    await client.query(
+      `INSERT INTO account_erasure_log (id, user_id, profile_id, scope, deleted_users)
+       VALUES ($1, $2, NULL, ARRAY['profile', 'users'], 1)`,
+      [erasureId, randomUUID()],
+    );
   });
 
   afterAll(async () => {
     if (client) {
       await client.query('DELETE FROM profiles WHERE id = $1', [profileId]).catch(() => undefined);
+      await client.query('DELETE FROM users WHERE id = $1', [userId]).catch(() => undefined);
       await client.end();
     }
   });
 
-  it('0015/0014 回滚成功、审计行保留、append-only 触发器仍为 O，重新 up 可恢复', async () => {
-    runMigrate(connectionString, 'down', '2');
+  it('0017 回滚撤销外键与审计触发器，0016 有数据时拒绝回滚，归档后可回滚且 0015/0014 可恢复', async () => {
+    // 1) 回滚 0017：外键/触发器撤销，审计行保留
+    runMigrate(connectionString, 'down');
+
+    const fk = await client.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM pg_constraint WHERE conname = 'profiles_user_fk'`,
+    );
+    expect(fk.rows[0]?.count).toBe('0');
+
+    const truncateTrigger = await client.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM pg_trigger
+        WHERE tgname IN ('account_erasure_log_no_truncate_trg', 'profile_erasure_log_no_truncate_trg')
+          AND NOT tgisinternal`,
+    );
+    expect(truncateTrigger.rows[0]?.count).toBe('0');
+
+    const keptAudit = await client.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM account_erasure_log WHERE id = $1',
+      [erasureId],
+    );
+    expect(keptAudit.rows[0]?.count).toBe('1');
+
+    // 2) 回滚 0016：有注销审计必须被拒绝（B-04）
+    const refusal = runMigrateExpectFailure(connectionString, 'down');
+    expect(refusal).toMatch(/拒绝回滚 0016/);
+
+    const stillThere = await client.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM information_schema.tables
+        WHERE table_name = 'account_erasure_log'`,
+    );
+    expect(stillThere.rows[0]?.count).toBe('1');
+
+    // 3) 按归档流程清空审计（临时禁用 append-only，等价于「归档后授权清空」）后再回滚
+    await client.query(
+      'ALTER TABLE account_erasure_log DISABLE TRIGGER account_erasure_log_append_only_trg',
+    );
+    await client.query('DELETE FROM account_erasure_log WHERE id = $1', [erasureId]);
+    await client.query(
+      'ALTER TABLE account_erasure_log ENABLE TRIGGER account_erasure_log_append_only_trg',
+    );
+
+    runMigrate(connectionString, 'down', '3');
 
     const audit = await client.query<{ trigger_source: string }>(
       'SELECT trigger_source FROM profile_risk_events WHERE id = $1',
@@ -112,6 +188,13 @@ describeDrill('迁移回滚演练（SEC-79，仅拷贝库）', () => {
     );
     expect(dropped.rows[0]?.count).toBe('0');
 
+    const accountTable = await client.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM information_schema.tables
+        WHERE table_name = 'account_erasure_log'`,
+    );
+    expect(accountTable.rows[0]?.count).toBe('0');
+
+    // 4) 重新 up：结构恢复，历史审计事件仍在
     runMigrate(connectionString, 'up');
 
     const restored = await client.query<{ count: string }>(
@@ -126,10 +209,15 @@ describeDrill('迁移回滚演练（SEC-79，仅拷贝库）', () => {
     );
     expect(index.rows[0]?.count).toBe('1');
 
-    const stillThere = await client.query<{ count: string }>(
+    const stillThereEvent = await client.query<{ count: string }>(
       'SELECT count(*)::text AS count FROM profile_risk_events WHERE id = $1',
       [eventId],
     );
-    expect(stillThere.rows[0]?.count).toBe('1');
+    expect(stillThereEvent.rows[0]?.count).toBe('1');
+
+    const restoredFk = await client.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM pg_constraint WHERE conname = 'profiles_user_fk'`,
+    );
+    expect(restoredFk.rows[0]?.count).toBe('1');
   });
 });

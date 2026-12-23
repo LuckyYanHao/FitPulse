@@ -5,6 +5,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PG_POOL } from '../src/database/database.module';
+import { ensureTestUsers } from './support/db-test-users';
 
 /**
  * R-TRACK-004 公网验收 P0/P1 回归真库 e2e（默认跳过）。
@@ -43,6 +44,8 @@ describeDb('R-TRACK-004 安全门禁真库 e2e（需要 PostgreSQL + 0012 迁移
     configureApp(app);
     await app.init();
     pool = app.get<Pool>(PG_POOL);
+    // 0017 起 profiles.user_id 有 users 外键：header 鉴权用例需先补齐账号行
+    await ensureTestUsers(pool, USERS);
     await cleanup();
   });
 

@@ -9,7 +9,12 @@ import { isValidEmail, normalizeEmail } from './domain/email';
 import { checkPasswordPolicy } from './domain/password-policy';
 import { AccessTokenService } from './security/access-token.service';
 import type { IssuedAccessToken } from './security/access-token.service';
-import { LoginRateLimiter, RATE_LIMIT_IP_PREFIX } from './security/login-rate-limiter.service';
+import {
+  ERASURE_ACCOUNT_PREFIX,
+  ERASURE_IP_PREFIX,
+  LoginRateLimiter,
+  RATE_LIMIT_IP_PREFIX,
+} from './security/login-rate-limiter.service';
 import { PasswordHasher } from './security/password-hasher.service';
 
 export const TOKEN_TYPE = 'Bearer' as const;
@@ -188,9 +193,19 @@ export class AuthService {
 
   /**
    * 注销账号（R-USER-002 / BUG-004）：撤回授权后级联删除画像/计划/训练数据与登录凭据。
-   * 幂等：账号已删除时返回最近一次回执；日志只输出掩码后的 ID 与计数，不含邮箱或健康数据。
+   * - 注销是重事务（单事务级联删除 + 双审计），按「账号 + IP」双重配额限流，
+   *   只拦短时间重复发起，不影响首次注销与幂等重试；
+   * - 幂等：账号已删除时返回最近一次回执；日志只输出掩码后的 ID 与计数，不含邮箱或健康数据。
    */
-  async eraseAccount(userId: string, requestId: string | null): Promise<AccountErasureReceipt> {
+  async eraseAccount(
+    userId: string,
+    requestId: string | null,
+    context: AuthRequestContext,
+  ): Promise<AccountErasureReceipt> {
+    const limitKeys = [`${ERASURE_ACCOUNT_PREFIX}${userId}`, `${ERASURE_IP_PREFIX}${context.ip}`];
+    this.rateLimiter.assertErasureAllowed(limitKeys);
+    this.rateLimiter.recordErasure(limitKeys);
+
     const receipt = await this.repository.eraseAccount(userId, requestId);
     this.logger.log(
       `账号注销 userId=${maskUserId(userId)} erased=${receipt.erased} alreadyErased=${receipt.alreadyErased} receiptId=${receipt.receiptId ?? 'none'}`,

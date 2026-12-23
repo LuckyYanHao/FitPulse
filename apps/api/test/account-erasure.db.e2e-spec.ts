@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
@@ -11,11 +12,12 @@ import { PG_POOL } from '../src/database/database.module';
  *
  * 前置：
  *   1) RUN_DB_TESTS=1，AUTH_MODE=jwt（用例内设置）；
- *   2) DATABASE_URL 指向已执行迁移（0001～0016）的 PostgreSQL。
+ *   2) DATABASE_URL 指向已执行迁移（0001～0017）的 PostgreSQL。
  *
  * 覆盖：注销级联删除账号/凭据/画像/计划/训练数据、refresh token 吊销、
  * 旧 access token 失效、二次调用幂等、双审计（account_erasure_log + profile_erasure_log）
- * 不含健康明文且 append-only、不误删其他账号数据。
+ * 不含健康明文且 append-only/拒绝 TRUNCATE、软删画像一并删除（B-01）、
+ * 注销后不能再写画像（B-02，profiles.user_id 外键）、不误删其他账号数据。
  */
 const describeDb = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip;
 const EMAIL_PREFIX = 'account-erase-e2e-';
@@ -335,7 +337,7 @@ describeDb('账号注销真库 e2e（需要 PostgreSQL + 0016 迁移）', () => 
     expect(await rowCount('account_erasure_log', 'user_id = $1', [owner.userId])).toBe(1);
     expect(await rowCount('profile_erasure_log', 'user_id = $1', [owner.userId])).toBe(1);
 
-    // 审计 append-only：直连数据库也不得修改或删除
+    // 审计 append-only：直连数据库也不得修改或删除或一次性清空
     await expect(
       pool.query('UPDATE account_erasure_log SET deleted_users = 0 WHERE id = $1', [
         erased.body.receiptId,
@@ -344,6 +346,62 @@ describeDb('账号注销真库 e2e（需要 PostgreSQL + 0016 迁移）', () => 
     await expect(
       pool.query('DELETE FROM account_erasure_log WHERE id = $1', [erased.body.receiptId]),
     ).rejects.toThrow(/append-only/);
+    await expect(pool.query('TRUNCATE account_erasure_log')).rejects.toThrow(/append-only/);
+    await expect(pool.query('TRUNCATE account_erasure_log, profile_erasure_log')).rejects.toThrow(
+      /append-only/,
+    );
+  });
+
+  it('软删画像与派生训练数据一并注销，计数同步（B-01）', async () => {
+    const user = await register(`${EMAIL_PREFIX}soft-deleted@fitpulse.test`);
+    const stale = await createProfile(user.accessToken);
+    // 模拟历史软删残留：同一 user_id 下同时存在软删画像与当前有效画像
+    await pool.query(`UPDATE profiles SET deleted_at = now() WHERE id = $1`, [stale.id]);
+    const active = await createProfile(user.accessToken);
+
+    const erased = await request(app.getHttpServer())
+      .delete('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Request-Id', `${REQUEST_ID_PREFIX}004`);
+
+    expect(erased.status).toBe(200);
+    expect(erased.body).toMatchObject({
+      profileId: active.id,
+      erased: true,
+      alreadyErased: false,
+      deleted: { users: 1, profiles: 2 },
+    });
+    expect(await rowCount('profiles', 'user_id = $1', [user.userId])).toBe(0);
+    expect(await rowCount('profile_erasure_log', 'user_id = $1', [user.userId])).toBe(1);
+  });
+
+  it('注销后不能再写入画像：profiles.user_id 外键拦截（B-02）', async () => {
+    const user = await register(`${EMAIL_PREFIX}ghost-profile@fitpulse.test`);
+    await createProfile(user.accessToken);
+
+    const erased = await request(app.getHttpServer())
+      .delete('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Request-Id', `${REQUEST_ID_PREFIX}005`);
+    expect(erased.status).toBe(200);
+    expect(await rowCount('users', 'id = $1', [user.userId])).toBe(0);
+
+    // 账号已物理删除：任何直连/旁路写画像都必须被外键拒绝，杜绝注销后幽灵数据
+    await expect(
+      pool.query(
+        `INSERT INTO profiles (
+           id, user_id, goal, experience_level, sessions_per_week, session_minutes,
+           data_processing_consent_version
+         ) VALUES ($1, $2, 'fat_loss', 'beginner', 3, 45, 'v1')`,
+        [randomUUID(), user.userId],
+      ),
+    ).rejects.toThrow(/foreign key|profiles_user_fk/i);
+
+    const fk = await pool.query<{ conname: string }>(
+      `SELECT conname FROM pg_constraint
+        WHERE conname = 'profiles_user_fk' AND confdeltype = 'c'`,
+    );
+    expect(fk.rowCount).toBe(1);
   });
 
   it('并发注销同一账号只落一条审计，两次均返回 200 且回执一致', async () => {

@@ -1,27 +1,33 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PG_POOL } from '../src/database/database.module';
+import { ensureTestUsers } from './support/db-test-users';
 
 /**
  * R-PROFILE-001 F-11 撤回与删除真库 e2e（默认跳过）。
  *
  * 前置：
  *   1) RUN_DB_TESTS=1；
- *   2) DATABASE_URL 指向已执行迁移（0001～0011）的 PostgreSQL。
+ *   2) DATABASE_URL 指向已执行迁移（0001～0017）的 PostgreSQL。
  *
  * 覆盖：画像物理删除 + 计划/训练/组记录/安全事件级联、删除审计不含健康字段、
- * 回执幂等、owner 隔离、并发删除只落一条审计、删除后可重新建档。
+ * 回执幂等、owner 隔离、并发删除只落一条审计、删除后可重新建档、
+ * 软删画像一并物理删除（R-USER-002 B-01）。
  */
 const describeDb = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip;
 
-const USER_DELETE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
-const USER_UNTOUCHED = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
-const USER_CONCURRENT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3';
-const USERS = [USER_DELETE, USER_UNTOUCHED, USER_CONCURRENT];
+// profile_erasure_log 自 0017 起 append-only，测试无法再按固定 user_id 清理审计行；
+// 改为每次运行生成独立 UUID，避免历史审计与本次断言互相干扰。
+const USER_DELETE = randomUUID();
+const USER_UNTOUCHED = randomUUID();
+const USER_CONCURRENT = randomUUID();
+const USER_SOFT_DELETED = randomUUID();
+const USERS = [USER_DELETE, USER_UNTOUCHED, USER_CONCURRENT, USER_SOFT_DELETED];
 
 const SENSITIVE_COLUMN_PATTERN =
   /(pain|symptom|health|weight|height|payload|note|birth|sex|consent|injur|condition|medicat)/i;
@@ -42,7 +48,9 @@ describeDb('画像撤回与删除真库 e2e（需要 PostgreSQL + 0011 迁移）
     if (!tables.rows[0]?.exists) {
       throw new Error('0011 迁移未执行，请先运行 db:migrate');
     }
+    // 0017 起 profiles.user_id 有 users 外键：cleanup 会连带删除占位账号，故先清理再补账号
     await cleanup();
+    await ensureTestUsers(pool, USERS);
   });
 
   afterAll(async () => {
@@ -55,11 +63,13 @@ describeDb('画像撤回与删除真库 e2e（需要 PostgreSQL + 0011 迁移）
   });
 
   async function cleanup(): Promise<void> {
-    await pool.query('DELETE FROM profile_erasure_log WHERE user_id = ANY($1::uuid[])', [USERS]);
+    // profile_erasure_log 自 0017 起 append-only（UPDATE/DELETE 均被触发器拒绝），
+    // 连测试也不能清理；按每次运行随机 user_id 隔离，避免跨次运行互相影响。
     for (const userId of USERS) {
       await pool.query('DELETE FROM workout_sessions WHERE user_id = $1', [userId]);
       await pool.query('DELETE FROM plans WHERE user_id = $1', [userId]);
       await pool.query('DELETE FROM profiles WHERE user_id = $1', [userId]);
+      await pool.query('DELETE FROM users WHERE id = $1', [userId]);
     }
   }
 
@@ -291,5 +301,50 @@ describeDb('画像撤回与删除真库 e2e（需要 PostgreSQL + 0011 迁移）
     expect(left.body.receiptId).toBe(right.body.receiptId);
     expect(await rowCount('profile_erasure_log', 'user_id = $1', [USER_CONCURRENT])).toBe(1);
     expect(await rowCount('profiles', 'user_id = $1', [USER_CONCURRENT])).toBe(0);
+  });
+
+  it('历史软删画像一并物理删除，回执与审计计数同步（B-01）', async () => {
+    const stale = await createProfile(USER_SOFT_DELETED);
+    // 模拟历史软删残留：库里同时存在一条软删画像与一条当前有效画像
+    await pool.query(`UPDATE profiles SET deleted_at = now() WHERE id = $1`, [stale.id as string]);
+    const active = await createProfile(USER_SOFT_DELETED);
+
+    const erased = await request(app.getHttpServer())
+      .delete('/api/v1/profiles/me')
+      .set('X-User-Id', USER_SOFT_DELETED);
+
+    expect(erased.status).toBe(200);
+    expect(erased.body).toMatchObject({
+      profileId: active.id,
+      erased: true,
+      alreadyErased: false,
+      deleted: { profiles: 2 },
+    });
+    // 软删画像也必须物理删除，不能只删 deleted_at IS NULL 那一条
+    expect(await rowCount('profiles', 'user_id = $1', [USER_SOFT_DELETED])).toBe(0);
+
+    const audit = await pool.query<Record<string, unknown>>(
+      'SELECT * FROM profile_erasure_log WHERE id = $1',
+      [erased.body.receiptId],
+    );
+    expect(audit.rows[0]).toMatchObject({ user_id: USER_SOFT_DELETED, deleted_profiles: 2 });
+  });
+
+  it('删除审计 append-only：直连数据库也不能改删，禁止 TRUNCATE（B-03）', async () => {
+    const auditRow = await pool.query<{ id: string }>(
+      `SELECT id FROM profile_erasure_log WHERE user_id = $1 LIMIT 1`,
+      [USER_DELETE],
+    );
+    const receiptId = auditRow.rows[0]?.id ?? '';
+    expect(receiptId).not.toBe('');
+
+    await expect(
+      pool.query(`UPDATE profile_erasure_log SET deleted_profiles = 0 WHERE id = $1`, [receiptId]),
+    ).rejects.toThrow(/append-only/);
+    await expect(
+      pool.query(`DELETE FROM profile_erasure_log WHERE id = $1`, [receiptId]),
+    ).rejects.toThrow(/append-only/);
+    await expect(pool.query('TRUNCATE profile_erasure_log')).rejects.toThrow(/append-only/);
+    await expect(pool.query('TRUNCATE account_erasure_log')).rejects.toThrow(/append-only/);
   });
 });

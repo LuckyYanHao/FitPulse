@@ -70,7 +70,8 @@ export class AuthController {
 
   /**
    * 注销账号（R-USER-002 / BUG-004）：级联删除画像/计划/训练数据，吊销 refresh token 并删除账号。
-   * 幂等：重复调用返回同一 `receiptId`（`erased=false`、`alreadyErased=true`）。
+   * 幂等：重复调用返回同一 `receiptId`（`erased=false`、`alreadyErased=true`）；
+   * 限流：复用登录限流的滑动窗口，按账号 + IP 配额拦短时间重复发起。
    */
   @Delete('me')
   @UseGuards(IdentityGuard)
@@ -81,7 +82,9 @@ export class AuthController {
     @CurrentUserId() userId: string,
     @Req() request: RequestWithId,
   ): Promise<AccountErasureReceipt> {
-    return this.auth.eraseAccount(userId, request.requestId ?? null);
+    return this.auth.eraseAccount(userId, request.requestId ?? null, {
+      ip: clientIp(request),
+    });
   }
 }
 

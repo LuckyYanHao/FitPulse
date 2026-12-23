@@ -413,6 +413,7 @@ export class PgProfileRepository extends ProfileRepository {
   /**
    * 画像硬删除（R-PROFILE-001 F-11）：
    * - 按 user_id 加事务级 advisory lock，串行化同一用户的并发删除，保证只写一条删除审计；
+   * - 按 user_id 删除**全部**画像（含历史软删行），避免软删画像与派生训练数据残留（B-01）；
    * - profiles 物理删除后由外键 CASCADE 清理风险标记、访问日志、计划、会话、组记录与安全事件；
    * - 审计表 profile_erasure_log 无外键，画像删除后仍保留，且只含计数与追踪 ID（无健康值）。
    */
@@ -422,16 +423,16 @@ export class PgProfileRepository extends ProfileRepository {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [userId]);
 
-      const owned = await client.query<{ id: string }>(
-        `SELECT id FROM profiles
-          WHERE user_id = $1 AND deleted_at IS NULL
+      const owned = await client.query<{ id: string; deleted_at: Date | null }>(
+        `SELECT id, deleted_at FROM profiles
+          WHERE user_id = $1
           FOR UPDATE`,
         [userId],
       );
       const requestedAt = new Date().toISOString();
 
-      const profile = owned.rows[0];
-      if (!profile) {
+      const ownedProfiles = owned.rows;
+      if (ownedProfiles.length === 0) {
         const prior = await client.query<ErasureLogRow>(
           `SELECT id, profile_id, scope, deleted_profiles, deleted_plans, deleted_sessions,
                   deleted_set_logs, deleted_safety_events, created_at
@@ -474,7 +475,10 @@ export class PgProfileRepository extends ProfileRepository {
         };
       }
 
-      const profileId = profile.id;
+      // 回执 profileId 优先取当前有效画像，无有效画像时退回任一画像 ID
+      const profileId =
+        ownedProfiles.find((row) => row.deleted_at === null)?.id ?? ownedProfiles[0]?.id ?? null;
+      const profileIds = ownedProfiles.map((row) => row.id);
       // 级联删除前的行数统计：只写计数，不读取任何健康字段值
       const counted = await client.query<{
         plans: string;
@@ -483,29 +487,27 @@ export class PgProfileRepository extends ProfileRepository {
         safety_events: string;
       }>(
         `SELECT
-           (SELECT count(*) FROM plans WHERE profile_id = $1) AS plans,
-           (SELECT count(*) FROM workout_sessions WHERE profile_id = $1) AS sessions,
+           (SELECT count(*) FROM plans WHERE profile_id = ANY($1::uuid[])) AS plans,
+           (SELECT count(*) FROM workout_sessions WHERE profile_id = ANY($1::uuid[])) AS sessions,
            (SELECT count(*) FROM workout_set_logs l
               JOIN workout_sessions s ON s.id = l.session_id
-             WHERE s.profile_id = $1) AS set_logs,
+             WHERE s.profile_id = ANY($1::uuid[])) AS set_logs,
            (SELECT count(*) FROM workout_safety_events e
               JOIN workout_sessions s ON s.id = e.session_id
-             WHERE s.profile_id = $1) AS safety_events`,
-        [profileId],
+             WHERE s.profile_id = ANY($1::uuid[])) AS safety_events`,
+        [profileIds],
       );
       const countedRow = counted.rows[0];
       const deleted: ProfileErasureCounts = {
-        profiles: 1,
+        profiles: profileIds.length,
         plans: Number(countedRow?.plans ?? 0),
         workoutSessions: Number(countedRow?.sessions ?? 0),
         workoutSetLogs: Number(countedRow?.set_logs ?? 0),
         workoutSafetyEvents: Number(countedRow?.safety_events ?? 0),
       };
 
-      await client.query(`DELETE FROM profiles WHERE id = $1 AND user_id = $2`, [
-        profileId,
-        userId,
-      ]);
+      // B-01：不区分 deleted_at，历史软删画像同样必须物理删除
+      await client.query(`DELETE FROM profiles WHERE user_id = $1`, [userId]);
 
       const receiptId = randomUUID();
       await client.query(
@@ -625,10 +627,7 @@ export class PgProfileRepository extends ProfileRepository {
     const result = await client.query<{
       code: RiskHistoryEvent['riskCodes'][number];
       severity: 'info' | 'caution' | 'high';
-    }>(
-      `SELECT code, severity FROM profile_risk_flags WHERE profile_id = $1`,
-      [profileId],
-    );
+    }>(`SELECT code, severity FROM profile_risk_flags WHERE profile_id = $1`, [profileId]);
     const profile = await client.query<{ risk_digest: string | null }>(
       `SELECT risk_digest FROM profiles WHERE id = $1`,
       [profileId],

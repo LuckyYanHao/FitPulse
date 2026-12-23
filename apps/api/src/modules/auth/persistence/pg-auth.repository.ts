@@ -161,7 +161,8 @@ export class PgAuthRepository extends AuthRepository {
   /**
    * 账号注销（R-USER-002）：
    * - 按 user_id 加事务级 advisory lock，串行化同一账号的并发注销，保证只写一条注销审计；
-   * - 先统计画像/计划/会话/组记录/安全事件行数，再物理删除画像，由外键 CASCADE 清理训练数据；
+   * - 先统计**全部**画像（含历史软删行）/计划/会话/组记录/安全事件行数，再物理删除画像，
+   *   由外键 CASCADE 清理训练数据；
    * - 显式吊销全部 refresh token（计数入审计），随后物理删除 users（CASCADE 清空令牌行）；
    * - 画像删除沿用 `profile_erasure_log` 审计，账号级范围另写 `account_erasure_log`；
    * - 两张审计表都只含范围/计数/追踪 ID，不含邮箱、密码哈希、令牌摘要与健康明文。
@@ -226,36 +227,39 @@ export class PgAuthRepository extends AuthRepository {
         };
       }
 
-      const profile = await client.query<{ id: string }>(
-        `SELECT id FROM profiles
-          WHERE user_id = $1 AND deleted_at IS NULL
-          FOR UPDATE`,
+      // B-01：按 user_id 取出**全部**画像（含历史软删行），避免软删画像与派生训练数据残留
+      const ownedProfiles = await client.query<{ id: string; deleted_at: Date | null }>(
+        `SELECT id, deleted_at FROM profiles WHERE user_id = $1 FOR UPDATE`,
         [userId],
       );
-      const profileId = profile.rows[0]?.id ?? null;
-      const counted = profileId
-        ? await client.query<{
-            plans: string;
-            sessions: string;
-            set_logs: string;
-            safety_events: string;
-          }>(
-            `SELECT
-               (SELECT count(*) FROM plans WHERE profile_id = $1) AS plans,
-               (SELECT count(*) FROM workout_sessions WHERE profile_id = $1) AS sessions,
-               (SELECT count(*) FROM workout_set_logs l
-                  JOIN workout_sessions s ON s.id = l.session_id
-                 WHERE s.profile_id = $1) AS set_logs,
-               (SELECT count(*) FROM workout_safety_events e
-                  JOIN workout_sessions s ON s.id = e.session_id
-                 WHERE s.profile_id = $1) AS safety_events`,
-            [profileId],
-          )
-        : null;
+      const profileIds = ownedProfiles.rows.map((row) => row.id);
+      // 回执中的 profileId 优先取当前有效画像，便于前端定位；无有效画像时退回任一画像 ID
+      const profileId =
+        ownedProfiles.rows.find((row) => row.deleted_at === null)?.id ?? profileIds[0] ?? null;
+      const counted =
+        profileIds.length > 0
+          ? await client.query<{
+              plans: string;
+              sessions: string;
+              set_logs: string;
+              safety_events: string;
+            }>(
+              `SELECT
+                 (SELECT count(*) FROM plans WHERE profile_id = ANY($1::uuid[])) AS plans,
+                 (SELECT count(*) FROM workout_sessions WHERE profile_id = ANY($1::uuid[])) AS sessions,
+                 (SELECT count(*) FROM workout_set_logs l
+                    JOIN workout_sessions s ON s.id = l.session_id
+                   WHERE s.profile_id = ANY($1::uuid[])) AS set_logs,
+                 (SELECT count(*) FROM workout_safety_events e
+                    JOIN workout_sessions s ON s.id = e.session_id
+                   WHERE s.profile_id = ANY($1::uuid[])) AS safety_events`,
+              [profileIds],
+            )
+          : null;
       const countedRow = counted?.rows[0];
       const deleted: AccountErasureCounts = {
         users: 1,
-        profiles: profileId ? 1 : 0,
+        profiles: profileIds.length,
         plans: Number(countedRow?.plans ?? 0),
         workoutSessions: Number(countedRow?.sessions ?? 0),
         workoutSetLogs: Number(countedRow?.set_logs ?? 0),
@@ -266,7 +270,7 @@ export class PgAuthRepository extends AuthRepository {
       const receiptId = randomUUID();
 
       // 画像删除沿用 R-PROFILE-001 F-11 的审计模式（同一回执 ID，便于跨表追溯）
-      if (profileId) {
+      if (profileIds.length > 0) {
         await client.query(
           `INSERT INTO profile_erasure_log (
              id, user_id, profile_id, request_id, scope,
@@ -286,10 +290,9 @@ export class PgAuthRepository extends AuthRepository {
             deleted.workoutSafetyEvents,
           ],
         );
-        await client.query(`DELETE FROM profiles WHERE id = $1 AND user_id = $2`, [
-          profileId,
-          userId,
-        ]);
+        // 不区分 deleted_at：软删画像同样可能挂着计划/训练数据，
+        // 授权撤回后必须整体物理删除，不能只删「当前有效」那一条。
+        await client.query(`DELETE FROM profiles WHERE user_id = $1`, [userId]);
       }
 
       const revoked = await client.query(

@@ -5,6 +5,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PG_POOL } from '../src/database/database.module';
+import { ensureTestUsers } from './support/db-test-users';
 
 /**
  * R-TRACK-001 真库 e2e（沙箱无库时默认跳过）。
@@ -45,6 +46,8 @@ describeDb('训练执行与记录真库 e2e（需要 PostgreSQL + 0008～0010 �
     configureApp(app);
     await app.init();
     pool = app.get<Pool>(PG_POOL);
+    // 0017 起 profiles.user_id 有 users 外键：header 鉴权用例需先补齐账号行
+    await ensureTestUsers(pool, USERS);
     await cleanup();
   });
 

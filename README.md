@@ -233,10 +233,12 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 | `POST /api/v1/auth/refresh`  | 旋转 refresh token                                     | 200 新令牌对 | 400、401（过期/已吊销/重放）                                   |
 | `POST /api/v1/auth/logout`   | 登出（仅凭 refresh token，幂等）                       | 204          | 400                                                            |
 | `GET /api/v1/auth/me`        | 当前账号                                               | 200          | 401                                                            |
-| `DELETE /api/v1/auth/me`     | 注销账号（级联擦除数据 + 吊销令牌 + 幂等回执）         | 200 注销回执 | 401                                                            |
+| `DELETE /api/v1/auth/me`     | 注销账号（级联擦除数据 + 吊销令牌 + 幂等回执）         | 200 注销回执 | 401、429 `RATE_LIMITED`                                        |
 
 - 注销（R-USER-002 / BUG-004）：单事务吊销全部 refresh token、级联删除画像/计划/训练数据并物理删除账号；首次返回 `erased=true` 与删除范围/计数，重复调用返回同一 `receiptId` 且 `alreadyErased=true`。
 - 注销后旧 access token 立即失效（服务端校验账号仍存在且 `active`）；审计 `account_erasure_log` 为 append-only，只含范围/计数/追踪 ID，不含邮箱、密码哈希与健康明文。
+- 注销按「账号 10 分钟 5 次 + IP 10 分钟 20 次」限流（复用登录限流实现），超限 429，配额内重试仍返回同一回执。
+- 画像擦除按 `user_id` 删除**全部**画像（含历史软删行）；`profiles.user_id` 自 0017 起有 `users(id) ON DELETE CASCADE` 外键，账号删除后无法再写入画像。
 
 - access token：JWT/HS256，15 分钟；refresh token：不透明随机串，7 天，服务端只存 SHA-256 摘要。
 - refresh 旋转后旧 token 立即失效；旧 token 被重放会吊销该用户全部有效 refresh token。
