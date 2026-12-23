@@ -237,7 +237,8 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 
 - 注销（R-USER-002 / BUG-004）：单事务吊销全部 refresh token、级联删除画像/计划/训练数据并物理删除账号；首次返回 `erased=true` 与删除范围/计数，重复调用返回同一 `receiptId` 且 `alreadyErased=true`。
 - 注销后旧 access token 立即失效（服务端校验账号仍存在且 `active`）；审计 `account_erasure_log` 为 append-only，只含范围/计数/追踪 ID，不含邮箱、密码哈希与健康明文。
-- 注销按「账号 10 分钟 5 次 + IP 10 分钟 20 次」限流（复用登录限流实现），超限 429，配额内重试仍返回同一回执。
+- 注销按「账号 10 分钟 5 次 + IP 10 分钟 20 次」限流（复用登录限流实现，键空间以 `erase:` 前缀隔离），超限 429，配额内重试仍返回同一回执。
+- 两类限流的 IP 键取 `req.ip`：缺省 `TRUST_PROXY=loopback` 只信任本机 nginx 单跳回源，`X-Forwarded-For` 取 nginx 追加的真实客户端 IP；未配置可信代理时所有请求会共用反代地址，IP 配额退化为全局共享。
 - 画像擦除按 `user_id` 删除**全部**画像（含历史软删行）；`profiles.user_id` 自 0017 起有 `users(id) ON DELETE CASCADE` 外键，账号删除后无法再写入画像。
 
 - access token：JWT/HS256，15 分钟；refresh token：不透明随机串，7 天，服务端只存 SHA-256 摘要。
@@ -260,6 +261,7 @@ pnpm --filter @fitpulse/api db:bind-demo-users -- --password '<强密码>'
 | `NODE_ENV`                                            | 否     | `development`                    | 运行环境标识                                                   |
 | `API_PORT`                                            | 否     | `3000`                           | API 监听端口                                                   |
 | `API_HOST`                                            | 否     | `0.0.0.0`                        | API 监听地址；生产建议 `127.0.0.1`，非法 IP/主机名启动失败     |
+| `TRUST_PROXY`                                         | 否     | `loopback`                       | Express `trust proxy`：`loopback`=仅信任本机反代，正整数=跳数，`false`=不信任 XFF |
 | `APP_VERSION`                                         | 否     | `0.1.0`                          | 探针输出的版本号                                               |
 | `WEB_ORIGIN`                                          | 否     | `http://localhost:5173`          | CORS 白名单，逗号分隔                                          |
 | `DEPENDENCY_TIMEOUT_MS`                               | 否     | `1500`                           | 探针超时（100–30000）                                          |
@@ -290,6 +292,7 @@ pnpm --filter @fitpulse/api db:bind-demo-users -- --password '<强密码>'
 - **测试工具按生态分流**：API 用 Jest + ts-jest（Nest 官方模板一致），Web 用 Vitest（与 Vite 同源、零配置）。
 - **共享 `configureApp`**：`main.ts` 与 e2e 复用全局前缀、CORS、ValidationPipe、异常过滤器与请求 ID 中间件，防止测试与运行环境漂移。
 - **监听地址可配置**：`API_HOST` 默认 `0.0.0.0`，生产建议 `127.0.0.1`；非法 IP/主机名启动即失败，启动日志以 `server.address()` 打印实际监听地址（端口为 0 或被容器改写时同样准确）。
+- **可信代理由配置控制**：`TRUST_PROXY` 默认 `loopback`，在 `configureApp` 中设置 Express `trust proxy`，使限流键取到真实客户端 IP；只接受 `loopback`/跳数/`false`，`true` 等宽松写法直接拒绝启动，避免伪造 `X-Forwarded-For` 绕过配额。
 - **ESLint 关闭 `consistent-type-imports`（仅 API）**：NestJS 依赖 `emitDecoratorMetadata`，构造函数注入的类必须以值导入，否则 DI 元数据退化为 `Object`。
 - **CI 两个 job**：`quality`（lint/test/build/小程序校验）+ `integration`（起 PG/Redis → 迁移 → 真库 e2e → 启动 API 校验探针），保证 SQL 与探针契约不只在桩环境成立。
 - **格式化**：Prettier 统一风格，`pnpm format:check` 可作为 CI 追加门禁（当前未加入 workflow，避免与既有团队规范冲突）。

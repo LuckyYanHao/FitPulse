@@ -12,6 +12,11 @@ export interface AppConfig {
   port: number;
   /** 监听地址；默认 0.0.0.0，生产建议 127.0.0.1（仅由本机反向代理回源） */
   host: string;
+  /**
+   * Express `trust proxy` 取值：决定 `req.ip` 是否采信 X-Forwarded-For。
+   * 默认 'loopback'（nginx 单跳回源 127.0.0.1），关闭后 IP 配额会退化为全局共享。
+   */
+  trustProxy: string | number | boolean;
   appVersion: string;
   webOrigin: string;
   databaseUrl: string;
@@ -75,6 +80,7 @@ export default (): AppConfig => {
     nodeEnv,
     port: readInt('API_PORT', DEFAULTS.port, { min: 1, max: 65535 }),
     host: readHost(),
+    trustProxy: readTrustProxy(),
     appVersion: process.env.APP_VERSION?.trim() || DEFAULTS.appVersion,
     webOrigin: process.env.WEB_ORIGIN?.trim() || DEFAULTS.webOrigin,
     databaseUrl: readRequired('DATABASE_URL'),
@@ -168,6 +174,31 @@ function readHost(): string {
     throw new Error(`[config] API_HOST 必须是合法的 IP 地址或主机名，当前值: ${raw}`);
   }
   return raw;
+}
+
+/**
+ * trust proxy：决定 `req.ip` 能否采信 `X-Forwarded-For`。
+ * 默认 'loopback' 匹配当前部署（nginx 单跳回源 127.0.0.1:3000），
+ * 既能让限流键取到真实客户端 IP，又不会信任任意外部来源伪造的 XFF。
+ * - false：不信任任何代理，`req.ip` 恒为直连地址（此时 IP 配额会退化为全局共享）；
+ * - 正整数：代理跳数，用于反代来源不是回环的场景（如 nginx 在同宿主网桥容器内）。
+ * 不支持 `true`（信任任意跳数会让客户端伪造成本降为零）。
+ */
+function readTrustProxy(): string | number | boolean {
+  const raw = process.env.TRUST_PROXY?.trim().toLowerCase();
+  if (!raw || raw === 'loopback') {
+    return 'loopback';
+  }
+  if (raw === 'false') {
+    return false;
+  }
+  if (/^[0-9]{1,2}$/.test(raw)) {
+    const hops = Number(raw);
+    if (hops >= 1 && hops <= 10) {
+      return hops;
+    }
+  }
+  throw new Error(`[config] TRUST_PROXY 仅支持 false、loopback 或 1-10 的跳数，当前值: ${raw}`);
 }
 
 /** LLM 专属数值：关闭态容忍非法值（回退默认），启用态严格校验并拒绝启动 */

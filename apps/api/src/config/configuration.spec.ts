@@ -12,6 +12,7 @@ describe('configuration', () => {
     process.env.AUTH_JWT_SECRET = 'unit-test-only-jwt-secret-32chars-min';
     delete process.env.API_PORT;
     delete process.env.API_HOST;
+    delete process.env.TRUST_PROXY;
     delete process.env.DEPENDENCY_TIMEOUT_MS;
     delete process.env.AUTH_MODE;
     delete process.env.AUTH_ACCESS_TOKEN_TTL_SEC;
@@ -42,6 +43,7 @@ describe('configuration', () => {
 
     expect(config.port).toBe(3000);
     expect(config.host).toBe('0.0.0.0');
+    expect(config.trustProxy).toBe('loopback');
     expect(config.dependencyTimeoutMs).toBe(1500);
     expect(config.webOrigin).toBe('http://localhost:5173');
     expect(config.profileEncryptionKeyVersion).toBe(1);
@@ -155,6 +157,29 @@ describe('configuration', () => {
       process.env.API_HOST = invalid;
 
       expect(() => configuration()).toThrow(/API_HOST/);
+    }
+  });
+
+  it('TRUST_PROXY 未配置时默认只信任回环（本机 nginx 单跳回源）', () => {
+    expect(configuration().trustProxy).toBe('loopback');
+  });
+
+  it('TRUST_PROXY 支持 false 与显式跳数', () => {
+    process.env.TRUST_PROXY = 'false';
+    expect(configuration().trustProxy).toBe(false);
+
+    process.env.TRUST_PROXY = '1';
+    expect(configuration().trustProxy).toBe(1);
+
+    process.env.TRUST_PROXY = 'loopback';
+    expect(configuration().trustProxy).toBe('loopback');
+  });
+
+  it('TRUST_PROXY 为 true 或非法值时拒绝启动（避免信任任意外部 XFF）', () => {
+    for (const invalid of ['true', '0', '11', '1.5', '127.0.0.1/8,10.0.0.0/8', 'proxy']) {
+      process.env.TRUST_PROXY = invalid;
+
+      expect(() => configuration()).toThrow(/TRUST_PROXY/);
     }
   });
 
