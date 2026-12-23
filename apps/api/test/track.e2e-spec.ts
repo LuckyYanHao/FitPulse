@@ -270,6 +270,47 @@ describe('训练执行与记录 HTTP 契约 (e2e)', () => {
     );
   });
 
+  it('开始训练前 caution 级加严（RPE 8→6）：409 START_BLOCKED(RISK_REEVALUATED_REGENERATE)，不创建会话（SEC-77）', async () => {
+    const profile = await createProfile(context, USER_ID, {
+      experienceLevel: 'intermediate',
+      consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+    });
+    const plan = await createPlan(context, profile.version as number);
+    const ref = findTrainingSession(plan);
+    expect(
+      (plan.generationMeta as { restrictionSnapshot?: { maxRpe?: number } }).restrictionSnapshot
+        ?.maxRpe,
+    ).toBeGreaterThan(6);
+
+    // 模拟规则收紧/上游数据漂移：健康数据新增代谢病史，旧风险标记为空且元数据过期
+    const stored = context.profiles.profiles.get(profile.id as string);
+    if (!stored) throw new Error('profile not stored');
+    stored.health = {
+      ...stored.health,
+      conditions: [
+        { code: 'diabetes_type2', status: 'active', sinceYear: null, note: null },
+      ],
+    };
+    stored.riskFlags = [];
+    stored.riskEvaluatedAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    stored.updatedAt = new Date(Date.now() - 26 * 3_600_000).toISOString();
+
+    const response = await startSession(context, ref);
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('START_BLOCKED');
+    expect(response.body.error.details).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ reason: 'RISK_REEVALUATED_REGENERATE' }),
+      ]),
+    );
+    expect(context.sessions.sessions.size).toBe(0);
+
+    const refreshed = context.profiles.profiles.get(stored.id);
+    expect((refreshed?.riskFlags ?? []).map((flag) => flag.code)).toContain(
+      'RISK_METABOLIC_CONDITION',
+    );
+  });
+
   it('开始训练：已有进行中会话返回 409 SESSION_IN_PROGRESS 并带会话 ID', async () => {
     const ref = await bootstrapPlan();
     const first = await startSession(context, ref);

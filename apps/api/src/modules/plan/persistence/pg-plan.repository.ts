@@ -70,7 +70,8 @@ export class PgPlanRepository extends PlanRepository {
   ): Promise<GeneratedPlan | null> {
     const result = await this.pool.query<PlanRow>(
       `${SELECT_PAYLOAD}
-        WHERE user_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL
+        WHERE user_id = $1 AND idempotency_key = $2
+          AND status = 'active' AND deleted_at IS NULL
         ORDER BY created_at DESC LIMIT 1`,
       [userId, idempotencyKey],
     );

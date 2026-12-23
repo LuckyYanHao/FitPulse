@@ -52,3 +52,41 @@ export function buildRestrictionSnapshot(constraints: PlanConstraints): Restrict
 export function computeRiskSnapshotDigest(snapshot: RiskSnapshot, secret: string): string {
   return createHmac('sha256', secret).update(stableStringify(snapshot)).digest('hex');
 }
+
+const RESTRICTION_LEVEL_RANK: Record<RestrictionSnapshot['restrictionLevel'], number> = {
+  none: 0,
+  caution: 1,
+  medical_clearance_required: 2,
+};
+
+/**
+ * 当前限制是否比计划生成时更严（N-11）。
+ *
+ * 风险快照摘要包含 `riskEvaluatedAt`，自动重算后即使风险码不变摘要也会变化；
+ * 因此不能仅凭摘要不一致就阻断，必须同时判断限制是否加严，避免正常的 24h 刷新
+ * 让所有旧计划不可执行。任一上限降低、禁令增加或等级提升即视为更严（fail-closed）。
+ */
+export function isRestrictionStricter(
+  current: RestrictionSnapshot,
+  bound: RestrictionSnapshot,
+): boolean {
+  if (
+    RESTRICTION_LEVEL_RANK[current.restrictionLevel] >
+    RESTRICTION_LEVEL_RANK[bound.restrictionLevel]
+  ) {
+    return true;
+  }
+  if (
+    current.maxRpe < bound.maxRpe ||
+    current.maxHrPct < bound.maxHrPct ||
+    current.maxSessionsPerWeek < bound.maxSessionsPerWeek ||
+    current.maxSessionMinutes < bound.maxSessionMinutes ||
+    current.volumeFactor < bound.volumeFactor
+  ) {
+    return true;
+  }
+  if (current.forbiddenTags.some((tag) => !bound.forbiddenTags.includes(tag))) {
+    return true;
+  }
+  return current.requiresMedicalClearance && !bound.requiresMedicalClearance;
+}

@@ -159,3 +159,18 @@ describe('PgPlanRepository 并发唯一索引处理（B-07）', () => {
     await expect(repository.save(buildInput(plan))).rejects.not.toBeInstanceOf(ApiError);
   });
 });
+
+describe('PgPlanRepository 幂等查询（N-15）', () => {
+  it('findByIdempotencyKey 只命中 active 计划，避免回放 superseded 计划', async () => {
+    const query = jest.fn(async () => ({ rows: [] }));
+    const repository = new PgPlanRepository({ query } as unknown as Pool);
+
+    await repository.findByIdempotencyKey(
+      '33333333-3333-4333-8333-333333333333',
+      'idem-key-0001',
+    );
+
+    const sql = (query.mock.calls[0] as unknown as [string])[0];
+    expect(sql).toContain("status = 'active'");
+  });
+});

@@ -1,7 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { ApiError } from '../../common/errors/api-error';
-import type { GeneratedPlan, PlanConstraints } from '../plan/domain/plan.types';
+import type {
+  GeneratedPlan,
+  PlanConstraints,
+  RestrictionSnapshot,
+} from '../plan/domain/plan.types';
 import {
   evaluateConstraints,
   requiresMedicalClearanceForProfile,
@@ -243,12 +247,39 @@ export class TrainingSessionService {
       throw error;
     }
 
+    // N-11：开始训练必须比对计划绑定的风险快照与当前快照，
+    // 否则 caution 级加严（如 RPE 8→6）后旧计划仍可按旧强度执行。
+    let constraints: PlanConstraints | null = null;
+    let currentRiskSnapshotDigest: string | null = null;
+    let currentRestrictionSnapshot: RestrictionSnapshot | null = null;
+    if (profile) {
+      try {
+        constraints = evaluateConstraints(profile, ruleset);
+      } catch {
+        constraints = null;
+      }
+      try {
+        const binding = this.plans.currentRiskBinding(profile, ruleset, constraints);
+        currentRiskSnapshotDigest = binding.riskSnapshotDigest;
+        currentRestrictionSnapshot = binding.restrictionSnapshot;
+      } catch (error) {
+        this.logger.error(
+          `开始训练前风险快照计算失败 userId=${maskId(userId)} planId=${plan.id} reason=${
+            error instanceof Error ? error.message : 'unknown'
+          }`,
+        );
+        throw ApiError.recordingUnavailable('安全校验暂不可用，请稍后重试');
+      }
+    }
+
     const gate = resolveStartGate(plan, {
       profileVersion: profile?.version ?? null,
       rulesetVersion: ruleset.rulesetVersion,
       profileRequiresMedicalClearance: profile
         ? requiresMedicalClearanceForProfile(profile, ruleset)
         : false,
+      currentRiskSnapshotDigest,
+      currentRestrictionSnapshot,
     });
     if (!gate.startAllowed) {
       this.logger.warn(
@@ -297,14 +328,6 @@ export class TrainingSessionService {
     }
 
     const population = buildSafetyPopulation(profile?.riskFlags ?? []);
-    let constraints: PlanConstraints | null = null;
-    try {
-      if (profile) {
-        constraints = evaluateConstraints(profile, ruleset);
-      }
-    } catch {
-      constraints = null;
-    }
 
     let safetyCooldownNotice = false;
     let continuedAfterSafetyStop = false;

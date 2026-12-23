@@ -16,12 +16,14 @@ export type PlanStatus = 'active' | 'superseded';
  * 执行准入阻断码（稳定契约，端侧按码分支，不解析文案）。
  * - MEDICAL_CLEARANCE_REQUIRED：规则等级为需医疗许可，未取得许可不得开始；
  * - PROFILE_CHANGED：计划锁定的画像版本已过期；
- * - RULESET_CHANGED：计划生成时的安全规则集版本已过期。
+ * - RULESET_CHANGED：计划生成时的安全规则集版本已过期；
+ * - RISK_REEVALUATED_REGENERATE：计划绑定的风险快照已过期，且当前限制更严，需重新生成。
  */
 export const START_BLOCK_REASONS = [
   'MEDICAL_CLEARANCE_REQUIRED',
   'PROFILE_CHANGED',
   'RULESET_CHANGED',
+  'RISK_REEVALUATED_REGENERATE',
 ] as const;
 
 export type StartBlockReason = (typeof START_BLOCK_REASONS)[number];

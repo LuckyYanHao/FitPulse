@@ -508,6 +508,40 @@ describe('训练计划 HTTP 契约 (e2e)', () => {
     expect(stale.body.staleNotice).toContain('重新生成');
   });
 
+  it('新鲜画像连续生成两次不写自动重算审计（SEC-76）', async () => {
+    const profile = await createProfile(context);
+    const before = context.profiles.riskEvents.get(profile.id as string) ?? [];
+    const first = await generatePlan(context, profile.version as number);
+    expect(first.status).toBe(201);
+
+    const second = await generatePlan(context, profile.version as number);
+    expect(second.status).toBe(200);
+    expect(second.body.id).toBe(first.body.id);
+
+    const events = context.profiles.riskEvents.get(profile.id as string) ?? [];
+    expect(events.filter((event) => event.source === 'auto_reevaluation')).toHaveLength(0);
+    expect(events).toHaveLength(before.length);
+  });
+
+  it('幂等命中只回放 active 计划：superseded 计划按新请求生成（N-15）', async () => {
+    const profile = await createProfile(context);
+    const first = await generatePlan(context, profile.version as number, {
+      'Idempotency-Key': 'idem-superseded-0001',
+    });
+    expect(first.status).toBe(201);
+
+    const stored = context.plans.plans.get(first.body.id as string);
+    if (!stored) throw new Error('plan not stored');
+    stored.status = 'superseded';
+
+    const second = await generatePlan(context, profile.version as number, {
+      'Idempotency-Key': 'idem-superseded-0001',
+    });
+    expect(second.status).toBe(201);
+    expect(second.body.id).not.toBe(first.body.id);
+    expect(second.body.status).toBe('active');
+  });
+
   it('同输入 30 分钟内复用已有计划，避免重复生成', async () => {
     const profile = await createProfile(context);
     const first = await generatePlan(context, profile.version as number);

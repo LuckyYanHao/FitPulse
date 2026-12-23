@@ -230,7 +230,7 @@
 | IN-03 | 缺少 `dataProcessingVersion` 或存在 S3 数据但缺 `sensitiveProcessingVersion` | 400 `CONSENT_REQUIRED`（复用画像错误码语义） |
 | IN-04 | 年龄 <18 且无 `guardianConsentVersion` | 409 `GUARDIAN_CONSENT_REQUIRED` |
 | IN-05 | 缺 `goal` / `experienceLevel` / `schedule` | 409 `PROFILE_INCOMPLETE`，返回缺失字段路径 |
-| IN-06 | 风险元数据（`riskRulesetVersion`/`riskEvaluatedAt`/`riskDigest`）缺失、超过 24h 或版本漂移 | **v1.6（R-PLAN-003）**：服务端用当前画像 + 当前 rules-v1 自动重算并写回后继续，不要求用户手动 PATCH；重算失败返回 503 `PLAN_GENERATION_UNAVAILABLE`（fail-closed）。`RISK_EVALUATION_MISSING` 仅作规则引擎防御性兜底 |
+| IN-06 | 风险元数据（`riskRulesetVersion`/`riskEvaluatedAt`/`riskDigest`）缺失、超过 24h 或版本漂移 | **v1.6（R-PLAN-003）**：服务端用当前画像 + 当前部署的风险评估实现（`RISK_RULESET_VERSION`）自动重算并写回后继续，不要求用户手动 PATCH；风险码判定阈值只在 `risk-rules.ts`，`rules-v1` 只承载下游约束。重算失败返回 503 `PLAN_GENERATION_UNAVAILABLE`（fail-closed）。`RISK_EVALUATION_MISSING` 仅作规则引擎防御性兜底 |
 | IN-07 | 客户端传入的 `profileVersion` 与当前版本不一致 | 409 `PROFILE_CHANGED`，提示刷新后重试 |
 | IN-08 | 30 分钟内重复请求且参数、画像版本一致 | 返回已有计划（幂等），不重复生成 |
 

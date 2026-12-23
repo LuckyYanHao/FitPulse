@@ -17,7 +17,7 @@ import type { Ruleset } from './ruleset.types';
  * 规则文件任何改动都会导致启动失败，必须先升 rulesetVersion、同步规则用例并更新本 pin。
  */
 export const PINNED_RULESET_SHA256 =
-  '93cf17c2a02a86bdd6107713f74590d5629855c9791837fdbee533011fd30f68';
+  '2606e808677cb6b3e77de699658c45403151e5e9efeb420dc4b9f7df859e0e35';
 
 const RULESET_FILENAME = 'rules-v1.json';
 const SCHEMA_FILENAME = 'rules-v1.schema.json';

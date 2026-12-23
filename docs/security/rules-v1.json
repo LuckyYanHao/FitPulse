@@ -1,8 +1,8 @@
 {
   "rulesetVersion": "rules-v1",
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "status": "draft_for_security_review",
-  "generatedAt": "2026-12-18T00:00:00.000Z",
+  "generatedAt": "2026-12-23T00:00:00.000Z",
   "owner": "安全工程师",
   "sourceReview": "docs/security/R-PLAN-001-安全规则评审.md",
   "sourceContract": "docs/tech/R-PROFILE-001-profile-api.openapi.yaml",
@@ -94,7 +94,8 @@
       "unknown_enum",
       "older_than_hours",
       "before_field",
-      "client_supplied"
+      "client_supplied",
+      "invalid_date"
     ],
     "goalPolicyRank": {
       "normal": 0,
@@ -1920,8 +1921,16 @@
       "id": "FC-16",
       "description": "风险评估时间缺失或非法",
       "when": {
-        "field": "profile.riskEvaluatedAt",
-        "op": "missing"
+        "any": [
+          {
+            "field": "profile.riskEvaluatedAt",
+            "op": "missing"
+          },
+          {
+            "field": "profile.riskEvaluatedAt",
+            "op": "invalid_date"
+          }
+        ]
       },
       "decision": "regenerate",
       "httpStatus": 503,
@@ -1943,7 +1952,7 @@
           "note": "时间非法与缺失同口径处理；重算不可用 503。"
         }
       },
-      "note": "riskEvaluatedAt 存在但不可解析时按同一规则触发重算。"
+      "note": "riskEvaluatedAt 缺失或不可解析时按同一规则触发重算；非法时间不再只靠 recomputePolicy.triggerOn 表达。"
     },
     {
       "id": "FC-17",

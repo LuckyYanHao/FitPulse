@@ -25,7 +25,8 @@ info:
     - v1.3 起同时返回风险元数据 `riskRulesetVersion` / `riskEvaluatedAt` / `riskDigest`：
       计划服务据此判断风险标记是否可消费（版本受控、≤24h、不早于画像更新时间）。
     - R-PLAN-003 起，计划生成与训练开始前若元数据缺失、过期或版本漂移，
-      **服务端自动用当前画像 + 当前 rules-v1 重算并写回**，不再要求用户手动 PATCH 画像；
+      **服务端自动用当前画像 + 当前部署的风险评估实现（`RISK_RULESET_VERSION`）重算并写回**，不再要求用户手动 PATCH 画像；
+      风险码判定阈值只在 `risk-rules.ts`，`rules-v1` 只承载下游约束；
       重算失败（敏感数据不可读/规则引擎异常）仍 fail-closed 返回 503。画像 `version` 不因自动重算递增。
     - `riskDigest` 为画像输入 + 风险码的 HMAC-SHA256，仅用于同输入判定，不可逆、不含明文、可为 null（存量画像）。
 

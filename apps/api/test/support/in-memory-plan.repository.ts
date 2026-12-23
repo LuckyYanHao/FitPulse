@@ -66,6 +66,7 @@ export class InMemoryPlanRepository extends PlanRepository {
       .filter(
         (plan) =>
           this.owners.get(plan.id) === userId &&
+          plan.status === 'active' &&
           this.idempotencyKeys.get(plan.id) === idempotencyKey,
       )
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt));

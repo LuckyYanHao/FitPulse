@@ -26,7 +26,12 @@ import {
 } from './domain/risk-snapshot';
 import { resolveStartGate } from './domain/start-gate';
 import { sanitizeExplanations, validatePlanText } from './domain/text.validator';
-import type { GeneratedPlan, PlanConstraints, PlanGenerationInput } from './domain/plan.types';
+import type {
+  GeneratedPlan,
+  PlanConstraints,
+  PlanGenerationInput,
+  RestrictionSnapshot,
+} from './domain/plan.types';
 import type { Ruleset } from './rules/ruleset.types';
 import { RulesetService } from './rules/ruleset.service';
 import { LlmPlanClient } from './llm/llm-plan.client';
@@ -315,6 +320,24 @@ export class PlanService {
       ruleset.rulesetVersion,
       profile ? requiresMedicalClearanceForProfile(profile, ruleset) : false,
     );
+  }
+
+  /**
+   * 计算当前画像的风险快照绑定（N-11）。
+   *
+   * 训练开始前用该结果与计划 `generationMeta.riskSnapshotDigest` 比对；
+   * 约束求解失败时 `restrictionSnapshot=null`，由 start-gate 按 fail-closed 处理。
+   */
+  currentRiskBinding(
+    profile: Profile,
+    ruleset: Ruleset,
+    constraints: PlanConstraints | null,
+  ): { riskSnapshotDigest: string; restrictionSnapshot: RestrictionSnapshot | null } {
+    const snapshot = buildRiskSnapshot(profile, ruleset.rulesetVersion);
+    return {
+      riskSnapshotDigest: computeRiskSnapshotDigest(snapshot, this.digestSecret()),
+      restrictionSnapshot: constraints ? buildRestrictionSnapshot(constraints) : null,
+    };
   }
 
   /** 叠加执行准入字段（不落库，仅在响应期计算） */

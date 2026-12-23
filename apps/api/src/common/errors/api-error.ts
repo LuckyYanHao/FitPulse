@@ -206,7 +206,9 @@ export class ApiError extends HttpException {
             ? '当前画像需要先取得医疗许可，暂不能开始训练'
             : reason === 'PROFILE_CHANGED'
               ? '画像已更新，请重新生成计划后再开始'
-              : '安全规则已更新，请重新生成计划后再开始',
+              : reason === 'RISK_REEVALUATED_REGENERATE'
+                ? '安全限制已更新，请重新生成计划后再开始'
+                : '安全规则已更新，请重新生成计划后再开始',
         reason,
       }),
     );

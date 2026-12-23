@@ -98,6 +98,7 @@ export interface RuleCondition {
   op?:
     | 'exists'
     | 'missing'
+    | 'invalid_date'
     | 'empty'
     | 'not_empty'
     | 'eq'

@@ -1005,7 +1005,8 @@
         "unknown_enum",
         "older_than_hours",
         "before_field",
-        "client_supplied"
+        "client_supplied",
+        "invalid_date"
       ]
     },
     "minMaxInt": {
@@ -3449,6 +3450,6 @@
     "merge.workedExamples 的期望结果必须与 riskCodeRules 及 context.experienceLevel 对应经验规则的 min 合并一致（示例即断言）",
     "recomputePolicy.currentRiskRulesetVersion 必须等于 riskFlagIntegrity.acceptedRiskRulesetVersions 中的唯一当前实现版本，且 multiVersionWhitelistForbidden=true（H-14 禁止多版本白名单）",
     "recomputePolicy.writeBack.casFields 必须同时包含 version / riskEvaluatedAt / riskDigest（H-15 CAS），且 appendAuditSource=auto_reevaluation",
-    "FC-15/FC-16/FC-17/FC-18/FC-37 必须声明 recompute，且 onFailure.httpStatus=503、errorCodes 覆盖 PLAN_GENERATION_UNAVAILABLE 与 RECORDING_UNAVAILABLE；FC-14 不得因 riskFlags 为空直接拒绝"
+    "FC-15/FC-16（when 必须同时覆盖 missing 与 invalid_date）/FC-17/FC-18/FC-37 必须声明 recompute，且 onFailure.httpStatus=503、errorCodes 覆盖 PLAN_GENERATION_UNAVAILABLE 与 RECORDING_UNAVAILABLE；FC-14 不得因 riskFlags 为空直接拒绝"
   ]
 }
