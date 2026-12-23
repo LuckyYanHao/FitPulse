@@ -369,6 +369,7 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 - `assessRiskFreshness` 的 60s 容差未参数化（M-15），时钟偏移会放大写回与审计量。
 - `refreshRiskMetadata` 未校验画像 `status` 与同意状态（M-19）。
 - `rules-v1.json` 的 `failClosed` FC-14～FC-18 仍把"风险标记缺失/过期/早于画像更新"定义为 409 `RISK_EVALUATION_MISSING`，与本次实现（重算后继续、失败 503）直接冲突；需按 C-15 增加 `riskFlagIntegrity.recomputePolicy` 并改写这 5 条的动作，否则"规则集可被后端直接加载执行"会与代码行为不一致。
+- [R-TRACK-001 安全评审 v1.1](./R-TRACK-001-安全评审.md) §1/§10 假设"画像风险变化 → 重新生成计划后 `startAllowed=false`"；自动重算使风险可在**不重新生成**的情况下于开始前变化，该假设不再总成立。下次 R-TRACK-001 复审需同步 M-14 结论（caution 级加严应阻断开始并要求重新生成）。
 
 
 
