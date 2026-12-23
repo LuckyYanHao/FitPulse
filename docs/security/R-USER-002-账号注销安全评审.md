@@ -4,12 +4,14 @@
 | :--- | :--- |
 | 评审编号 | `SEC-REVIEW-R-USER-002-01` |
 | 评审对象 | 账号注销实现：`feature/R-USER-002-account-deletion @1ef2e5c`（与 `main@1ef2e5c` 同一提交） |
+| 复评对象 | `main@fee8313`（P0 整改，rebase 自 `2f90d4b`；前有 `6e4cee4` 合并本文档、`339a466` 补 Web 注销入口），详见 §9 |
 | 评审范围 | `DELETE /api/v1/auth/me` 链路、`0016_account_erasure` 迁移、`profile_erasure_log` 复用、`IdentityGuard` 放行路径、审计与日志 |
 | 关联输入 | [R-PROFILE-001 画像 PRD](../product/R-PROFILE-001-健康画像建档PRD.md) F-11、[R-TRACK-001 安全评审](./R-TRACK-001-安全评审.md) v1.1、[ADR-001 健康画像持久化与 API 版本化](../tech/ADR-001-健康画像持久化与API版本化.md)、团队规范 §8 安全红线 |
 | 评审人 | 安全工程师 |
-| 评审日期 | 2026-12-23 |
-| 评审结论 | **NO-GO（阻断上线）**：B-01/B-02/B-03/B-04 属"删除不留残留 + 审计不可篡改"红线缺口，必须先修复并复验；修复后可转"有条件 GO" |
-| 验证方式 | 静态审计（全链路逐行）+ 单测/HTTP e2e（348 passed，10 个真库套件因本环境无 PostgreSQL 跳过）+ 用 PGlite 实跑 0001～0016 迁移与关键 SQL 语义（见 §6） |
+| 评审日期 | 2026-12-23（v1.0 初评）；2026-12-23（v1.1 复评） |
+| 文档版本 | **v1.1（复评）**：新增 §9 复评——按 `fee8313` 逐条复验 B-01～B-04 闭环情况、0017 存量库上线风险与剩余项；§1–§8 保留 v1.0 初评基线（含当时的 NO-GO 记录） |
+| 评审结论 | **v1.0 初评：NO-GO（阻断上线）**——B-01/B-02/B-03/B-04 属"删除不留残留 + 审计不可篡改"红线缺口。<br>**v1.1 复评：有条件 GO**——4 项 P0 已在 `fee8313` 闭环（§9.2 逐条证据）；剩余条件为 0017 存量库预检/备份、发布顺序、DEPLOY-USER-001/002 与 CI 真库留档（§9.5） |
+| 验证方式 | 静态审计（全链路逐行）+ 单测/HTTP e2e（v1.0：348 passed；v1.1：349 passed）+ 用 PGlite 实跑 0001～0017 迁移与关键 SQL 语义（§6、§9.3）；真库 e2e 与 SEC-79 演练需 CI 留档 |
 
 > 本文只做评审与修复建议，**不改代码、不改迁移**。所有"必须"均为上线硬门槛，与团队规范 §8 同级。
 
@@ -300,4 +302,88 @@
 
 ---
 
-**结论 / 依据 / 待确认项 / 下一步**：结论为 **NO-GO**；依据为 B-01～B-04 四项红线缺口的代码与 SQL 实测证据（§3、§6）；待确认为 §7 的留存期、法律依据、二次认证与 DB 权限模型；下一步见 §8。
+**结论 / 依据 / 待确认项 / 下一步**（v1.0）：结论为 **NO-GO**；依据为 B-01～B-04 四项红线缺口的代码与 SQL 实测证据（§3、§6）；待确认为 §7 的留存期、法律依据、二次认证与 DB 权限模型；下一步见 §8。
+
+---
+
+## 9. 复评（v1.1，对象 `main@fee8313`）
+
+### 9.1 复评基线
+
+| 项 | 内容 |
+| :--- | :--- |
+| 复评对象 | `main@fee8313`（`fix(user): 闭环账号注销安全复核 4 项 P0（B-01～B-04）`，rebase 自 `2f90d4b`；前置 `6e4cee4` 已合并 v1.0 评审文档，`339a466` 补 Web 注销入口） |
+| 整改记录 | [R-USER-002-账号注销安全整改记录](./R-USER-002-账号注销安全整改记录.md)（`SEC-REVIEW-R-USER-002-02`） |
+| 新增迁移 | `0017_erasure_audit_hardening`（孤儿清理 + 外键 + 审计触发器 + `UNIQUE(user_id)`）；`0016` 仅修改 down 守卫，up 语义未变 |
+| 复评方式 | 逐行复核 + `typecheck/lint` + 单测/HTTP e2e（**349 passed / 50 skipped**，真库套件本环境无 PostgreSQL）+ PGlite 实跑 `0001～0017` 与关键 SQL 语义、`0016` down 守卫、`0017` 脏数据中止与重跑（§9.3） |
+
+### 9.2 B-01～B-04 闭环判定
+
+| 编号 | 判定 | 代码/迁移证据 | 行为证据 | 残留 |
+| :--- | :--- | :--- | :--- | :--- |
+| **B-01** 软删画像残留 | **闭环** | 账号侧：[pg-auth.repository.ts#L230-L238](file:///workspace/FitPulse-2a7u94fk/apps/api/src/modules/auth/persistence/pg-auth.repository.ts#L230-L238) 按 `user_id` 取全部画像（**无 `deleted_at` 过滤**）、[#L247-L268](file:///workspace/FitPulse-2a7u94fk/apps/api/src/modules/auth/persistence/pg-auth.repository.ts#L247-L268) 用 `= ANY($1::uuid[])` 聚合计数、`deleted.profiles = profileIds.length`、[#L293-L295](file:///workspace/FitPulse-2a7u94fk/apps/api/src/modules/auth/persistence/pg-auth.repository.ts#L293-L295) `DELETE FROM profiles WHERE user_id = $1`；画像侧同构：[pg-profile.repository.ts#L426-L431](file:///workspace/FitPulse-2a7u94fk/apps/api/src/modules/profile/persistence/pg-profile.repository.ts#L426-L431)、[#L501-L510](file:///workspace/FitPulse-2a7u94fk/apps/api/src/modules/profile/persistence/pg-profile.repository.ts#L501-L510) | 真库用例 [account-erasure.db.e2e-spec.ts#L355-L376](file:///workspace/FitPulse-2a7u94fk/apps/api/test/account-erasure.db.e2e-spec.ts#L355-L376)（软删 + 有效两条 → `profiles:2`、残留 0）、[profile-erasure.db.e2e-spec.ts#L306-L331](file:///workspace/FitPulse-2a7u94fk/apps/api/test/profile-erasure.db.e2e-spec.ts#L306-L331)；PGlite 复刻同一 SQL 语义，软删画像与派生的计划/会话均被删除 | 计数取「删除前 SELECT 到的行数」；极端并发下若此刻有新建画像插入，`DELETE ... WHERE user_id` 仍会删掉它，但计数可能少 1（且随后 `DELETE FROM users` 会级联兜底）。仅影响回执数字，不影响删除完整性（P3） |
+| **B-02** 缺外键 / TOCTOU | **闭环**（`0017` 应用后） | [0017_erasure_audit_hardening.sql#L19-L30](file:///workspace/FitPulse-2a7u94fk/apps/api/db/migrations/0017_erasure_audit_hardening.sql#L19-L30) 清理孤儿 → [#L33-L41](file:///workspace/FitPulse-2a7u94fk/apps/api/db/migrations/0017_erasure_audit_hardening.sql#L33-L41) `profiles_user_fk ... ON DELETE CASCADE` → [#L44-L45](file:///workspace/FitPulse-2a7u94fk/apps/api/db/migrations/0017_erasure_audit_hardening.sql#L44-L45) 补 `profiles_user_id_idx`（0001 的部分唯一索引无法支撑级联查找） | PGlite：`confdeltype='c'`；注销后 `INSERT profiles` 被 `profiles_user_fk` 拒绝（23503）；真库用例 [account-erasure.db.e2e-spec.ts#L378-L405](file:///workspace/FitPulse-2a7u94fk/apps/api/test/account-erasure.db.e2e-spec.ts#L378-L405) | TOCTOU 在库层被封死：外键插入会对父行取 `FOR KEY SHARE`，与注销事务开头的 `SELECT ... FOR UPDATE`（[pg-auth.repository.ts#L176-L179](file:///workspace/FitPulse-2a7u94fk/apps/api/src/modules/auth/persistence/pg-auth.repository.ts#L176-L179)）互斥——先于注销的写入会让注销等待并在新快照中补删，晚于注销的写入则因父行消失被 23503 拒绝。**依赖 `0017` 已应用**；`0017` 回滚后该窗口重新打开（见 §9.6） |
+| **B-03** 审计不可篡改 | **闭环（DB 层）** | `profile_erasure_log` append-only：[0017#L76-L86](file:///workspace/FitPulse-2a7u94fk/apps/api/db/migrations/0017_erasure_audit_hardening.sql#L76-L86)；两表 `BEFORE TRUNCATE ... FOR EACH STATEMENT`：[#L89-L104](file:///workspace/FitPulse-2a7u94fk/apps/api/db/migrations/0017_erasure_audit_hardening.sql#L89-L104) | PGlite 逐一实测：`account/profile` 两表的 `UPDATE`/`DELETE` 全部被拒（append-only），`TRUNCATE account_erasure_log`、`TRUNCATE profile_erasure_log`、`TRUNCATE 两表` 全部被拒；真库断言见 [account-erasure.db.e2e-spec.ts#L340-L352](file:///workspace/FitPulse-2a7u94fk/apps/api/test/account-erasure.db.e2e-spec.ts#L340-L352)、[profile-erasure.db.e2e-spec.ts#L333-L348](file:///workspace/FitPulse-2a7u94fk/apps/api/test/profile-erasure.db.e2e-spec.ts#L333-L348) | 仍为"防误操作"级：应用角色即表 owner，可 `DISABLE TRIGGER`/`DROP TRIGGER`（§3 B-12）。已登记 `DEPLOY-USER-001` 作为上线前置（§9.5） |
+| **B-04** 回滚销毁审计 | **闭环** | [0016_account_erasure.down.sql#L14-L29](file:///workspace/FitPulse-2a7u94fk/apps/api/db/migrations/0016_account_erasure.down.sql#L14-L29) 有数据即 `RAISE EXCEPTION`，空表才 `DROP`；`0017` down 保留审计行（[0017 down#L9-L21](file:///workspace/FitPulse-2a7u94fk/apps/api/db/migrations/0017_erasure_audit_hardening.down.sql#L9-L21)） | PGlite：有 1 条审计时 down 抛 `拒绝回滚 0016…` 且表仍在；归档清空后 down 成功删表。SEC-79 覆盖 0017 down → 0016 被拒 → 归档清空 → 0015/0014 → 重新 up：[migration-rollback.db.e2e-spec.ts#L130-L222](file:///workspace/FitPulse-2a7u94fk/apps/api/test/migration-rollback.db.e2e-spec.ts#L130-L222) | down 脚本按"先 0017 后 0016"排序依赖，已在脚本注释声明（[0016 down#L11-L12](file:///workspace/FitPulse-2a7u94fk/apps/api/db/migrations/0016_account_erasure.down.sql#L11-L12)）；`0017` 回滚后到 `0016` 回滚前，审计表短暂失去触发器保护（owner 级操作面，P3） |
+
+> 结论：**v1.0 的 4 项 P0 均已闭环**，且每项都有代码/迁移 + 可执行断言 + 本次 SQL 实测三重证据，不是"注释承诺"。
+
+### 9.3 本次实测输出（PGlite，可复现）
+
+```
+[A] 0017 应用成功
+[A] profiles_user_fk ON DELETE = c (c= CASCADE)
+[A] OK 幽灵画像被拒 => violates foreign key constraint "profiles_user_fk"
+[A] OK account/profile 各 UPDATE、DELETE 被拒 (append-only)
+[A] OK account TRUNCATE / profile TRUNCATE / 两表 TRUNCATE 被拒 (truncate)
+[A] OK 0016 down 拒绝 => 拒绝回滚 0016：account_erasure_log 仍有 1 条注销审计…
+[A] 拒绝后表仍在 = true；清空后 0016 down 成功，表已删 = true
+[B] OK 0017 因重复 user_id 中止 => [0017] …存在 1 个 user_id 有多条注销审计…
+[B] 中止后孤儿画像仍在 = true（事务回滚，未误删）；外键已加 = false
+[B] 重跑后孤儿画像已清理 = true；正常画像保留 = true
+```
+
+补充：`0017` 的孤儿清理与后续步骤在**同一迁移事务**内，任一后续步骤失败（如重复 `user_id`）会整体回滚，**不会出现"孤儿删了、外键没加上"的半套结构**（实测 B 组）。
+
+### 9.4 0017 在存量库的上线风险与预检/处置
+
+`0017` 是本次唯一"会物理删除存量数据"的迁移，风险必须前置拦截。
+
+| 风险 | 机制 | 后果 | 预检（迁移前必跑，留档） | 处置 |
+| :--- | :--- | :--- | :--- | :--- |
+| **R1 孤儿画像被物理删除** | [0017#L19-L30](file:///workspace/FitPulse-2a7u94fk/apps/api/db/migrations/0017_erasure_audit_hardening.sql#L19-L30) `DELETE FROM profiles WHERE NOT EXISTS (SELECT 1 FROM users ...)`，并级联删除 plans/sessions/set_logs/safety_events/risk_*/access_log | 健康数据不可恢复（`0017` down 明确不恢复）；若因 `users` 行丢失而误判为孤儿，等于用迁移销毁真实用户数据 | `SELECT count(*) FROM profiles p WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id=p.user_id);`<br>`SELECT p.user_id, count(*) profiles, min(p.created_at) FROM profiles p WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id=p.user_id) GROUP BY 1;`<br>`SELECT count(*) FROM plans pl JOIN profiles p ON p.id=pl.profile_id WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id=p.user_id);` | ① 预期为 0 才可直接迁移；② 非 0 时先 `pg_dump -t profiles`（或 `COPY ... TO`）备份，并逐条确认来源：0013 前的历史数据 → 按删除流程审批；真实用户丢了 `users` 行 → **补建 `users` 占位行**（`status='disabled'`、占位 argon2id、唯一占位邮箱）后再迁移，避免被当孤儿删除；③ 建议把 `0017` 的清理改为"存在孤儿即 `RAISE EXCEPTION`"，清理作为独立、显式、带备份的手工步骤（fail-closed 更符合安全默认） |
+| **R2 重复 `account_erasure_log.user_id` 中止迁移** | [#L51-L66](file:///workspace/FitPulse-2a7u94fk/apps/api/db/migrations/0017_erasure_audit_hardening.sql#L51-L66) 先检测后建 `UNIQUE(user_id)` | 迁移整体失败（含 R1 的清理回滚）→ 发布被阻塞；append-only 表无法自动去重 | `SELECT user_id, count(*), min(created_at), max(created_at) FROM account_erasure_log GROUP BY user_id HAVING count(*)>1;` | 人工核对：保留最早/最完整一条，其余先归档到独立留存库（记录行数与校验和），再按授权流程 `DISABLE TRIGGER` 后删除重复行，最后重跑 `db:migrate`。当前代码路径（advisory lock + 单事务 + 回执回放）基本不会产生重复，属"存量/手工操作"风险 |
+| **R3 加外键/建索引的锁与耗时** | `ALTER TABLE ... ADD CONSTRAINT` 全表校验 + `SHARE ROW EXCLUSIVE` 锁；`CREATE INDEX` 阻塞写 | 大表时写入停顿 | `SELECT count(*) FROM profiles;` `SELECT pg_size_pretty(pg_total_relation_size('profiles'));` | MVP 规模可直接执行，放低峰窗口；若 `profiles` 较大，改为 `ADD CONSTRAINT ... NOT VALID` + 迁移后 `VALIDATE CONSTRAINT`，索引改用 `CREATE INDEX CONCURRENTLY`（需独立脚本，不能进迁移事务） |
+| **R4 开发/CI 种子与 `0017` 冲突** | [0001_dev_profile.sql#L21-L23](file:///workspace/FitPulse-2a7u94fk/apps/api/db/seeds/0001_dev_profile.sql#L21-L23) 用固定 `user_id=2222…` 且**不建 `users` 行** | ① 先 seed 后迁移：演示画像被当孤儿删掉；② 先迁移后 seed：`db:seed` 直接 23503 失败。PGlite 实测两种均复现 | `README` 的 `db:migrate` → `db:seed` 顺序（[README#L78-L80](file:///workspace/FitPulse-2a7u94fk/README.md#L78-L80)）已失效 | 在 seed 前先写 `users` 行（或先跑 `db:bind-demo-users`，其 [bind-demo-accounts.mjs#L112](file:///workspace/FitPulse-2a7u94fk/apps/api/scripts/bind-demo-accounts.mjs#L112) 会建账号），并更新 README。**仅影响开发/CI，不阻断上线**（CI 不跑 `db:seed`） |
+| **R5 README 迁移数量过期** | [README#L115](file:///workspace/FitPulse-2a7u94fk/README.md#L115) 仍写"16 个迁移（0001–0016）" | 运维按文档核对会漏 0017 | — | 改为 17 个（0001–0017） |
+
+**上线执行顺序**：预检（R1/R2）→ 备份 `profiles`（R1 非 0 时）→ `db:migrate`（0014→0015→0016→0017）→ `db:status` 全 applied → 发版 → 灰度验证（注销一次 + 审计只读）。回滚顺序：先回滚应用 → 再 `0017` down →（需归档）`0016` down。
+
+### 9.5 剩余项与条件
+
+| 编号 | 剩余项 | 等级 | 说明 / 验收 |
+| :--- | :--- | :--- | :--- |
+| `DEPLOY-USER-001` | 应用/迁移 DB 角色分离 | 中高（上线前置） | 已登记（整改记录 §3.1）。应用角色对两审计表仅 `INSERT`/`SELECT`，无 DDL/`DISABLE TRIGGER`；迁移用独立角色。**未落实前，B-03 的"不可篡改"仅为防误操作级** |
+| `DEPLOY-USER-002` | 注销审计归档链路 | 中 | 0016 down 现在要求"先归档"，必须有可执行的归档脚本 + 校验输出，否则回滚路径不可用 |
+| `R-USER-002-FU-01` | 注销前密码重认证 | 中（B-05 未闭环） | 已登记为后续项；当前仅凭 access token 即可不可逆注销，需产品/法务书面接受或排期 |
+| 复评-N-01 | 0017 孤儿清理应 fail-closed | 中 | 见 §9.4 R1：建议 `RAISE EXCEPTION` + 独立清理，避免"迁移默认删数据" |
+| 复评-N-02 | 开发种子/README 与 0017 对齐 | 低（CI 不受影响） | 见 §9.4 R4/R5 |
+| 复评-N-03 | 注销 IP 配额取 `req.ip` 但未设 `trust proxy` | 低中 | [auth.service.ts#L205-L207](file:///workspace/FitPulse-2a7u94fk/apps/api/src/modules/auth/auth.service.ts#L205-L207) + [app.setup.ts#L23-L26](file:///workspace/FitPulse-2a7u94fk/apps/api/src/app.setup.ts#L23-L26)：反向代理后所有用户共享同一 IP 键，20 次/10 分钟可被单点耗尽，导致他人注销被 429。建议仅保留账号键，或配置可信代理链后再启用 IP 键 |
+| 复评-N-04 | 小程序端仍无注销入口 | 低中 | `339a466` 已补 Web（[AccountErasureCard.tsx](file:///workspace/FitPulse-2a7u94fk/apps/web/src/profile/AccountErasureCard.tsx)），`apps/mini` 无对应调用；B-06 仅 Web 侧闭环，上架小程序前需补齐 |
+| 复评-N-05 | v1.0 的 B-09/B-10/B-11/B-13/B-14 | 低 | `@AllowErasedAccount` 仍跳过 `disabled` 校验；旧 token 失效依赖每请求查 `users`；日志掩码两处不一致；`ERASURE_SCOPE` 仍缺 `profile_risk_events`；`alreadyErased` 无审计时语义仍模糊。均不阻断，排入后续迭代 |
+
+**复评结论：有条件 GO。** 条件全部为"发布/部署动作 + 低危遗留"，无代码级 P0 残留：
+
+1. 0017 上线前完成 R1/R2 预检并留档；R1 非 0 时先备份并按 §9.4 处置（**必须**）。
+2. 发布顺序：迁移（含 0017）先于发版；`db:status` 全 applied（**必须**）。
+3. CI 留档：`RUN_DB_TESTS=1 … test:db` 与 `RUN_ROLLBACK_DRILL=1 … migration-rollback` 两套真库证据（**必须**，本次环境无 PostgreSQL 未执行）。
+4. `DEPLOY-USER-001`（角色分离）在生产对外前落实；`DEPLOY-USER-002`、`R-USER-002-FU-01`、N-01～N-04 排期闭环。
+
+### 9.6 复评签署
+
+| 项 | 内容 |
+| :--- | :--- |
+| 复评结论 | **有条件 GO**（v1.0 的 NO-GO 解除） |
+| 解除依据 | B-01/B-02/B-03/B-04 逐条闭环（§9.2），并有 §9.3 的 SQL 实测与单测/HTTP e2e `349 passed` 支撑 |
+| 放行边界 | 允许合并与提测；**生产发布**受 §9.5 的 4 项条件约束，任一未闭环不得对公网开放注销接口 |
+| 下次复审 | `DEPLOY-USER-001` 落地后复审 B-03 的权限模型；`R-USER-002-FU-01` 落地后复审 B-05 |
