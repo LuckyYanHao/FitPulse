@@ -22,6 +22,31 @@ export const AUTH_ERROR_CODES = [
 export type AuthApiErrorCode = (typeof AUTH_ERROR_CODES)[number];
 export type AuthErrorCode = AuthApiErrorCode | 'NETWORK_ERROR' | 'TIMEOUT' | 'UNKNOWN_ERROR';
 
+/** 账号注销回执（R-USER-002）：只含删除范围与计数，不含邮箱、密码或任何健康字段值 */
+export interface AccountErasureReceipt {
+  /** 账号从未存在且无历史回执时为 null */
+  receiptId: string | null;
+  userId: string;
+  /** 被删除的画像 ID；账号从未建档时为 null */
+  profileId: string | null;
+  /** 本次是否实际执行了删除 */
+  erased: boolean;
+  /** 幂等重放：账号此前已注销，本次未再次删除 */
+  alreadyErased: boolean;
+  requestedAt: string;
+  completedAt: string;
+  scope: string[];
+  deleted: {
+    users: number;
+    profiles: number;
+    plans: number;
+    workoutSessions: number;
+    workoutSetLogs: number;
+    workoutSafetyEvents: number;
+    refreshTokens: number;
+  };
+}
+
 export class AuthApiError extends Error {
   readonly code: AuthErrorCode;
   readonly status: number;
@@ -124,6 +149,23 @@ export async function logout(refreshToken: string): Promise<void> {
 export async function fetchCurrentUser(): Promise<AuthUser> {
   try {
     return await apiRequest<AuthUser>('/api/v1/auth/me', {
+      requestIdPrefix: 'web-auth',
+    });
+  } catch (error) {
+    throw toAuthApiError(error);
+  }
+}
+
+/**
+ * 注销账号（R-USER-002）：级联删除画像/计划/训练数据并吊销令牌。
+ * 幂等：重复调用返回同一回执（`erased=false`、`alreadyErased=true`），端侧可按成功处理。
+ */
+export async function eraseMyAccount(): Promise<AccountErasureReceipt> {
+  try {
+    return await apiRequest<AccountErasureReceipt>('/api/v1/auth/me', {
+      method: 'DELETE',
+      // 级联删除可能比普通查询慢，放宽超时；超时后重试仍由服务端幂等回执兜底
+      timeoutMs: 15_000,
       requestIdPrefix: 'web-auth',
     });
   } catch (error) {

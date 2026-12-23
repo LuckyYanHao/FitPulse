@@ -5,6 +5,7 @@ import { setFlash } from '../lib/flash';
 import { formatDateTime } from '../lib/format';
 import { clearUserId, loadUserId, persistUserId } from '../lib/identity';
 import { clearStoredSessionId } from '../track/session-storage';
+import { AccountErasureCard } from './AccountErasureCard';
 import { DataDeletionCard } from './DataDeletionCard';
 import { ProfileForm } from './ProfileForm';
 import { ProfileSummary } from './ProfileSummary';
@@ -406,6 +407,9 @@ export function ProfilePage() {
       {mode === 'view' && profile ? (
         <DataDeletionCard userId={userId} onErased={handleErased} />
       ) : null}
+
+      {/* 账号注销不依赖画像：查看态与尚未建档时都可达；编辑态隐藏，避免与保存操作混淆 */}
+      {mode === 'view' || mode === 'create' ? <AccountErasureCard /> : null}
 
       {riskFlags ? (
         <RiskNoticeDialog flags={riskFlags} onAcknowledge={() => setRiskFlags(null)} />
