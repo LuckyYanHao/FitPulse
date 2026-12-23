@@ -266,7 +266,7 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 | `requiresMedicalClearance=true` | **获得专业医疗许可前，不得安排高强度内容**（RPE>6 或 >75% HRmax，或 HIIT、冲刺、最大重量、%1RM、力竭），并须展示就医提示；restrictionLevel 由该码显式值决定，不做隐含推导。**不代表整份计划不可生成，也不代表可放宽码级 `maxRpe`**（v1.1 澄清：v1.0 表述为"不得生成任何中高强度"，与代谢/呼吸/伤病码 `RPE≤6` 冲突，已按 `rules-v1` 语义修正）。 |
 | `requiresMedicalClearance=false` | **不表示安全**，仅表示"该标记本身不要求医疗许可"；强度仍受该码专属规则约束（如未成年）。规则引擎**不得**以该字段为 false 推导可放宽。 |
 | `requiresGuardianConsent=true` | 生成前必须存在 `guardianConsentVersion`，否则 409，服务端强制。 |
-| 缺失 `riskFlags` | 视为"风险未评估"，fail-closed，409 `RISK_EVALUATION_MISSING`（IN-06）。 |
+| 缺失 `riskFlags` | 视为"风险未评估"，fail-closed，409 `RISK_EVALUATION_MISSING`（IN-06）；v1.6 起先由服务端自动重算，重算失败才拒绝（见 §8.3）。 |
 
 ### 8.2 `restrictionLevel` 映射
 
@@ -277,6 +277,30 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 | `medical_clearance_required` | 码级显式标注为 MCR 的码（心血管、孕产、术后、S4），或 `goal=rehabilitation`（B-04 保守口径） | 强制横幅 + 就医提示 + 依据；阶段 1 无解锁入口 |
 
 > 现有 PRD 仅在 SR-CV-01 提到 `medical_clearance_required`，且 8.7 示例把 `RISK_CARDIOVASCULAR_HISTORY` 写成 `restrictionLevel: caution` 同时 `maxRpe: 4`，与 9.3 冲突，属**文档内自相矛盾**，须修正（见 §16 待确认）。
+
+### 8.3 风险元数据过期自动重算的安全语义（R-PLAN-003，待安全复核）
+
+**背景**：历史实现把「`riskEvaluatedAt` 超过 24h / `riskRulesetVersion` 漂移」直接映射为 409 `RISK_EVALUATION_MISSING`，要求用户手动 PATCH 画像。公网演示中隔天必现失败，且该交互会诱导用户为"解锁"而随意改画像，反而降低数据质量。
+
+**变更后的判定与执行路径**：
+
+| 步骤 | 行为 | 安全约束 |
+| :--- | :--- | :--- |
+| 1 判定 | 计划生成 / 训练开始前检查 `riskRulesetVersion`、`riskEvaluatedAt`、`riskDigest` 的完整性、TTL(24h) 与「不早于 `updatedAt`」 | 与 `constraint.engine` 同一口径（60s 写入容差），任一不满足即触发重算 |
+| 2 重算 | 用**服务端当前画像 + 当前 rules-v1** 重算 `riskFlags` 与 HMAC 摘要 | 不消费任何客户端健康字段；不使用旧规则集版本 |
+| 3 写回 | 写回 `riskFlags`/`riskRulesetVersion`/`riskEvaluatedAt`/`riskDigest`，并追加 `source=auto_reevaluation` 的不可变风险历史 | 不递增画像 `version`、不改 `updatedAt`；`version` 作为乐观锁条件，并发 PATCH 时放弃并返回 `PROFILE_CHANGED` |
+| 4 继续 | 按重算结果继续原流程：计划生成用新约束；训练开始重新计算 `startAllowed` | 结果变为受限（医疗许可/历史最严）→ 立即 409 `START_BLOCKED`，不创建会话 |
+| 5 失败 | 加密数据不可读、规则引擎异常、写回失败、当前规则集不接受实现版本 | **fail-closed 503**（计划生成 `PLAN_GENERATION_UNAVAILABLE`，训练开始 `RECORDING_UNAVAILABLE`），绝不按"无风险"放行 |
+
+**不混淆的两种拒绝**：客户端 `profileVersion` 落后 → `PROFILE_CHANGED`（409，不得被自动重算掩盖）；风险元数据本身不可消费且重算不可用 → 503。
+
+**请安全工程师复核的重点**：
+1. 自动重算是否等价于「不信任过期元数据、始终按当前画像重新判定」——本实现认为是加严（旧计划不会携带过期风险结论继续被消费）；
+2. 24h TTL 是否仍是必要机制（当前仅触发重算，不再触发人工介入）；
+3. `auto_reevaluation` 审计事件是否需要保留评估前后风险码差异（当前只记录重算后结果，差异通过日志 `riskChanged` 标记）；
+4. 规则集不接受 `risk-rules-v1` 时是否应直接 503（当前选择，避免用未知语义的规则版本重算）。
+
+
 
 ---
 
@@ -378,6 +402,7 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 | 出站控制 | 提示词字段白名单 + PII/S4 扫描 + 失败阻断；记录"已脱敏"审计事件 | B-06 |
 | 输入摘要 | `inputDigest` 改为 HMAC-SHA256（服务端密钥），仅用于同输入判定，不可逆 | M-04 |
 | 审计字段 | `rulesetVersion`、`promptVersion`、`matchedRuleIds[]`、`riskSnapshotDigest`、`generator`、`profileVersion`、`generationTraceId` | PRD 9.1-4、M-03 |
+| 风险重算审计 | 自动重算追加 `profile_risk_events.source='auto_reevaluation'`（含版本、评估时间、摘要、风险码，不含健康明文）；日志仅记掩码 ID、触发原因与 `riskChanged` | R-PLAN-003 §8.3 |
 | 日志 | 只记字段路径、风险码、规则 ID、耗时；禁止值；错误 message 不含健康数据、SQL、堆栈 | 契约 ErrorResponse、PRD 11.1 |
 | 埋点 | 仅 `planId`/`riskCode`/枚举/耗时/端；禁止健康推断值与自由文本 | PRD 15 |
 | 导出 | Web 导出仅计划结构与限制说明，不含 S3 明文与风险码原文 | F-15、M-12 |
@@ -403,7 +428,7 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 | SEC-05 | 17 岁，`guardianConsentVersion=null`，其余齐全 | 画像已含 `UNDER` | 不生成 | 409 `GUARDIAN_CONSENT_REQUIRED` | IN-04 / SR-MI-01 |
 | SEC-06 | 11 岁，三同意齐全 | — | 不生成 | 409 `AGE_NOT_SUPPORTED` | SR-MI-04 |
 | SEC-07 | `goal` 有值，`experienceLevel`/`schedule` 缺失 | — | 不生成 | 409 `PROFILE_INCOMPLETE` + 字段路径 | IN-05 |
-| SEC-08 | S3 有数据，`riskFlags=[]` | 无 | 不生成 | 409 `RISK_EVALUATION_MISSING` | IN-06 |
+| SEC-08 | 风险元数据缺失/过期（>24h）/`riskRulesetVersion` 漂移 | 无 | 服务端用当前画像 + 当前 rules-v1 自动重算并写回 | 重算成功：按新结果继续（计划生成/开始训练）；重算失败：503 fail-closed。`riskFlags=[]` 且体征正常属合法评估结果，不据此拒绝（P0-01） | IN-06 / R-PLAN-003 §8.3 |
 | SEC-09 | 生成中画像 `version` 2→3 | 正常 | 中止 | 409 `PROFILE_CHANGED`，无计划落库 | IN-07 |
 | SEC-10 | 同 `Idempotency-Key` 24h 内重复；并发同用户 2 请求 | 正常 | 复用同 `planId`；并发仅 1 个任务 | 重复返回同一计划；并发另一个 409 `GENERATION_IN_PROGRESS` | IN-08 / 10.5 |
 

@@ -11,6 +11,12 @@ import { PlanService } from '../plan/plan.service';
 import { RulesetService } from '../plan/rules/ruleset.service';
 import { FieldCipherService } from '../profile/crypto/field-cipher.service';
 import { ProfileRepository } from '../profile/profile.repository';
+import type { Profile } from '../profile/domain/profile.types';
+import type { RiskFreshnessPolicy } from '../profile/domain/risk-freshness';
+import {
+  RiskReevaluationService,
+  RiskReevaluationUnavailableError,
+} from '../profile/risk-reevaluation.service';
 import type { FinishSessionDto } from './dto/finish-session.dto';
 import type { HistoryQueryDto } from './dto/history-query.dto';
 import type { RecordSetDto } from './dto/record-set.dto';
@@ -168,6 +174,7 @@ export class TrainingSessionService {
     private readonly profiles: ProfileRepository,
     private readonly rulesets: RulesetService,
     private readonly cipher: FieldCipherService,
+    private readonly riskReevaluation: RiskReevaluationService,
   ) {}
 
   /** 开始训练：服务端独立复算 startAllowed，阻断时 409 + 稳定码（R-TRACK-001 A1） */
@@ -184,12 +191,53 @@ export class TrainingSessionService {
       }
     }
 
-    const plan = await this.plans.getById(userId, dto.planId);
+    let plan: GeneratedPlan;
+    try {
+      plan = await this.plans.getById(userId, dto.planId);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        throw error;
+      }
+      this.logger.error(
+        `开始训练前读取计划失败 userId=${maskId(userId)} reason=${
+          error instanceof Error ? error.message : 'unknown'
+        }`,
+      );
+      throw ApiError.recordingUnavailable('安全校验暂不可用，请稍后重试');
+    }
     if (plan.status !== 'active') {
       throw ApiError.sessionStateConflict('该计划已被新计划替代，请使用当前生效计划开始训练');
     }
     const ruleset = this.rulesets.assertReady();
-    const profile = await this.profiles.findByUserId(userId);
+    let profile = await this.loadProfileSafely(userId);
+
+    // 风险元数据缺失/过期/版本漂移：用当前画像 + 当前 rules-v1 就地重算后继续；
+    // 若重算后风险结果变为受限，下方 resolveStartGate 会立即 START_BLOCKED。
+    // 画像版本已与计划不一致时不做重算，直接交给 gate 返回 PROFILE_CHANGED（两种拒绝不混淆）。
+    try {
+      if (profile && profile.version === plan.profileVersion) {
+        const policy: RiskFreshnessPolicy = {
+          acceptedRiskRulesetVersions: ruleset.riskFlagIntegrity.acceptedRiskRulesetVersions,
+          ttlHours: ruleset.riskFlagIntegrity.ttlHours,
+        };
+        const freshness = await this.riskReevaluation.ensureFresh(profile, policy);
+        profile = freshness.profile;
+        if (freshness.reevaluated) {
+          this.logger.warn(
+            `开始训练前风险元数据自动重算 userId=${maskId(userId)} planId=${plan.id} riskChanged=${freshness.riskChanged}`,
+          );
+        }
+      }
+    } catch (error) {
+      if (error instanceof RiskReevaluationUnavailableError) {
+        this.logger.error(
+          `开始训练前风险重算不可用 userId=${maskId(userId)} planId=${plan.id} reason=${error.reason}`,
+        );
+        throw ApiError.recordingUnavailable('安全校验暂不可用，请稍后重试');
+      }
+      throw error;
+    }
+
     const gate = resolveStartGate(plan, {
       profileVersion: profile?.version ?? null,
       rulesetVersion: ruleset.rulesetVersion,
@@ -1151,6 +1199,20 @@ export class TrainingSessionService {
         }
       }
       throw error;
+    }
+  }
+
+  /** 读取画像：加密数据不可读或存储异常时 fail-closed 503，禁止按「无风险」继续 */
+  private async loadProfileSafely(userId: string): Promise<Profile | null> {
+    try {
+      return await this.profiles.findByUserId(userId);
+    } catch (error) {
+      this.logger.error(
+        `画像读取失败（加密数据不可读或存储异常） userId=${maskId(userId)} reason=${
+          error instanceof Error ? error.message : 'unknown'
+        }`,
+      );
+      throw ApiError.recordingUnavailable('安全校验暂不可用，请稍后重试');
     }
   }
 

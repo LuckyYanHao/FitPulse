@@ -230,7 +230,7 @@
 | IN-03 | 缺少 `dataProcessingVersion` 或存在 S3 数据但缺 `sensitiveProcessingVersion` | 400 `CONSENT_REQUIRED`（复用画像错误码语义） |
 | IN-04 | 年龄 <18 且无 `guardianConsentVersion` | 409 `GUARDIAN_CONSENT_REQUIRED` |
 | IN-05 | 缺 `goal` / `experienceLevel` / `schedule` | 409 `PROFILE_INCOMPLETE`，返回缺失字段路径 |
-| IN-06 | `riskFlags` 未计算（空数组且画像有 S3 数据） | 409 `RISK_EVALUATION_MISSING`（fail-closed，不按"无风险"处理） |
+| IN-06 | 风险元数据（`riskRulesetVersion`/`riskEvaluatedAt`/`riskDigest`）缺失、超过 24h 或版本漂移 | **v1.6（R-PLAN-003）**：服务端用当前画像 + 当前 rules-v1 自动重算并写回后继续，不要求用户手动 PATCH；重算失败返回 503 `PLAN_GENERATION_UNAVAILABLE`（fail-closed）。`RISK_EVALUATION_MISSING` 仅作规则引擎防御性兜底 |
 | IN-07 | 客户端传入的 `profileVersion` 与当前版本不一致 | 409 `PROFILE_CHANGED`，提示刷新后重试 |
 | IN-08 | 30 分钟内重复请求且参数、画像版本一致 | 返回已有计划（幂等），不重复生成 |
 
@@ -630,12 +630,12 @@ flowchart TD
 | 409 | `PROFILE_INCOMPLETE` | 缺目标/经验/频次/时长 | "画像信息不完整，请补全后再生成" | 去补全（返回缺失字段路径） |
 | 409 | `GUARDIAN_CONSENT_REQUIRED` | 未成年无监护人同意 | "未满 18 周岁需监护人同意" | 补监护人同意 |
 | 409 | `PROFILE_CHANGED` | 生成中画像被更新 | "画像已更新，请重新生成" | 刷新重试 |
-| 409 | `RISK_EVALUATION_MISSING` | 风险标记未计算 | "安全校验未完成，请稍后重试" | 重试 / 联系客服 |
+| 409 | `RISK_EVALUATION_MISSING` | 规则引擎防御性兜底：风险元数据仍不可消费（v1.6 起过期由服务端自动重算，正常流程不返回） | "安全校验未完成，请稍后重试" | 重试 / 联系客服 |
 | 409 | `GENERATION_IN_PROGRESS` | 并发生成 | "计划正在生成中，请稍候" | 等待/轮询 |
 | 409 | `RISK_BLOCKED` | 规则判定完全不可生成 | "当前情况暂不支持生成计划，请咨询医生" | 联系客服/就医 |
 | 409 | `AGE_NOT_SUPPORTED` | 年龄 <12 岁不支持生成 | "当前年龄暂不支持生成训练计划" | 联系客服 |
 | 429 | `RATE_LIMITED` | 频率超限 | "操作过于频繁，请稍后再试" | 等待 |
-| 503 | `PLAN_GENERATION_UNAVAILABLE` | LLM 与基线均失败，或规则引擎不可用 | "计划生成暂时不可用，请稍后重试" | 重试；**不返回未校验计划** |
+| 503 | `PLAN_GENERATION_UNAVAILABLE` | LLM 与基线均失败，或规则引擎不可用，或风险元数据自动重算失败（敏感数据不可读/写回失败） | "计划生成暂时不可用，请稍后重试" | 重试；**不返回未校验计划** |
 | 500 | `INTERNAL_ERROR` | 未预期异常 | "服务暂时不可用" | 重试 |
 
 > HTTP 状态为产品建议值，最终以 OpenAPI 定稿为准；`CONSENT_REQUIRED`、`PROFILE_NOT_FOUND` 等错误码语义须与画像契约保持一致，前端按 `error.code` 分支，不解析 message。

@@ -17,6 +17,20 @@ export type ProfileUpdateResult =
   | { status: 'conflict'; currentVersion: number }
   | { status: 'not_found' };
 
+/**
+ * 风险元数据就地重算写入（R-PLAN-003）。
+ * 只更新评估元数据与风险标记，不修改画像业务字段、不递增 version、不触碰 updated_at：
+ * 自动重算不是用户画像变更，不得让已有计划误判为 PROFILE_CHANGED。
+ * `expectedVersion` 为读取时版本，用于防止与并发 PATCH 交错写入。
+ */
+export interface RiskMetadataRefresh {
+  profileId: string;
+  userId: string;
+  expectedVersion: number;
+  flags: RiskFlag[];
+  risk: RiskEvaluationMetadata;
+}
+
 /** 删除范围（写审计与回执，不含任何健康字段值） */
 export const ERASURE_SCOPE = [
   'profile',
@@ -80,6 +94,12 @@ export abstract class ProfileRepository {
   ): Promise<ProfileUpdateResult>;
 
   abstract recordAccess(event: ProfileAccessEvent): Promise<void>;
+
+  /**
+   * 就地写回重算后的风险标记与评估元数据（append 一条 auto_reevaluation 风险历史）。
+   * 返回 null 表示画像不存在或版本已被并发修改，调用方必须按 fail-closed 处理。
+   */
+  abstract refreshRiskMetadata(input: RiskMetadataRefresh): Promise<Profile | null>;
 
   /**
    * 硬删除当前用户画像并级联计划/训练数据，写不含健康值的删除审计。

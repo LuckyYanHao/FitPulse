@@ -19,6 +19,7 @@ import type {
   ProfileErasureCounts,
   ProfileErasureReceipt,
   ProfileUpdateResult,
+  RiskMetadataRefresh,
 } from '../profile.repository';
 import { ERASURE_SCOPE, ProfileRepository } from '../profile.repository';
 import { encodeSensitivePayload, mapRiskHistoryRow, mapRowToProfile } from './profile.mapper';
@@ -80,6 +81,19 @@ const UPDATE_PROFILE = `
 `;
 
 const UNIQUE_VIOLATION = '23505';
+
+/**
+ * 自动重算写回：只更新风险元数据，不递增 version / 不修改 updated_at。
+ * version 条件用于发现并发 PATCH（此时返回 null，调用方 fail-closed）。
+ */
+const REFRESH_RISK_METADATA = `
+  UPDATE profiles SET
+    risk_ruleset_version = $3,
+    risk_evaluated_at = $4,
+    risk_digest = $5
+  WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND version = $6
+  RETURNING ${SELECT_COLUMNS}
+`;
 
 const SELECT_RISK_HISTORY = `
   SELECT id, risk_ruleset_version, risk_evaluated_at, risk_digest,
@@ -294,6 +308,53 @@ export class PgProfileRepository extends ProfileRepository {
        VALUES ($1, $2, $3, $4, $5)`,
       [event.profileId, event.actorUserId, event.action, event.changedFields, event.requestId],
     );
+  }
+
+  /**
+   * 计划生成/训练开始前的自动重算写回（R-PLAN-003）：
+   * - 风险标记整体替换为本次重算结果，图片段业务字段不动；
+   * - 追加一条 `auto_reevaluation` 风险历史，保留「何时、按什么版本重算、命中哪些风险码」的审计；
+   * - version 不递增：自动重算不是用户画像变更，不得让既有计划变成 PROFILE_CHANGED。
+   */
+  async refreshRiskMetadata(input: RiskMetadataRefresh): Promise<Profile | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const updated = await client.query<ProfileRow>(REFRESH_RISK_METADATA, [
+        input.profileId,
+        input.userId,
+        input.risk.riskRulesetVersion,
+        input.risk.riskEvaluatedAt,
+        input.risk.riskDigest,
+        input.expectedVersion,
+      ]);
+      const row = updated.rows[0];
+      if (!row) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+
+      await this.replaceRiskFlags(client, input.profileId, input.flags);
+      const riskHistory = await this.appendRiskHistory(
+        client,
+        input.profileId,
+        input.userId,
+        input.flags,
+        input.risk,
+        'auto_reevaluation',
+      );
+      await client.query('COMMIT');
+
+      this.logger.log(
+        `风险元数据已自动重算 profileId=${maskId(input.profileId)} version=${input.expectedVersion} flags=${input.flags.length}`,
+      );
+      return mapRowToProfile(row, toFlagRows(input.flags), this.cipher, riskHistory);
+    } catch (error) {
+      await safeRollback(client);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   /**

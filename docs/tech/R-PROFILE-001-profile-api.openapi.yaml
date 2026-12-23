@@ -23,8 +23,10 @@ info:
     - 服务端按确定性规则输出 `riskFlags`，仅用于安全提示与后续计划生成的约束，
       **不构成医疗诊断、不输出疾病结论**；响应固定附 `disclaimer`。
     - v1.3 起同时返回风险元数据 `riskRulesetVersion` / `riskEvaluatedAt` / `riskDigest`：
-      计划服务据此判断风险标记是否可消费（版本受控、≤24h、不早于画像更新时间），
-      缺失或过期时计划生成 fail-closed，不把「未评估」当作「无风险」。
+      计划服务据此判断风险标记是否可消费（版本受控、≤24h、不早于画像更新时间）。
+    - R-PLAN-003 起，计划生成与训练开始前若元数据缺失、过期或版本漂移，
+      **服务端自动用当前画像 + 当前 rules-v1 重算并写回**，不再要求用户手动 PATCH 画像；
+      重算失败（敏感数据不可读/规则引擎异常）仍 fail-closed 返回 503。画像 `version` 不因自动重算递增。
     - `riskDigest` 为画像输入 + 风险码的 HMAC-SHA256，仅用于同输入判定，不可逆、不含明文、可为 null（存量画像）。
 
     **未决项**
@@ -1195,7 +1197,8 @@ components:
         riskEvaluatedAt:
           description: |
             风险标记最近一次评估时间。计划服务要求 ≤24h 且不早于画像 `updatedAt`；
-            缺失或过期返回 `409 RISK_EVALUATION_MISSING`。
+            不满足时服务端自动重算并写回（R-PLAN-003，不要求手动 PATCH），
+            重算不可用才 fail-closed 返回 503。
           oneOf:
             - type: string
               format: date-time
@@ -1280,7 +1283,7 @@ x-assumptions:
   - id: A-16
     text: 按 PRD F-HEALTH-04/TBD-11 补齐 `health.surgeryRecencyWeeks`（S3，0–520 周）；`< 6` 周使 `RISK_POST_SURGERY` 升为 high，`>= 6` 维持 caution。6 周阈值为 PRD 现值，安全工程师未最终定稿前按此实现并标注（RK-08）。
   - id: A-17
-    text: 存量画像迁移回填 `risk_ruleset_version='risk-rules-v1'`、`risk_evaluated_at=updated_at`；`risk_digest` 保留 null，超 24h 的存量画像需重新保存后才能生成计划（fail-closed）。
+    text: 存量画像迁移回填 `risk_ruleset_version='risk-rules-v1'`、`risk_evaluated_at=updated_at`；`risk_digest` 保留 null。R-PLAN-003 起，超 24h 或摘要缺失的存量画像在计划生成/训练开始前由服务端自动重算，不再要求用户重新保存画像。
 x-data-classification:
   S1:
     [

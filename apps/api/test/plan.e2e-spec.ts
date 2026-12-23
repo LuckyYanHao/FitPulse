@@ -7,11 +7,24 @@ import { ApiError } from '../src/common/errors/api-error';
 import { PlanRepository } from '../src/modules/plan/plan.repository';
 import { RulesetService } from '../src/modules/plan/rules/ruleset.service';
 import { ProfileRepository } from '../src/modules/profile/profile.repository';
+import type { Profile } from '../src/modules/profile/domain/profile.types';
 import { InMemoryPlanRepository } from './support/in-memory-plan.repository';
 import { InMemoryProfileRepository } from './support/in-memory-profile.repository';
 
 const USER_ID = '22222222-2222-4222-8222-222222222222';
 const OTHER_USER_ID = '33333333-3333-4333-8333-333333333333';
+
+/** 模拟敏感数据不可读（解密失败）的仓储：读取画像即抛错 */
+class UnreadableProfileRepository extends InMemoryProfileRepository {
+  failReads = false;
+
+  override async findByUserId(userId: string): Promise<Profile | null> {
+    if (this.failReads) {
+      throw new Error('敏感数据解密失败（密钥不匹配或数据被篡改）');
+    }
+    return super.findByUserId(userId);
+  }
+}
 
 interface TestContext {
   app: INestApplication;
@@ -19,8 +32,11 @@ interface TestContext {
   plans: InMemoryPlanRepository;
 }
 
-async function createApp(overrideRuleset = false): Promise<TestContext> {
-  const profiles = new InMemoryProfileRepository();
+async function createApp(
+  overrideRuleset = false,
+  profileRepository?: InMemoryProfileRepository,
+): Promise<TestContext> {
+  const profiles = profileRepository ?? new InMemoryProfileRepository();
   const plans = new InMemoryPlanRepository();
   let builder = Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(ProfileRepository)
@@ -269,7 +285,7 @@ describe('训练计划 HTTP 契约 (e2e)', () => {
     }
   });
 
-  it('风险标记过期（>24h）返回 409 RISK_EVALUATION_MISSING，不生成计划', async () => {
+  it('风险元数据过期（>24h）：服务端自动重算并继续生成计划，不要求手动 PATCH', async () => {
     const profile = await createProfile(context);
     const stored = context.profiles.profiles.get(profile.id as string);
     if (!stored) throw new Error('profile not stored');
@@ -277,9 +293,88 @@ describe('训练计划 HTTP 契约 (e2e)', () => {
     stored.updatedAt = new Date(Date.now() - 26 * 3_600_000).toISOString();
 
     const response = await generatePlan(context, profile.version as number);
+    expect(response.status).toBe(201);
+
+    const refreshed = context.profiles.profiles.get(profile.id as string);
+    if (!refreshed) throw new Error('profile not stored');
+    const evaluatedAt = Date.parse(refreshed.riskEvaluatedAt ?? '');
+    expect(Number.isFinite(evaluatedAt)).toBe(true);
+    expect(Date.now() - evaluatedAt).toBeLessThan(60_000);
+    expect(refreshed.riskRulesetVersion).toBe('risk-rules-v1');
+    expect(refreshed.riskDigest).toMatch(/^[0-9a-f]{64}$/);
+    // 自动重算不是画像变更：version 不递增，既有计划不因此变为 PROFILE_CHANGED
+    expect(refreshed.version).toBe(profile.version);
+
+    const events = context.profiles.riskEvents.get(profile.id as string) ?? [];
+    expect(events.at(-1)?.source).toBe('auto_reevaluation');
+  });
+
+  it('风险重算失败（敏感数据不可读）：503 fail-closed，不生成计划', async () => {
+    const profiles = new UnreadableProfileRepository();
+    const isolated = await createApp(false, profiles);
+    try {
+      const profile = await createProfile(isolated);
+      profiles.failReads = true;
+
+      const response = await generatePlan(isolated, profile.version as number);
+      expect(response.status).toBe(503);
+      expect(response.body.error.code).toBe('PLAN_GENERATION_UNAVAILABLE');
+      expect(isolated.plans.plans.size).toBe(0);
+    } finally {
+      await isolated.app.close();
+    }
+  });
+
+  it('画像版本已变化时仍按 PROFILE_CHANGED 拒绝，不被自动重算掩盖', async () => {
+    const profile = await createProfile(context);
+    const updated = await request(context.app.getHttpServer())
+      .patch(`/api/v1/profiles/${profile.id}`)
+      .set('X-User-Id', USER_ID)
+      .send({ version: 1, schedule: { sessionsPerWeek: 4, sessionMinutes: 50 } });
+    expect(updated.status).toBe(200);
+
+    // 再让风险元数据过期：即便可自动重算，客户端持有的旧版本也必须被拒绝
+    const stored = context.profiles.profiles.get(profile.id as string);
+    if (!stored) throw new Error('profile not stored');
+    stored.riskEvaluatedAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    stored.updatedAt = new Date(Date.now() - 26 * 3_600_000).toISOString();
+
+    const response = await generatePlan(context, profile.version as number);
     expect(response.status).toBe(409);
-    expect(response.body.error.code).toBe('RISK_EVALUATION_MISSING');
+    expect(response.body.error.code).toBe('PROFILE_CHANGED');
     expect(context.plans.plans.size).toBe(0);
+  });
+
+  it('自动重算结果变化：计划按新风险结果生成，startAllowed=false', async () => {
+    const profile = await createProfile(context, {
+      consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+    });
+    const first = await generatePlan(context, profile.version as number);
+    expect(first.status).toBe(201);
+    expect(first.body.startAllowed).toBe(true);
+
+    // 模拟上游数据漂移：画像健康数据变化但版本未推进、旧风险标记为空且元数据过期
+    const stored = context.profiles.profiles.get(profile.id as string);
+    if (!stored) throw new Error('profile not stored');
+    stored.health = {
+      ...stored.health,
+      conditions: [{ code: 'hypertension', status: 'active', sinceYear: null, note: null }],
+    };
+    stored.riskFlags = [];
+    stored.riskEvaluatedAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    stored.updatedAt = new Date(Date.now() - 26 * 3_600_000).toISOString();
+
+    const second = await generatePlan(context, profile.version as number);
+    expect(second.status).toBe(201);
+    expect(second.body.id).not.toBe(first.body.id);
+    expect(second.body.restrictionLevel).toBe('medical_clearance_required');
+    expect(second.body.startAllowed).toBe(false);
+    expect(second.body.startBlockReasons).toEqual(['MEDICAL_CLEARANCE_REQUIRED']);
+
+    const refreshed = context.profiles.profiles.get(profile.id as string);
+    expect((refreshed?.riskFlags ?? []).map((flag) => flag.code)).toContain(
+      'RISK_CARDIOVASCULAR_HISTORY',
+    );
   });
 
   it('客户端传入健康字段返回 400（FC-25），不信任端侧健康数据', async () => {

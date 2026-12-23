@@ -15,6 +15,7 @@ import type {
   ProfileAuditContext,
   ProfileErasureReceipt,
   ProfileUpdateResult,
+  RiskMetadataRefresh,
 } from '../../src/modules/profile/profile.repository';
 import { ERASURE_SCOPE, ProfileRepository } from '../../src/modules/profile/profile.repository';
 
@@ -142,6 +143,39 @@ export class InMemoryProfileRepository extends ProfileRepository {
 
   async recordAccess(event: ProfileAccessEvent): Promise<void> {
     this.accessLog.push(event);
+  }
+
+  /** 自动重算写回：与 PgProfileRepository 一致，不递增版本、不改 updatedAt */
+  async refreshRiskMetadata(input: RiskMetadataRefresh): Promise<Profile | null> {
+    const current = this.profiles.get(input.profileId);
+    if (!current || current.userId !== input.userId) {
+      return null;
+    }
+    if (current.version !== input.expectedVersion) {
+      return null;
+    }
+
+    const next: Profile = {
+      ...current,
+      riskFlags: clone(input.flags),
+      riskRulesetVersion: input.risk.riskRulesetVersion,
+      riskEvaluatedAt: input.risk.riskEvaluatedAt,
+      riskDigest: input.risk.riskDigest,
+    };
+    this.profiles.set(input.profileId, next);
+    const events = this.riskEvents.get(input.profileId) ?? [];
+    events.push(
+      buildRiskHistoryEvent({
+        id: randomUUID(),
+        flags: input.flags,
+        riskRulesetVersion: input.risk.riskRulesetVersion,
+        riskEvaluatedAt: input.risk.riskEvaluatedAt,
+        riskDigest: input.risk.riskDigest,
+        source: 'auto_reevaluation',
+      }),
+    );
+    this.riskEvents.set(input.profileId, events);
+    return this.withHistory(next);
   }
 
   private withHistory(profile: Profile): Profile {

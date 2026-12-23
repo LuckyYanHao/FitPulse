@@ -217,6 +217,59 @@ describe('训练执行与记录 HTTP 契约 (e2e)', () => {
     expect(replay.body.id).toBe(first.body.id);
   });
 
+  it('开始训练前风险元数据过期：服务端自动重算后继续，画像 version 不递增', async () => {
+    const ref = await bootstrapPlan();
+    const stored = [...context.profiles.profiles.values()].find(
+      (profile) => profile.userId === USER_ID,
+    );
+    if (!stored) throw new Error('profile not stored');
+    stored.riskEvaluatedAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    stored.updatedAt = new Date(Date.now() - 26 * 3_600_000).toISOString();
+
+    const response = await startSession(context, ref);
+    expect(response.status).toBe(201);
+
+    const refreshed = context.profiles.profiles.get(stored.id);
+    if (!refreshed) throw new Error('profile not stored');
+    expect(refreshed.version).toBe(stored.version);
+    expect(Date.now() - Date.parse(refreshed.riskEvaluatedAt ?? '')).toBeLessThan(60_000);
+    expect(refreshed.riskDigest).toMatch(/^[0-9a-f]{64}$/);
+    const events = context.profiles.riskEvents.get(stored.id) ?? [];
+    expect(events.at(-1)?.source).toBe('auto_reevaluation');
+  });
+
+  it('开始训练前自动重算变为受限：立即 409 START_BLOCKED，不创建会话', async () => {
+    const profile = await createProfile(context, USER_ID, {
+      consent: { dataProcessingVersion: 'v1', sensitiveProcessingVersion: 'v1' },
+    });
+    const plan = await createPlan(context, profile.version as number);
+    const ref = findTrainingSession(plan);
+
+    // 模拟上游数据漂移：健康数据已有心血管病史，但旧风险标记为空且元数据过期
+    const stored = context.profiles.profiles.get(profile.id as string);
+    if (!stored) throw new Error('profile not stored');
+    stored.health = {
+      ...stored.health,
+      conditions: [{ code: 'hypertension', status: 'active', sinceYear: null, note: null }],
+    };
+    stored.riskFlags = [];
+    stored.riskEvaluatedAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    stored.updatedAt = new Date(Date.now() - 26 * 3_600_000).toISOString();
+
+    const response = await startSession(context, ref);
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('START_BLOCKED');
+    expect(response.body.error.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ reason: 'MEDICAL_CLEARANCE_REQUIRED' })]),
+    );
+    expect(context.sessions.sessions.size).toBe(0);
+
+    const refreshed = context.profiles.profiles.get(stored.id);
+    expect((refreshed?.riskFlags ?? []).map((flag) => flag.code)).toContain(
+      'RISK_CARDIOVASCULAR_HISTORY',
+    );
+  });
+
   it('开始训练：已有进行中会话返回 409 SESSION_IN_PROGRESS 并带会话 ID', async () => {
     const ref = await bootstrapPlan();
     const first = await startSession(context, ref);

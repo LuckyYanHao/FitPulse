@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FitPulse 训练执行与记录 API（R-TRACK-001）
-  version: 2.2.0
+  version: 2.3.0
   description: |
     训练执行与记录服务端契约：开始训练、组记录、不适上报、结束打卡、会话查询、训练历史与周统计。
 
@@ -14,6 +14,13 @@ info:
     **执行准入**
     - 开始训练时服务端**独立复算** `startAllowed`（不信任端侧），为 false 返回 `409 START_BLOCKED`，
       `details[].reason` 为稳定阻断码（`MEDICAL_CLEARANCE_REQUIRED` / `PROFILE_CHANGED` / `RULESET_CHANGED`）。
+
+    **v2.3.0 风险元数据自动重算（R-PLAN-003）**
+    - 开始训练前若画像风险元数据缺失、超过 24h 或 `riskRulesetVersion` 漂移，服务端用当前画像 +
+      当前 rules-v1 自动重算并写回（不递增画像 `version`），随后复算执行准入。
+    - 重算结果变为受限（医疗许可/历史最严）→ 立即 `409 START_BLOCKED`，不创建会话。
+    - 重算不可用（敏感数据不可读、规则引擎异常）→ `503 RECORDING_UNAVAILABLE`，fail-closed 不放行。
+    - 客户端 `profileVersion` 落后仍按 `PROFILE_CHANGED` 拒绝，不被自动重算掩盖。
 
     **v0.2 安全闭环（安全评审 B-01～B-05）**
     - 红旗触发：端侧内置基线 `safety-trigger-baseline-v1` 与服务端清单取并集、只加严；
@@ -80,6 +87,8 @@ paths:
       description: |
         基于计划 `weekIndex`/`dayOfWeek` 创建训练会话，写入 plan/profile/ruleset 版本快照。
         - 服务端复算执行准入，`startAllowed=false` → `409 START_BLOCKED`；
+        - v2.3.0：复算前先检查画像风险元数据，缺失/过期（>24h）/版本漂移时自动重算并写回；
+          重算后变为受限 → `409 START_BLOCKED`；重算不可用 → `503 RECORDING_UNAVAILABLE`（fail-closed）；
         - L3 后 0–24h 创建 `training` 会话 → `409 SESSION_SAFETY_COOLDOWN`
           （details 带 `safetyEventId`、`eventAt`、`retryAfterSec`，基准为事件 `server_recorded_at`）；
           24–72h 必须携带 `safetyStopAcknowledged=true`，缺失/false → `400 SAFETY_ACK_REQUIRED`，

@@ -177,7 +177,12 @@ export interface RiskFlag {
 
 export type RiskSeverityLevel = RiskSeverity | 'none';
 
-export type RiskHistorySource = 'profile_created' | 'profile_updated' | 'migration_backfill';
+export type RiskHistorySource =
+  | 'profile_created'
+  | 'profile_updated'
+  | 'migration_backfill'
+  /** 服务端在计划生成/训练开始前发现元数据过期或版本漂移时自动重算 */
+  | 'auto_reevaluation';
 
 /**
  * 追加式风险评估历史（R-TRACK-004 P0-02）。

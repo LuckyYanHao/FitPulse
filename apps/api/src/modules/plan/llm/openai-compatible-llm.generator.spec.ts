@@ -16,6 +16,7 @@ import { InMemoryProfileRepository } from '../../../../test/support/in-memory-pr
 import { buildProfile } from '../../../../test/support/profile-fixture';
 import type { Profile } from '../../profile/domain/profile.types';
 import { createEmptyHealth } from '../../profile/domain/profile.types';
+import { RiskReevaluationService } from '../../profile/risk-reevaluation.service';
 import { LlmPlanClient } from './llm-plan.client';
 import { OpenAiCompatibleLlmPlanGenerator } from './openai-compatible-llm.generator';
 
@@ -160,7 +161,13 @@ async function runGeneration(options: RunOptions): Promise<RunResult> {
   rulesets.load();
   const config = configFor(server.url, options.llm);
   const client = new LlmPlanClient(new OpenAiCompatibleLlmPlanGenerator(config), config);
-  const service = new PlanService(profiles, plans, rulesets, client);
+  const service = new PlanService(
+    profiles,
+    plans,
+    rulesets,
+    client,
+    new RiskReevaluationService(profiles),
+  );
   const result = await service.generate(
     profile.userId,
     { profileVersion: profile.version } as GeneratePlanDto,
