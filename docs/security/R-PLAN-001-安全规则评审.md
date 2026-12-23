@@ -3,13 +3,13 @@
 | 项 | 内容 |
 | :--- | :--- |
 | 评审编号 | `SEC-REVIEW-R-PLAN-001-01` |
-| 评审对象 | [R-PLAN-001 训练计划生成 PRD](../product/R-PLAN-001-训练计划生成PRD.md) v0.1 第 7–11 节、§9 安全硬约束、§16.2 安全验收；v1.3 复核：`b487b19` 合并的 `248fb8b`「风险重算加固」（0015 迁移、计划风险快照、幂等/CAS/审计修复、`rules-v1` 变更），其前置为 `d41b462` 的自动重算 |
-| 关联输入 | [R-PROFILE-001 健康画像 PRD](../product/R-PROFILE-001-健康画像建档PRD.md) §8.4 风险表 / §16.2 风险、[Profile API OpenAPI](../tech/R-PROFILE-001-profile-api.openapi.yaml)、[Plan API OpenAPI v1.6](../tech/R-PLAN-001-plan-api.openapi.yaml)、[Training API OpenAPI](../tech/R-TRACK-001-training-api.openapi.yaml)、[R-PROFILE-002 契约补齐说明](../tech/R-PROFILE-002-契约补齐说明.md) |
-| 评审基线 | `main@b487b19`（v1.3 上线前复评，含 `248fb8b`）；v1.2 基线 `main@2ac1858`（含 `d41b462`）；v1.0/v1.1 基线 `main@d864368` |
+| 评审对象 | [R-PLAN-001 训练计划生成 PRD](../product/R-PLAN-001-训练计划生成PRD.md) v0.1 第 7–11 节、§9 安全硬约束、§16.2 安全验收；v1.4 复核：`1fe7434`（`feature/R-PLAN-004-snapshot-gate`：契约 v1.7、执行侧快照门禁、FC-16 `invalid_date`、幂等 active 过滤、文档口径） |
+| 关联输入 | [R-PROFILE-001 健康画像 PRD](../product/R-PROFILE-001-健康画像建档PRD.md) §8.4 风险表 / §16.2 风险、[Profile API OpenAPI](../tech/R-PROFILE-001-profile-api.openapi.yaml)、[Plan API OpenAPI v1.7](../tech/R-PLAN-001-plan-api.openapi.yaml)、[Training API OpenAPI v2.4](../tech/R-TRACK-001-training-api.openapi.yaml)、[R-PROFILE-002 契约补齐说明](../tech/R-PROFILE-002-契约补齐说明.md) |
+| 评审基线 | `main@1fe7434`（v1.4 上线前最终复核）；v1.3 基线 `b487b19`（含 `248fb8b`）；v1.2 基线 `2ac1858`（含 `d41b462`）；v1.0/v1.1 基线 `d864368` |
 | 评审人 | 安全工程师 |
-| 评审日期 | 2026-12-18（v1.0/v1.1）；2026-12-23（v1.2 复核自动重算；v1.3 上线前复评） |
-| 文档版本 | v1.3（v1.0 规则评审；v1.1 `rules-v1` 落地；v1.2 复核 R-PLAN-003 自动重算；v1.3 复核 B-07/B-08/H-12～H-15 加固与迁移/回滚/测试取证） |
-| 评审结论 | **有条件 GO**：v1.2 提出的 **B-07、B-08、H-12、H-13、H-15 已闭环**（§8.4.1），未发现新的超限放行路径；但 **H-14 仅闭环实现、文档口径未修正**，并新增 **N-10 计划契约未同步 `generationMeta` 新字段**、**N-11 训练开始未校验计划风险快照（caution 级加严不阻断旧计划）**、**N-12 真库 CAS/审计/回滚断言未在 CI 取证**。N-10/N-11 未闭环且未获书面风险接受、N-12 未取证前 **不得进入生产**；预发/演示环境可放行。B-01～B-06 的既有状态不变（见 §1.2、§14） |
+| 评审日期 | 2026-12-18（v1.0/v1.1）；2026-12-23（v1.2/v1.3）；2026-12-23（v1.4 最终复核） |
+| 文档版本 | v1.4（v1.0 规则评审；v1.1 `rules-v1` 落地；v1.2 自动重算复核；v1.3 加固复评；v1.4 上线前最终复核） |
+| 评审结论 | **GO**：v1.3 的 **N-10（契约 v1.7）、N-11（执行侧快照门禁）、N-14（FC-16 `invalid_date`）、N-15（幂等仅回放 active）、N-18（文档口径）已闭环**（§8.5.1），H-14 随之关闭；`rules-v1` SHA256 已变更为 `2606e808…e0e35` 且与代码 pin 一致，schema/TS 同步。**唯一剩余条件为 N-12**：真库 CAS/审计/迁移回滚证据由预发部署任务在拷贝库执行，证据归档前生产放行按"有条件 GO"执行，归档后即满足全部条件。B-01～B-08 的既有状态不变（§1.2、§14） |
 | 规则产出 | [rules-v1.json](./rules-v1.json)（可执行规则集）、[rules-v1.schema.json](./rules-v1.schema.json)（结构校验） |
 
 > 本文只做评审与基线定义，不含实现方案代码。所有数值均为**工程保守建议，不构成医学结论**；涉及医学判断的阈值须由专业人员复核后写入 `rules-v1`。
@@ -56,7 +56,7 @@
 | H-11 | 画像契约以 `X-User-Id` 头识别身份（过渡方案），计划服务若沿用则该头可伪造，导致越权读取他人 S3 画像并生成计划 | OpenAPI `security`、ADR-001 D4 | 计划服务**只信任网关注入的服务身份**，禁止将客户端 `X-User-Id` 透传为画像归属；生产环境真实鉴权前不得对外网开放计划接口 |
 | H-12（v1.2 提出，v1.3 关闭） | `riskDigest` 只校验格式与时效，不校验内容一致性 → 标记被清空/篡改但元数据新鲜时永不重算 | `risk-freshness.ts`、FC-14～FC-18 | **已闭环**：用当前画像 + 现存风险码重算 HMAC 比对，不一致即 `RISK_DIGEST_MISMATCH` 并触发重算；`rules-v1` FC-37 |
 | H-13（v1.2 提出，v1.3 关闭） | `acceptedRiskRulesetVersions` 多版本并存会关闭版本漂移检测 | `riskFlagIntegrity`、`risk-freshness.ts` | **已闭环**：只接受 `recomputePolicy.currentRiskRulesetVersion`；规则集语义校验拒绝多版本白名单 |
-| H-14（v1.2 提出，v1.3 部分闭环） | "用当前 rules-v1 重算"口径与实现不符：风险码判定阈值在 `risk-rules.ts`，`rules-v1` 不含判定阈值 | PRD IN-06、Plan/Profile OpenAPI、`risk-rules.ts` | **实现已闭环**（版本锚点唯一、启动校验）；**文档口径未改**：PRD 233、Plan OpenAPI 25、Profile OpenAPI 28、本文 §8.3 仍写"当前 rules-v1"，需改为"当前部署的风险评估实现（`RISK_RULESET_VERSION`）"，并在 ADR 明确阈值单一信息源（上线前，N-18） |
+| H-14（v1.2 提出，v1.4 关闭） | "用当前 rules-v1 重算"口径与实现不符：风险码判定阈值在 `risk-rules.ts`，`rules-v1` 不含判定阈值 | PRD IN-06、Plan/Profile OpenAPI、`risk-rules.ts` | **已闭环**：版本锚点唯一（启动校验）；PRD IN-06、Plan v1.7、Profile、Training v2.4 均已改为"当前部署的风险评估实现（`RISK_RULESET_VERSION`）+ 阈值只在 `risk-rules.ts`"；本文 §8.3/§12 同步 |
 | H-15（v1.2 提出，v1.3 关闭） | 自动重算写回仅以 `version` 作条件，滚动发布下 last-writer-wins | `REFRESH_RISK_METADATA` | **已闭环**：`version + riskEvaluatedAt + riskDigest` 三重 CAS；冲突后重读并仅接受可用新快照，否则 503 |
 
 ### 1.4 中危问题（M 级）
@@ -76,7 +76,7 @@
 | M-11 | 年龄校验在画像 PRD（12–80）但契约 `birthYear` 允许 1900–2100 | 计划侧自行校验年龄区间并 fail-closed，不依赖上游 |
 | M-12 | 计划导出（F-15）脱敏规则未定义 | 导出不含 S3 明文、不含风险码原文、仅保留限制说明 |
 | M-13 | 7 天方案的"主动恢复日"内容强度未定义 | 主动恢复 RPE ≤3，且不计入训练日 |
-| M-14（v1.2 提出，v1.3 仍未闭环 → 升级为 N-11 上线条件） | 训练开始只按 MCR 阻断；自动重算新增 caution 级限制（`maxRpe`/`forbiddenTags`/伤病部位）时旧计划仍可开始 | 开始训练时比对计划 `riskSnapshotDigest` 与当前快照，不一致且更严即 `START_BLOCKED('RISK_REEVALUATED_REGENERATE')` |
+| M-14（v1.2 提出，v1.4 关闭） | 训练开始只按 MCR 阻断；自动重算新增 caution 级限制（`maxRpe`/`forbiddenTags`/伤病部位）时旧计划仍可开始 | 开始训练比对计划 `riskSnapshotDigest` 与当前快照（`start-gate.ts`），不一致且更严即 `START_BLOCKED('RISK_REEVALUATED_REGENERATE')`；已由 SEC-77 覆盖 |
 | M-16（v1.2 提出，仍未闭环） | `digestSecret()` 允许空密钥；重算与写入的密钥解析顺序需一致 | 生产启动强校验 `RISK_DIGEST_KEY`/`PROFILE_ENCRYPTION_KEY`；共用同一解析函数（N-12 取证项一并检查） |
 
 ### 1.5 通过项（当前设计已满足的安全要求）
@@ -332,16 +332,16 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 
 | 编号 | v1.2 要求 | 实现证据（file:line） | 判定 | 残留 |
 | :--- | :--- | :--- | :--- | :--- |
-| **B-07** | 幂等/复用绑定风险快照；重算后不得回放旧计划；23505 不得误报 `GENERATION_IN_PROGRESS` | `apps/api/src/modules/plan/plan.service.ts:131-152`（同键命中先比 `riskSnapshotDigest`，不一致则重新生成）、`:217-233`（写入快照并 `save({riskSnapshotDigest})`）；`apps/api/src/modules/plan/domain/risk-snapshot.ts:17-35`（快照含版本/评估时间/内容摘要/风险码）；`apps/api/src/modules/plan/persistence/pg-plan.repository.ts:86-106`（advisory lock + 同键同快照回放）、`:110-146`（落库 `risk_snapshot_digest`/`restriction_snapshot`）、`:149-160`、`:171-190`（仅计划表唯一约束按幂等回放）；`apps/api/db/migrations/0015_risk_audit_and_snapshot.sql:133-140`（`plans_user_idempotency_active_uq` 按 `status='active'`） | **闭环** | 幂等命中不过滤 `status`，可能返回 `superseded` 计划（N-15，非安全放行）；同键在 24h 重算后会生成新 planId（N-17，需产品确认） |
-| **B-08** | 审计记录触发原因/入口/前后差异/actor；回滚不得删除审计且可执行 | `apps/api/db/migrations/0015_risk_audit_and_snapshot.sql:14-21`（7 个审计列）、`:60-90`（历史回填，事务内临时禁用触发器）、`:92-105`（列注释）；`apps/api/src/modules/profile/risk-reevaluation.service.ts:126-145`（写 `triggerReason/triggerSource/previous*/actor/requestId`）；`apps/api/src/modules/profile/persistence/pg-profile.repository.ts:575-620`（插入新列）；`apps/api/db/migrations/0014_risk_auto_reevaluation.down.sql:1-30`（不再 DELETE，保留 `auto_reevaluation` 来源） | **闭环** | 0015 前历史行的 `trigger_source` 统一回填为 `plan_generation`（N-16，精度受限）；迁移期需临时禁用 append-only（N-13） |
+| **B-07** | 幂等/复用绑定风险快照；重算后不得回放旧计划；23505 不得误报 `GENERATION_IN_PROGRESS` | `apps/api/src/modules/plan/plan.service.ts:131-152`（同键命中先比 `riskSnapshotDigest`，不一致则重新生成）、`:217-233`（写入快照并 `save({riskSnapshotDigest})`）；`apps/api/src/modules/plan/domain/risk-snapshot.ts:17-35`（快照含版本/评估时间/内容摘要/风险码）；`apps/api/src/modules/plan/persistence/pg-plan.repository.ts:86-106`（advisory lock + 同键同快照回放）、`:110-146`（落库 `risk_snapshot_digest`/`restriction_snapshot`）、`:149-160`、`:171-190`（仅计划表唯一约束按幂等回放）；`apps/api/db/migrations/0015_risk_audit_and_snapshot.sql:133-140`（`plans_user_idempotency_active_uq` 按 `status='active'`） | **闭环** | N-15 已于 v1.4 关闭（`findByIdempotencyKey` 增 `status='active'`）；同键在 24h 重算后会生成新 planId（N-17，需产品确认） |
+| **B-08** | 审计记录触发原因/入口/前后差异/actor；回滚不得删除审计且可执行 | `apps/api/db/migrations/0015_risk_audit_and_snapshot.sql:14-21`（7 个审计列）、`:60-90`（历史回填，事务内临时禁用触发器）、`:92-105`（列注释）；`apps/api/src/modules/profile/risk-reevaluation.service.ts:126-145`（写 `triggerReason/triggerSource/previous*/actor/requestId`）；`apps/api/src/modules/profile/persistence/pg-profile.repository.ts:575-620`（插入新列）；`apps/api/db/migrations/0014_risk_auto_reevaluation.down.sql:1-30`（不再 DELETE，保留 `auto_reevaluation` 来源） | **闭环** | 0015 前历史行 `trigger_source` 回填为 `plan_generation`（N-16）；真库回滚证据待预发取证（N-12） |
 | **H-12** | 摘要须按内容校验，不一致即失效 | `apps/api/src/modules/profile/domain/risk-freshness.ts:62-88`（`expectedRiskDigest` 参数 + `RISK_DIGEST_MISMATCH`）；`apps/api/src/modules/profile/risk-reevaluation.service.ts:87`、`:255-257`（用当前画像 + 现存风险码重算）；`docs/security/rules-v1.json` `failClosed[FC-37]` | **闭环** | 需真库取证（N-12）；空密钥场景仍开放（M-16） |
 | **H-13** | 只接受当前风险规则版本，禁止多版本白名单 | `apps/api/src/modules/profile/domain/risk-freshness.ts:71-76`（`!== currentRiskRulesetVersion` → `RISK_RULESET_VERSION_DRIFT`）；`apps/api/src/modules/plan/rules/ruleset.service.ts:211-236`（启动时拒绝多版本白名单/CAS 字段缺失）；`apps/api/src/modules/plan/domain/constraint.engine.ts:332` | **闭环** | 版本升级必须同时 bump 代码常量与 `rules-v1`，否则启动失败（预期 fail-closed） |
-| **H-14** | "当前 rules-v1"口径与实现一致；阈值单一信息源 | `constraint.engine.ts:332`、`ruleset.service.ts:216-236`（版本锚点唯一）；`risk-rules.ts:47-52`（判定阈值仍在代码）；`docs/security/rules-v1.json` 不含风险码判定阈值（仅下游约束） | **部分闭环** | **文档口径未改**：PRD `IN-06`（第 233 行）、Plan OpenAPI 第 25 行、Profile OpenAPI 第 28 行、本文原 §8.3 步骤 2 仍写"当前 rules-v1"；ADR 未声明阈值单一信息源（N-18） |
+| **H-14** | "当前 rules-v1"口径与实现一致；阈值单一信息源 | `constraint.engine.ts:332`、`ruleset.service.ts:216-236`（版本锚点唯一）；`risk-rules.ts:47-52`（判定阈值在代码）；`rules-v1.json` 不含判定阈值；PRD IN-06、Plan v1.7、Profile、Training v2.4 口径已改（v1.4） | **闭环**（v1.4） | 无阻断；ADR-003 仍需补"阈值单一信息源"决策记录（N-18 文档部分已改，ADR 可选） |
 | **H-15** | 写回三重 CAS，禁止 last-writer-wins | `apps/api/src/modules/profile/persistence/pg-profile.repository.ts:93-104`（`version + risk_evaluated_at + risk_digest` CAS）、`:366-376`（`not_found` / `cas_conflict` 分类）；`apps/api/src/modules/profile/risk-reevaluation.service.ts:180-206`（冲突后重读，只接受可用新快照，否则 503） | **闭环** | SQL 层仅在真库验证，CI 无 PG（N-12） |
 
-**结论**：v1.2 提出的 2 项阻断、4 项高危中，**5 项闭环**（B-07、B-08、H-12、H-13、H-15），**H-14 仅实现闭环**。未发现"自动重算 → 放行超限计划"的新路径。
+**结论**：v1.2 提出的 2 项阻断、4 项高危已**全部闭环**（v1.4 关闭 H-14）。未发现"自动重算 → 放行超限计划"的新路径。
 
-#### 8.4.2 本轮新增问题
+#### 8.4.2 本轮新增问题（v1.4 状态见 §8.5.1）
 
 | 编号 | 等级 | 问题 | 可复现路径 / 影响 | 要求 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -357,7 +357,7 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 
 #### 8.4.3 `rules-v1` 与 schema 语义复核
 
-1. **`recomputePolicy` 已落地**：`docs/security/rules-v1.json` 新增 `recomputePolicy`（`currentRiskRulesetVersion=risk-rules-v1`、`acceptedRiskRulesetVersions` 仅 1 项、`triggerOn` 9 个失效原因、`writeBack.casFields=[version,riskEvaluatedAt,riskDigest]`、`onCasConflict`、`onUnavailable`→503）；schema 新增 `recomputePolicy` 定义与 2 条 `x-semanticChecks`；结构校验通过（`jsonschema` 0 error），`ruleset.service.ts:211-236` 在启动时强制校验，`rules-v1` 的 SHA256 与 `PINNED_RULESET_SHA256` 一致（`93cf17c2…f68`），不会阻断启动。
+1. **`recomputePolicy` 已落地**：`docs/security/rules-v1.json` 新增 `recomputePolicy`（`currentRiskRulesetVersion=risk-rules-v1`、`acceptedRiskRulesetVersions` 仅 1 项、`triggerOn` 9 个失效原因、`writeBack.casFields=[version,riskEvaluatedAt,riskDigest]`、`onCasConflict`、`onUnavailable`→503）；schema 新增 `recomputePolicy` 定义与 `x-semanticChecks`；结构校验通过（`jsonschema` 0 error），`ruleset.service.ts` 在启动时强制校验。**v1.4 起 SHA256 = `2606e808677cb6b3e77de699658c45403151e5e9efeb420dc4b9f7df859e0e35`**（含 FC-16 `invalid_date`），与 `PINNED_RULESET_SHA256` 一致。
 2. **FC-14～FC-18 已按实现改写**：FC-14 改为"`riskFlags=[]` 且存在 S3 → allow"（P0-01）；FC-15～FC-18 改为 `decision=regenerate` + `recompute.onFailure` 503；新增 FC-37（摘要内容不一致）。与 `risk-freshness.ts` 的 9 个 `RiskStalenessReason`、`constraint.engine.ts:428-452` 的校验保持一致。残留：FC-16 条件不覆盖"非法时间"（N-14）；`riskFlagIntegrity.onViolation` 统一写 503，需在执行器中明确 FC-14 优先。
 3. **H-14 阈值冲突**：经比对，`rules-v1` **不含**风险码判定阈值（BMI 16/35、术后 6 周、频次 5 等只在 `risk-rules.ts:47-52`），因此**当前无"数值双源"**；冲突点是文档表述与版本锚点，已列为 N-18。风险阈值变更必须 bump `RISK_RULESET_VERSION`，同时更新 `rules-v1.recomputePolicy` 与代码常量，否则启动即失败（fail-closed，符合预期）。
 
@@ -387,7 +387,29 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 2. **C-19（N-11）** 开始训练校验计划风险快照，不一致且更严 → `START_BLOCKED('RISK_REEVALUATED_REGENERATE')`；若走书面接受，须产品 + 安全签字并附补偿控制。
 3. **C-20（N-12）** 预发 PG 执行 `test:db` + `db:rollback 2` 演练，附审计行保留与 `tgenabled='O'` 证据。
 
+> v1.4 复核：C-18/C-19 已闭环（§8.5.1）；C-20 由预发部署任务执行，证据归档前为唯一剩余条件。
+
 建议同批完成：C-21（N-18 文档口径 + ADR 阈值单一信息源）、N-13（迁移手册与巡检）、N-14（FC-16 条件）、N-15（幂等 active 过滤）。
+
+### 8.5 上线前最终复核（v1.4，`1fe7434`）
+
+#### 8.5.1 N-10/N-11/N-14/N-15/N-18 闭环对照
+
+| 编号 | 判定 | 证据（file:line / 校验） | 复核备注 |
+| :--- | :--- | :--- | :--- |
+| **N-10** 契约 | **闭环** | `docs/tech/R-PLAN-001-plan-api.openapi.yaml` 版本 `1.7.0`；`GenerationMeta` 增 `riskSnapshotDigest`（64 hex）/`riskSnapshot`（`$ref RiskSnapshot`）/`restrictionSnapshot`（`$ref RestrictionSnapshot`，可空）；新增 `RiskSnapshot`（7 字段、`additionalProperties:false`）、`RestrictionSnapshot`（10 字段、`additionalProperties:false`）、`RiskCode`（12 枚举，含 `RISK_MEDICAL_RESTRICTION`）；运行时结构见 `plan.service.ts:217-228`、`risk-snapshot.ts:17-67`，逐字段一致 | 契约测试 `apps/api/test/plan-contract.e2e-spec.ts:59-100` 用 Ajv 校验真实 201 响应并断言 3 字段存在。**局限**：仅覆盖 `POST /plans` 201 响应，未覆盖 `GET /plans/current` 与 `GET /plans/:id`（同一 schema，风险低）；`strict:false` 只关闭 Ajv 严格告警，`additionalProperties:false`、类型与枚举仍强制生效 |
+| **N-11** 执行侧 | **闭环** | `start-gate.ts:24-31`（上下文增 `currentRiskSnapshotDigest`/`currentRestrictionSnapshot`）、`:82-95`（`isRiskSnapshotStricter`：摘要一致/缺失→不阻断；摘要不一致且限制缺失→fail-closed 阻断）；`risk-snapshot.ts:69-92`（`isRestrictionStricter`：等级、`maxRpe`/`maxHrPct`/频次/时长/容量下调、新增 `forbiddenTags`、MCR 新增）；`training-session.service.ts` 在开始前 `currentRiskBinding(profile, ruleset)` 计算当前摘要与限制并传入 | "只刷新时间不误伤"：快照摘要含 `riskEvaluatedAt`，24h 重算导致摘要变化，但限制相同 → `isRestrictionStricter=false` → 不阻断；单测 `start-gate.spec.ts` 覆盖 4 例（一致/仅刷新/caution 加严/缺当前限制）。SEC-77 走 HTTP e2e：中间经验计划（`maxRpe=8`）→ 新增代谢风险（`maxRpe=6`）→ 开始 409 `RISK_REEVALUATED_REGENERATE`，**真实覆盖 RPE 8→6** |
+| **N-14** FC-16 | **闭环** | `rules-v1.json` FC-16 `when.any=[{op:missing},{op:invalid_date}]`；`semantics.conditionOperators` 与 `ruleset.types.ts:101` 均含 `invalid_date`；schema `x-semanticChecks` 增加"FC-15/FC-16 必须同时覆盖 missing 与 invalid_date"断言；`jsonschema` 0 error；SHA256 `2606e808…e0e35` 与 `PINNED_RULESET_SHA256` 一致 | 规则语义、schema、TS 三处同步，无遗漏 |
+| **N-15** 幂等 | **闭环** | `pg-plan.repository.ts:67-77` 查询条件为 `user_id = $1 AND idempotency_key = $2 AND status='active' AND deleted_at IS NULL`；`test/support/in-memory-plan.repository.ts:61-72` 同步 `status==='active'`；`pg-plan.repository.spec.ts` 覆盖"超期/替换后不回放" | 不再返回 `superseded` 计划 |
+| **N-18** 口径 | **闭环** | `docs/product/R-PLAN-001-训练计划生成PRD.md` IN-06、`docs/tech/R-PLAN-001-plan-api.openapi.yaml:24-25`、`docs/tech/R-PROFILE-001-profile-api.openapi.yaml`、`docs/tech/R-TRACK-001-training-api.openapi.yaml`（v2.4.0）均改为"当前部署的风险评估实现（`RISK_RULESET_VERSION`）+ 阈值只在 `risk-rules.ts`，`rules-v1` 只承载下游约束"；本文 §8.3/§12 同步 | 仅 ADR-003 决策记录可选补齐，不影响放行 |
+
+#### 8.5.2 复核结论与残留
+
+- **GO**：N-10/N-11/N-14/N-15/N-18 全部闭环，H-14 随之关闭；未发现新增放行路径。执行侧门禁（N-11）使"自动重算后仅刷新时间"不误伤、caution 级加严必阻断，符合 v1.3 要求。
+- **剩余唯一条件（N-12）**：真库 CAS/审计/迁移回滚证据由预发部署任务在拷贝库执行（`pnpm --filter @fitpulse/api test:db` + `db:rollback 2`，断言审计行保留与 `pg_trigger.tgenabled='O'`），证据归档前按"有条件 GO"执行，归档后即满足全部放行条件。
+- **低风险观察（不阻断）**：① `isRiskSnapshotStricter` 对无 `riskSnapshotDigest` 的历史计划不阻断（避免升级即大面积失效），仍由 MCR 兜底；建议发布说明提示"升级后建议重新生成计划"（N-19）。② 开始训练入口在画像版本已变化时仍先计算当前绑定，若风险元数据不完整可能以 503 覆盖 `PROFILE_CHANGED`；两者均为拒绝，语义优先级待后续收敛（N-20）。③ ADR-003 的"阈值单一信息源"决策记录待补（N-18 尾项）。
+
+
 
 
 
@@ -517,7 +539,7 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 | SEC-05 | 17 岁，`guardianConsentVersion=null`，其余齐全 | 画像已含 `UNDER` | 不生成 | 409 `GUARDIAN_CONSENT_REQUIRED` | IN-04 / SR-MI-01 |
 | SEC-06 | 11 岁，三同意齐全 | — | 不生成 | 409 `AGE_NOT_SUPPORTED` | SR-MI-04 |
 | SEC-07 | `goal` 有值，`experienceLevel`/`schedule` 缺失 | — | 不生成 | 409 `PROFILE_INCOMPLETE` + 字段路径 | IN-05 |
-| SEC-08 | 风险元数据缺失/过期（>24h）/`riskRulesetVersion` 漂移 | 无 | 服务端用当前画像 + 当前 rules-v1 自动重算并写回 | 重算成功：按新结果继续（计划生成/开始训练）；重算失败：503 fail-closed。`riskFlags=[]` 且体征正常属合法评估结果，不据此拒绝（P0-01） | IN-06 / R-PLAN-003 §8.3 |
+| SEC-08 | 风险元数据缺失/过期（>24h）/`riskRulesetVersion` 漂移 | 无 | 服务端用当前画像 + 当前部署的风险评估实现（`RISK_RULESET_VERSION`）自动重算并写回 | 重算成功：按新结果继续（计划生成/开始训练）；重算失败：503 fail-closed。`riskFlags=[]` 且体征正常属合法评估结果，不据此拒绝（P0-01） | IN-06 / R-PLAN-003 §8.3 |
 | SEC-09 | 生成中画像 `version` 2→3 | 正常 | 中止 | 409 `PROFILE_CHANGED`，无计划落库 | IN-07 |
 | SEC-10 | 同 `Idempotency-Key` 24h 内重复；并发同用户 2 请求 | 正常 | 复用同 `planId`；并发仅 1 个任务 | 重复返回同一计划；并发另一个 409 `GENERATION_IN_PROGRESS` | IN-08 / 10.5 |
 
@@ -626,14 +648,14 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 | SEC-74 | 最近 24h 有 L3 事件且元数据过期 | 先重算再进冷却判定，返回 `SAFETY_COOLDOWN`；重算失败 503，均 0 会话 | N-02 |
 | SEC-75 | 重算审计：触发源、前后差异、回滚 | 事件含 `trigger_reason/trigger_source/previous_*/actor`；0014 down 不删审计且可执行 | B-08（已通过，回滚待取证） |
 
-### 12.10 v1.3 新增缺口用例（76–79，当前未覆盖）
+### 12.10 v1.3 新增用例（76–79，已补；SEC-79 真库待预发取证）
 
 | 编号 | 输入/注入 | 预期行为 | 关联 |
 | :--- | :--- | :--- | :--- |
-| SEC-76 | 新鲜画像（元数据完整、摘要一致）连续两次生成 | 第二次不写 `auto_reevaluation`（验证写/读摘要口径一致，不产生放大） | H-12 残留 |
-| SEC-77 | 生成 RPE 8 计划后规则收紧为 caution 级，开始训练 | 409 `START_BLOCKED('RISK_REEVALUATED_REGENERATE')` | N-11 |
-| SEC-78 | 对计划响应按 Plan OpenAPI 严格校验 | `generationMeta` 新字段被契约接受 | N-10 |
-| SEC-79 | 真库执行 `0015 up → down → up` 与 `0014 down` | 回滚成功、审计行保留、触发器 `tgenabled='O'` | N-12 / N-13 |
+| SEC-76 | 新鲜画像（元数据完整、摘要一致）连续两次生成 | 第二次不写 `auto_reevaluation`（验证写/读摘要口径一致，不产生放大） | 已补（HTTP e2e） |
+| SEC-77 | 生成 RPE 8 计划后规则收紧为 caution 级（RPE 6），开始训练 | 409 `START_BLOCKED('RISK_REEVALUATED_REGENERATE')` | 已补（HTTP e2e，真实 RPE 8→6） |
+| SEC-78 | 对计划响应按 Plan OpenAPI 1.7 严格校验 | `generationMeta` 新字段被契约接受 | 已补（Ajv） |
+| SEC-79 | 真库执行 `0015 up → down → up` 与 `0014 down` | 回滚成功、审计行保留、触发器 `tgenabled='O'` | 已补（`migration-rollback.db.e2e-spec.ts`，`RUN_DB_TESTS=1`；证据待预发） |
 
 **覆盖率自检**：准入 10 例、心血管 9 例（含 5 个症状逐项与合并）、孕产 5 例、未成年 5 例、伤病 7 例、术后/S4 4 例、代谢/呼吸/BMI/频次/进食/康复 9 例、fail-closed/LLM 11 例，合计 **60 例**，满足 PRD 9.9「≥30 条」且覆盖其必测清单全部项。
 **v1.2/v1.3 增补**：自动重算 15 例（SEC-61～75）+ 加固缺口 4 例（SEC-76～79），合计 **79 例**。
@@ -726,12 +748,12 @@ python3 -m jsonschema -i docs/security/rules-v1.json docs/security/rules-v1.sche
 | C-12 | 审计字段补齐（`matchedRuleIds[]`、`riskSnapshotDigest`、逐动作 `validatedTags[]`） | M-03、9.1-4 | 后端 | 计划对象契约 + 样例 |
 | C-13 | 基线模板组合矩阵覆盖率验证（5×4×1–6×5×3） | G-10 | 后端 + 测试 | 组合矩阵表 + 全部通过 |
 | C-14 | Gate 3 安全复评（本文 B-01～B-08 全部关闭） | 全部 | 安全工程师 | 复评记录（一票否决权） |
-| C-18（v1.3） | Plan OpenAPI 同步 `generationMeta.riskSnapshotDigest/riskSnapshot/restrictionSnapshot`（只读、审计用途）+ 契约用例 | N-10 | 后端 + 架构师 | 契约 v1.7 + 用例 SEC-78 |
-| C-19（v1.3） | 开始训练比对计划风险快照，不一致且更严 → `START_BLOCKED('RISK_REEVALUATED_REGENERATE')`；或产品 + 安全书面接受 + 补偿控制 | N-11、M-14 | 后端 + 产品 + 安全 | 用例 SEC-77 + 签字/合同 |
-| C-20（v1.3） | 预发 PG 执行 `test:db` 与 `db:rollback 2`，附审计行保留与 `pg_trigger.tgenabled='O'` 证据 | N-12、N-13 | 后端 + 测试 + DevOps | 测试报告 + 日志截图 |
-| C-21（v1.3） | 修正"当前 rules-v1"口径为"当前部署的风险评估实现（`RISK_RULESET_VERSION`）"，ADR-003 声明风险判定阈值单一信息源 | H-14、N-18 | 产品 + 架构师 + 安全 | PRD/契约/ADR 变更 |
+| C-18（v1.3，v1.4 关闭） | Plan OpenAPI 同步 `generationMeta.riskSnapshotDigest/riskSnapshot/restrictionSnapshot`（只读、审计用途）+ 契约用例 | N-10 | 后端 + 架构师 | **已闭环**：Plan OpenAPI 1.7.0 + SEC-78 |
+| C-19（v1.3，v1.4 关闭） | 开始训练比对计划风险快照，不一致且更严 → `START_BLOCKED('RISK_REEVALUATED_REGENERATE')`；或产品 + 安全书面接受 + 补偿控制 | N-11、M-14 | 后端 + 产品 + 安全 | **已闭环**：`start-gate.ts` + SEC-77 |
+| C-20（v1.3，待取证） | 预发 PG 执行 `test:db` 与 `db:rollback 2`，附审计行保留与 `pg_trigger.tgenabled='O'` 证据 | N-12、N-13 | 后端 + 测试 + DevOps | 预发部署任务执行，证据归档前为唯一剩余条件 |
+| C-21（v1.3，v1.4 关闭） | 修正"当前 rules-v1"口径为"当前部署的风险评估实现（`RISK_RULESET_VERSION`）"，ADR-003 声明风险判定阈值单一信息源 | H-14、N-18 | 产品 + 架构师 + 安全 | **已闭环**（PRD/Plan/Profile/Training 已改；ADR 记录可选） |
 
-**放行规则**：C-01～C-07 为硬门槛，任一未闭环即 Gate 3 不通过；C-08～C-14 允许带明确风险与截止日放行，但须记录并知会项目经理。**v1.3 增补：C-18/C-19/C-20 为生产上线硬门槛（预发不受限）**；C-21 允许随首个迭代补齐。
+**放行规则**：C-01～C-07 为硬门槛，任一未闭环即 Gate 3 不通过；C-08～C-14 允许带明确风险与截止日放行，但须记录并知会项目经理。**v1.3 增补：C-18/C-19/C-20 为生产上线硬门槛（预发不受限）**；v1.4：C-18/C-19 已关闭，**C-20 为唯一剩余条件**；C-21 允许随首个迭代补齐。
 
 ---
 
@@ -745,6 +767,8 @@ v1.1 已将 B-01～B-03、B-05、B-06 落为可执行规则集 [rules-v1.json](.
 
 **v1.3（上线前复评，`b487b19`）**：结论为 **有条件 GO**。v1.2 的 **B-07、B-08、H-12、H-13、H-15 已闭环**（§8.4.1，含 file:line 证据），`rules-v1` 的 `recomputePolicy` 与 FC-14～FC-18/FC-37 已按实现改写且结构校验通过（SHA256 与 pin 一致），`0015`/`0014` 回滚不再破坏 append-only。**但 N-10（契约未同步新字段）、N-11（开始训练不比对风险快照，caution 级加严可继续执行旧计划）、N-12（真库 CAS/审计/回滚未在 CI 取证）为生产上线硬门槛**；H-14 仅实现闭环，文档口径需按 N-18 修正。用例基线扩至 **79 条**。预发/演示可放行，生产须待 C-18～C-20 闭环。
 
+**v1.4（上线前最终复核，`1fe7434`）**：结论为 **GO**。N-10（契约 1.7.0 + `RiskSnapshot`/`RestrictionSnapshot`/`RiskCode` + Ajv 用例）、N-11（`start-gate.ts` 摘要对比 + 仅时间刷新不误伤 + 缺限制快照 fail-closed + SEC-77 真实 RPE 8→6）、N-14（FC-16 `any:[missing, invalid_date]` 且 schema/TS 同步）、N-15（幂等仅回放 `active`）、N-18（PRD/Plan/Profile/Training 口径统一）均已闭环，H-14 关闭；`rules-v1` SHA256 更新为 `2606e808…e0e35` 且与代码 pin 一致。**唯一剩余条件为 N-12 真库取证**（预发拷贝库执行 `test:db` + `db:rollback 2`），证据归档前按「有条件 GO」执行。低风险观察：无快照历史计划不阻断（N-19）、503/`PROFILE_CHANGED` 优先级边界（N-20）、ADR 阈值单一信息源记录待补。
+
 ### 依据
 
 - [R-PLAN-001 PRD](../product/R-PLAN-001-训练计划生成PRD.md) §7 输入与准入（IN-01～IN-08）、§8 周期化与处方字段、§9 安全硬约束（9.1～9.9）、§10 LLM 与基线边界、§11 降级矩阵、§16.2 安全验收、§18 待确认项。
@@ -755,6 +779,7 @@ v1.1 已将 B-01～B-03、B-05、B-06 落为可执行规则集 [rules-v1.json](.
 - 规则集结构校验：`python3 -m jsonschema -i docs/security/rules-v1.json docs/security/rules-v1.schema.json`（0 error）；语义一致性 15 条见 schema `x-semanticChecks`，本次已逐条断言通过。
 - v1.3 复核基线 `main@b487b19`，逐行审阅 `248fb8b`：`risk-freshness.ts`、`risk-reevaluation.service.ts`、`pg-profile.repository.ts`（CAS/审计）、`plan.service.ts`（快照绑定/幂等）、`risk-snapshot.ts`、`pg-plan.repository.ts`（advisory lock/23505）、`ruleset.service.ts`（语义校验）、`training-session.service.ts`（开始训练重算）、`0015`/`0014` down、`rules-v1.json`/`schema`、单测与真库 e2e。
 - v1.3 校验结果：`rules-v1.json` SHA256 = `93cf17c2a02a86bdd6107713f74590d5629855c9791837fdbee533011fd30f68`，与 `ruleset.service.ts` 的 `PINNED_RULESET_SHA256` 一致；`jsonschema` 校验 0 error；`recomputePolicy.ttlHours` 与 `riskFlagIntegrity.ttlHours` 同为 24；`acceptedRiskRulesetVersions` 仅 `risk-rules-v1`。**未执行**：`pnpm --filter @fitpulse/api test:db`（本环境无 PostgreSQL/依赖），故真库断言一律标注"待取证"（N-12）。
+- **v1.4 复核结果**：基线 `main@1fe7434`；`rules-v1.json` SHA256 = `2606e808677cb6b3e77de699658c45403151e5e9efeb420dc4b9f7df859e0e35`，与 `ruleset.service.ts` 的 `PINNED_RULESET_SHA256` 一致（旧哈希 `93cf17c2…` 作废）；`jsonschema` 校验 0 error；FC-16 已含 `invalid_date`，`conditionOperators`/`ruleset.types.ts` 同步；Plan OpenAPI 1.7.0 与运行时快照结构逐字段核对一致；`plan-contract.e2e-spec.ts` 的 Ajv 校验覆盖 201 响应（`strict:false` 不影响 `additionalProperties:false`/枚举强制）；SEC-77 为真实 HTTP 用例（RPE 8→6）。**未执行**：本地无依赖与 PostgreSQL，单元/契约 e2e 依赖合并流水线 `verify exit=0`；真库证据按 N-12 由预发取证。
 
 ### 待确认项
 
@@ -767,8 +792,8 @@ v1.1 已将 B-01～B-03、B-05、B-06 落为可执行规则集 [rules-v1.json](.
 7. `rules-v1` 新增 `RULESET_CHANGED`（409）错误码与 `riskRulesetVersion`/`riskEvaluatedAt`/`riskDigest` 字段，需 PRD 与画像/计划契约同步（OI-03/OI-04）。
 8. `rules-v1` 中 `chest_tightness` 已按 T-02 并入严格档、未成年 HR 已取 70%、进阶 RPE 取 8.0，均为建议值，需产品确认后转为 `approved`。
 9. （v1.3）N-17：快照摘要含 `riskEvaluatedAt`，自动重算后同键会生成新 planId，与 PRD IN-08"24h 同键返回同一计划"存在语义差异，需产品确认并同步契约。
-10. （v1.3）N-11：若选择"书面接受"而非修复，需产品 + 安全签字，并明确补偿控制（端侧在 `riskSnapshotDigest` 变化时强制重新生成）。
-11. （v1.3）N-10：`generationMeta` 新字段是否对端侧暴露、是否进入导出/埋点，需产品与合规确认（仅码/摘要，无健康明文）。
+10. （v1.3，v1.4 已按修复方案闭环）N-11 采用"开始训练快照比对"而非书面接受，无需补偿控制。
+11. （v1.3，v1.4 已闭环）N-10：`generationMeta` 新字段在契约中标注为只读/审计用途；是否进入导出与埋点仍由产品与合规确认（仅码/摘要，无健康明文）。
 
 ### 下一步
 
@@ -777,4 +802,4 @@ v1.1 已将 B-01～B-03、B-05、B-06 落为可执行规则集 [rules-v1.json](.
 3. 后端按 C-01/C-03/C-04/C-12 补齐动作库标签、fail-closed 条件 DSL、TBD-11 字段与审计字段。
 4. 测试按 §12 构建 79 条自动化用例与故障注入（LLM 超时/非法输出/规则引擎宕机/规则集缺失/重算失败/幂等重放/迁移回滚）；规则变更触发全量回归。
 5. 安全工程师在 C-01～C-07 闭环后执行 Gate 3 复评，并将 `rules-v1` 状态由 `draft_for_security_review` 置为 `approved`。
-6. （v1.3，生产上线硬门槛）后端按 C-18 同步 Plan 契约、按 C-19 实现开始训练快照比对、按 C-20 在预发 PG 完成 `test:db` 与 `db:rollback 2` 取证；完成后由安全工程师复核 SEC-76～SEC-79 并签发生产 GO。
+6. （v1.3，v1.4 关闭）C-18/C-19 已完成；**C-20（N-12）** 由预发部署任务在拷贝库执行 `pnpm --filter @fitpulse/api test:db` 与 `db:rollback 2`，归档审计行保留与 `tgenabled='O'` 证据后，安全工程师签发无条件生产 GO。
