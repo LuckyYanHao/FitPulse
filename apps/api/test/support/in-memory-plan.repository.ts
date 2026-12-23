@@ -1,5 +1,5 @@
 import type { GeneratedPlan } from '../../src/modules/plan/domain/plan.types';
-import type { SavePlanInput } from '../../src/modules/plan/plan.repository';
+import type { SavePlanInput, SavePlanOutcome } from '../../src/modules/plan/plan.repository';
 import { PlanRepository } from '../../src/modules/plan/plan.repository';
 
 /**
@@ -11,6 +11,10 @@ export class InMemoryPlanRepository extends PlanRepository {
   readonly owners = new Map<string, string>();
   readonly requestDigests = new Map<string, string>();
   readonly idempotencyKeys = new Map<string, string>();
+  /** 模拟并发唯一索引冲突时返回的既有计划（reused=true） */
+  conflictPlan: GeneratedPlan | null = null;
+  /** 测试用：强制同输入复用未命中，用于覆盖 save 的并发冲突分支 */
+  disableReuse = false;
 
   async findActiveByUserId(userId: string): Promise<GeneratedPlan | null> {
     const active = [...this.plans.values()]
@@ -35,6 +39,9 @@ export class InMemoryPlanRepository extends PlanRepository {
     requestDigest: string,
     sinceIso: string,
   ): Promise<GeneratedPlan | null> {
+    if (this.disableReuse) {
+      return null;
+    }
     for (const plan of this.plans.values()) {
       if (
         this.owners.get(plan.id) === userId &&
@@ -55,18 +62,22 @@ export class InMemoryPlanRepository extends PlanRepository {
     userId: string,
     idempotencyKey: string,
   ): Promise<GeneratedPlan | null> {
-    for (const plan of this.plans.values()) {
-      if (
-        this.owners.get(plan.id) === userId &&
-        this.idempotencyKeys.get(plan.id) === idempotencyKey
-      ) {
-        return clone(plan);
-      }
-    }
-    return null;
+    const matches = [...this.plans.values()]
+      .filter(
+        (plan) =>
+          this.owners.get(plan.id) === userId &&
+          this.idempotencyKeys.get(plan.id) === idempotencyKey,
+      )
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    return matches[0] ? clone(matches[0]) : null;
   }
 
-  async save(input: SavePlanInput): Promise<GeneratedPlan> {
+  async save(input: SavePlanInput): Promise<SavePlanOutcome> {
+    if (this.conflictPlan) {
+      const winner = clone(this.conflictPlan);
+      this.conflictPlan = null;
+      return { plan: winner, reused: true };
+    }
     for (const [id, plan] of this.plans) {
       if (this.owners.get(id) === input.userId && plan.status === 'active') {
         this.plans.set(id, { ...plan, status: 'superseded' });
@@ -78,7 +89,7 @@ export class InMemoryPlanRepository extends PlanRepository {
     if (input.idempotencyKey) {
       this.idempotencyKeys.set(input.plan.id, input.idempotencyKey);
     }
-    return clone(input.plan);
+    return { plan: clone(input.plan), reused: false };
   }
 
   async markSuperseded(planId: string, userId: string): Promise<void> {

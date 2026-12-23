@@ -309,11 +309,12 @@ export interface RiskFlagIntegrity {
   acceptedRiskRulesetVersions: string[];
   ttlHours: number;
   staleness: {
-    rejectWhen: Array<{
+    recomputeWhen: Array<{
       id: string;
       when: RuleCondition;
-      errorCode: string;
+      action: string;
     }>;
+    note?: string;
   };
   completeness: {
     s3FieldPaths: string[];
@@ -338,6 +339,37 @@ export interface RiskFlagIntegrity {
   };
 }
 
+export interface RecomputePolicy {
+  enabled: boolean;
+  /** 当前实现唯一接受的风险规则版本（H-14） */
+  currentRiskRulesetVersion: string;
+  acceptedRiskRulesetVersions: string[];
+  triggerOn: string[];
+  usesCurrentProfileAndRuleset: boolean;
+  ttlHours: number;
+  /** 禁止用多版本白名单把画像旧版本判定为新鲜（H-14） */
+  multiVersionWhitelistForbidden: boolean;
+  writeBack: {
+    /** 必须包含 version / riskEvaluatedAt / riskDigest（H-15） */
+    casFields: string[];
+    preserveProfileVersion: boolean;
+    preserveUpdatedAt: boolean;
+    appendAuditSource: string;
+  };
+  onCasConflict: {
+    action: string;
+    failClosedErrorCodes: string[];
+    note?: string;
+  };
+  onUnavailable: {
+    decision: string;
+    httpStatus: number;
+    errorCodes: string[];
+    neverTreatAsNoRisk: boolean;
+    note?: string;
+  };
+}
+
 export interface FailClosedRule {
   id: string;
   description: string;
@@ -358,6 +390,16 @@ export interface FailClosedRule {
   audit?: string;
   sourceRules?: string[];
   note?: string;
+  /** 风险元数据失效时先按当前画像 + 当前规则自动重算（R-PLAN-003 §8.3） */
+  recompute?: {
+    trigger: string;
+    usesCurrentProfileAndRuleset: boolean;
+    onFailure: {
+      decision: string;
+      httpStatus: number;
+      errorCodes: string[];
+    };
+  };
 }
 
 export interface ActionLibraryDefinition {
@@ -497,6 +539,7 @@ export interface Ruleset {
     missing_s3: MissingS3Profile;
   };
   riskFlagIntegrity: RiskFlagIntegrity;
+  recomputePolicy: RecomputePolicy;
   cachePolicy: {
     planCacheKeyParts: string[];
     planCacheTtlHours: number;

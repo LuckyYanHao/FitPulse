@@ -185,6 +185,18 @@ export type RiskHistorySource =
   | 'auto_reevaluation';
 
 /**
+ * 风险事件触发来源（R-PLAN-003 v1.2 B-08）。
+ * 与 `source` 区分：source 描述事件语义（写入/自动重算），triggerSource 描述实际触发入口，
+ * 便于审计定位「这次重算是计划生成触发还是训练开始触发」。
+ */
+export type RiskEventTriggerSource =
+  | 'profile_create'
+  | 'profile_update'
+  | 'plan_generation'
+  | 'training_start'
+  | 'migration_backfill';
+
+/**
  * 追加式风险评估历史（R-TRACK-004 P0-02）。
  * 每次画像写入（含空风险结果）追加一条，只增不改；门禁按「当前风险 + 窗口内历史最严等级」计算，
  * 防止用户通过编辑画像自行清除医疗许可门槛。
@@ -199,6 +211,17 @@ export interface RiskHistoryEvent {
   requiresMedicalClearance: boolean;
   riskCodes: RiskCode[];
   source: RiskHistorySource;
+  /** 触发原因：画像写入固定码或重算失效原因（RISK_DIGEST_MISMATCH 等） */
+  triggerReason: string | null;
+  triggerSource: RiskEventTriggerSource;
+  /** 重算前风险码，用于审计「加严/解除」差异，不存健康明文 */
+  previousRiskCodes: RiskCode[];
+  previousMaxSeverity: RiskSeverityLevel;
+  previousRiskDigest: string | null;
+  /** 用户 UUID 或 system:risk-reevaluation（服务端自动重算） */
+  actor: string | null;
+  /** 关联请求 ID；训练开始无请求上下文时为 null */
+  requestId: string | null;
   createdAt: string;
 }
 

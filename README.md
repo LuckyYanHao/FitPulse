@@ -112,7 +112,7 @@ docker compose -f infra/docker-compose.yml --profile app up
 | `pnpm check:mini`                        | 小程序 JSON/JS/页面完整性静态校验                   | ✅ 通过：2 页面 / 5 JSON / 4 JS                                                |
 | `pnpm verify`                            | 上述 lint + test + build + check:mini 串行门禁      | ✅ 通过                                                                        |
 | `pnpm format:check`                      | Prettier 格式检查                                   | ✅ 通过                                                                        |
-| `pnpm --filter @fitpulse/api db:migrate` | 应用 SQL 迁移                                       | ✅ 14 个迁移全部应用（`0001`–`0014`）                                          |
+| `pnpm --filter @fitpulse/api db:migrate` | 应用 SQL 迁移                                       | ✅ 15 个迁移全部应用（`0001`–`0015`）                                          |
 | `pnpm --filter @fitpulse/api db:seed`    | 写入开发种子（仅 S1/S2，可重复执行）                | ✅ 通过，重复执行不产生重复数据                                                |
 
 运行时 HTTP 实测（API 以 `node apps/api/dist/main.js` 启动，连接真实 PostgreSQL 17.5）：

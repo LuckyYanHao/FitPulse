@@ -13,6 +13,7 @@ import type {
   ProfileStatus,
   ProfileWritableState,
   RiskCode,
+  RiskEventTriggerSource,
   RiskFlag,
   RiskHistoryEvent,
   RiskHistorySource,
@@ -81,6 +82,13 @@ export interface RiskHistoryRow {
   requires_medical_clearance: boolean;
   risk_codes: RiskCode[];
   source: RiskHistorySource;
+  trigger_reason: string | null;
+  trigger_source: RiskEventTriggerSource;
+  previous_risk_codes: RiskCode[] | null;
+  previous_max_severity: RiskSeverityLevel | null;
+  previous_risk_digest: string | null;
+  actor: string | null;
+  request_id: string | null;
   created_at: Date | string;
 }
 
@@ -236,6 +244,13 @@ export function mapRiskHistoryRow(row: RiskHistoryRow): RiskHistoryEvent {
     requiresMedicalClearance: row.requires_medical_clearance,
     riskCodes: row.risk_codes,
     source: row.source,
+    triggerReason: row.trigger_reason,
+    triggerSource: row.trigger_source,
+    previousRiskCodes: row.previous_risk_codes ?? [],
+    previousMaxSeverity: row.previous_max_severity ?? 'none',
+    previousRiskDigest: row.previous_risk_digest,
+    actor: row.actor,
+    requestId: row.request_id,
     createdAt: toIsoString(row.created_at),
   };
 }

@@ -27,6 +27,7 @@
     "unknownProfiles",
     "riskFlagIntegrity",
     "cachePolicy",
+    "recomputePolicy",
     "failClosed",
     "actionLibrary",
     "textValidation",
@@ -965,6 +966,9 @@
       "items": {
         "$ref": "#/$defs/openItem"
       }
+    },
+    "recomputePolicy": {
+      "$ref": "#/$defs/recomputePolicy"
     }
   },
   "$defs": {
@@ -1255,6 +1259,7 @@
         "RATE_LIMITED",
         "RULESET_CHANGED",
         "PLAN_GENERATION_UNAVAILABLE",
+        "RECORDING_UNAVAILABLE",
         "INTERNAL_ERROR"
       ]
     },
@@ -2231,10 +2236,10 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "rejectWhen"
+            "recomputeWhen"
           ],
           "properties": {
-            "rejectWhen": {
+            "recomputeWhen": {
               "type": "array",
               "minItems": 1,
               "items": {
@@ -2243,7 +2248,7 @@
                 "required": [
                   "id",
                   "when",
-                  "errorCode"
+                  "action"
                 ],
                 "properties": {
                   "id": {
@@ -2253,11 +2258,14 @@
                   "when": {
                     "$ref": "#/$defs/condition"
                   },
-                  "errorCode": {
-                    "$ref": "#/$defs/errorCodeName"
+                  "action": {
+                    "const": "recompute"
                   }
                 }
               }
+            },
+            "note": {
+              "type": "string"
             }
           }
         },
@@ -2601,6 +2609,51 @@
         },
         "note": {
           "type": "string"
+        },
+        "recompute": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "trigger",
+            "usesCurrentProfileAndRuleset",
+            "onFailure"
+          ],
+          "properties": {
+            "trigger": {
+              "type": "string",
+              "minLength": 1
+            },
+            "usesCurrentProfileAndRuleset": {
+              "const": true
+            },
+            "onFailure": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision",
+                "httpStatus",
+                "errorCodes"
+              ],
+              "properties": {
+                "decision": {
+                  "$ref": "#/$defs/decision"
+                },
+                "httpStatus": {
+                  "type": "integer"
+                },
+                "errorCodes": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "$ref": "#/$defs/errorCodeName"
+                  }
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -3239,6 +3292,143 @@
           "type": "boolean"
         }
       }
+    },
+    "recomputePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "currentRiskRulesetVersion",
+        "acceptedRiskRulesetVersions",
+        "triggerOn",
+        "usesCurrentProfileAndRuleset",
+        "ttlHours",
+        "multiVersionWhitelistForbidden",
+        "writeBack",
+        "onCasConflict",
+        "onUnavailable"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "currentRiskRulesetVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "acceptedRiskRulesetVersions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "triggerOn": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "usesCurrentProfileAndRuleset": {
+          "const": true
+        },
+        "ttlHours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 168
+        },
+        "multiVersionWhitelistForbidden": {
+          "const": true
+        },
+        "writeBack": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "casFields",
+            "preserveProfileVersion",
+            "preserveUpdatedAt",
+            "appendAuditSource"
+          ],
+          "properties": {
+            "casFields": {
+              "type": "array",
+              "minItems": 3,
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              }
+            },
+            "preserveProfileVersion": {
+              "const": true
+            },
+            "preserveUpdatedAt": {
+              "const": true
+            },
+            "appendAuditSource": {
+              "const": "auto_reevaluation"
+            }
+          }
+        },
+        "onCasConflict": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "failClosedErrorCodes"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "minLength": 1
+            },
+            "failClosedErrorCodes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/errorCodeName"
+              }
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "onUnavailable": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decision",
+            "httpStatus",
+            "errorCodes",
+            "neverTreatAsNoRisk"
+          ],
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/decision"
+            },
+            "httpStatus": {
+              "type": "integer"
+            },
+            "errorCodes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/errorCodeName"
+              }
+            },
+            "neverTreatAsNoRisk": {
+              "const": true
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        }
+      }
     }
   },
   "x-semanticChecks": [
@@ -3256,6 +3446,9 @@
     "actionLibrary.llmContraindicationPolicy.acceptFromLlm 必须为 false 且 serverOverwrites 为 true（B-01）",
     "safetyTagDefinitions 必须覆盖 enums.forbiddenTag 全部标签（最小标签集不得遗漏）",
     "textValidation 的禁用类别必须覆盖 diagnosis / treatment / substitution_for_care / guaranteed_weight_loss / medical_threshold_disclosure",
-    "merge.workedExamples 的期望结果必须与 riskCodeRules 及 context.experienceLevel 对应经验规则的 min 合并一致（示例即断言）"
+    "merge.workedExamples 的期望结果必须与 riskCodeRules 及 context.experienceLevel 对应经验规则的 min 合并一致（示例即断言）",
+    "recomputePolicy.currentRiskRulesetVersion 必须等于 riskFlagIntegrity.acceptedRiskRulesetVersions 中的唯一当前实现版本，且 multiVersionWhitelistForbidden=true（H-14 禁止多版本白名单）",
+    "recomputePolicy.writeBack.casFields 必须同时包含 version / riskEvaluatedAt / riskDigest（H-15 CAS），且 appendAuditSource=auto_reevaluation",
+    "FC-15/FC-16/FC-17/FC-18/FC-37 必须声明 recompute，且 onFailure.httpStatus=503、errorCodes 覆盖 PLAN_GENERATION_UNAVAILABLE 与 RECORDING_UNAVAILABLE；FC-14 不得因 riskFlags 为空直接拒绝"
   ]
 }

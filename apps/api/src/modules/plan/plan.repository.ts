@@ -5,8 +5,21 @@ export interface SavePlanInput {
   profileId: string;
   profileVersion: number;
   requestDigest: string;
+  /** 生成时风险快照摘要（B-07），落库列供幂等/复用绑定与审计 */
+  riskSnapshotDigest: string;
   idempotencyKey: string | null;
   plan: GeneratedPlan;
+}
+
+/**
+ * 保存结果：
+ * - reused=false：本次真正写入新计划；
+ * - reused=true：并发唯一索引冲突，但已有计划与本次风险快照/画像/规则版本一致，
+ *   按幂等回放返回，不得误报 GENERATION_IN_PROGRESS（B-07）。
+ */
+export interface SavePlanOutcome {
+  plan: GeneratedPlan;
+  reused: boolean;
 }
 
 /**
@@ -33,7 +46,7 @@ export abstract class PlanRepository {
     idempotencyKey: string,
   ): Promise<GeneratedPlan | null>;
 
-  abstract save(input: SavePlanInput): Promise<GeneratedPlan>;
+  abstract save(input: SavePlanInput): Promise<SavePlanOutcome>;
 
   abstract markSuperseded(planId: string, userId: string): Promise<void>;
 }

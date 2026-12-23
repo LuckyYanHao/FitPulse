@@ -377,6 +377,88 @@ describe('训练计划 HTTP 契约 (e2e)', () => {
     );
   });
 
+  it('风险自动重算后同键重试：生成新计划，不回放重算前的旧计划（B-07）', async () => {
+    const profile = await createProfile(context);
+    const first = await generatePlan(context, profile.version as number, {
+      'Idempotency-Key': 'idem-recompute-0001',
+    });
+    expect(first.status).toBe(201);
+    expect(first.body.generationMeta.riskSnapshotDigest).toMatch(/^[0-9a-f]{64}$/);
+    expect(first.body.generationMeta.riskSnapshot).toMatchObject({
+      riskRulesetVersion: 'risk-rules-v1',
+      riskDigest: profile.riskDigest,
+    });
+    expect(first.body.generationMeta.restrictionSnapshot).toMatchObject({
+      restrictionLevel: first.body.restrictionLevel,
+    });
+
+    const stored = context.profiles.profiles.get(profile.id as string);
+    if (!stored) throw new Error('profile not stored');
+    stored.riskEvaluatedAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    stored.updatedAt = new Date(Date.now() - 26 * 3_600_000).toISOString();
+
+    const second = await generatePlan(context, profile.version as number, {
+      'Idempotency-Key': 'idem-recompute-0001',
+    });
+    expect(second.status).toBe(201);
+    expect(second.body.id).not.toBe(first.body.id);
+    expect(second.body.generationMeta.riskSnapshotDigest).not.toBe(
+      first.body.generationMeta.riskSnapshotDigest,
+    );
+
+    const events = context.profiles.riskEvents.get(profile.id as string) ?? [];
+    expect(events.at(-1)).toMatchObject({
+      source: 'auto_reevaluation',
+      triggerSource: 'plan_generation',
+      triggerReason: 'RISK_EVALUATED_AT_EXPIRED',
+      previousRiskDigest: profile.riskDigest,
+    });
+
+    // 元数据已新鲜：同键重试回到幂等回放，返回重算后生成的计划
+    const third = await generatePlan(context, profile.version as number, {
+      'Idempotency-Key': 'idem-recompute-0001',
+    });
+    expect(third.status).toBe(200);
+    expect(third.body.id).toBe(second.body.id);
+  });
+
+  it('同输入复用绑定风险快照：自动重算后不复用旧计划（B-07）', async () => {
+    const profile = await createProfile(context);
+    const first = await generatePlan(context, profile.version as number);
+    expect(first.status).toBe(201);
+
+    const stored = context.profiles.profiles.get(profile.id as string);
+    if (!stored) throw new Error('profile not stored');
+    stored.riskEvaluatedAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    stored.updatedAt = new Date(Date.now() - 26 * 3_600_000).toISOString();
+
+    const second = await generatePlan(context, profile.version as number);
+    expect(second.status).toBe(201);
+    expect(second.body.id).not.toBe(first.body.id);
+    expect(second.body.generationMeta.riskSnapshotDigest).not.toBe(
+      first.body.generationMeta.riskSnapshotDigest,
+    );
+  });
+
+  it('并发唯一索引冲突按幂等回放返回，不误报 GENERATION_IN_PROGRESS（B-07）', async () => {
+    const profile = await createProfile(context);
+    const winner = await generatePlan(context, profile.version as number, {
+      'Idempotency-Key': 'idem-conflict-0001',
+    });
+    expect(winner.status).toBe(201);
+
+    const storedWinner = context.plans.plans.get(winner.body.id as string);
+    if (!storedWinner) throw new Error('plan not stored');
+    context.plans.conflictPlan = storedWinner;
+    context.plans.disableReuse = true;
+
+    const replay = await generatePlan(context, profile.version as number, {
+      'Idempotency-Key': 'idem-conflict-0002',
+    });
+    expect(replay.status).toBe(200);
+    expect(replay.body.id).toBe(winner.body.id);
+  });
+
   it('客户端传入健康字段返回 400（FC-25），不信任端侧健康数据', async () => {
     const profile = await createProfile(context);
     const response = await request(context.app.getHttpServer())

@@ -33,7 +33,16 @@ const USER_EXPIRED = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000001';
 const USER_CHANGED = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000002';
 const USER_UNREADABLE = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000003';
 const USER_RESTRICTED = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000004';
-const USERS = [USER_EXPIRED, USER_CHANGED, USER_UNREADABLE, USER_RESTRICTED];
+const USER_TAMPERED = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000005';
+const USER_IDEM = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000006';
+const USERS = [
+  USER_EXPIRED,
+  USER_CHANGED,
+  USER_UNREADABLE,
+  USER_RESTRICTED,
+  USER_TAMPERED,
+  USER_IDEM,
+];
 
 interface PlanSessionRef {
   planId: string;
@@ -91,11 +100,19 @@ describeDb('风险元数据自动重算真库 e2e（需要 PostgreSQL + 0014 迁
       });
   }
 
-  async function generatePlan(userId: string, profileVersion: number): Promise<request.Response> {
-    return request(app.getHttpServer())
+  async function generatePlan(
+    userId: string,
+    profileVersion: number,
+    idempotencyKey?: string,
+  ): Promise<request.Response> {
+    const req = request(app.getHttpServer())
       .post('/api/v1/plans')
       .set('X-User-Id', userId)
       .send({ profileVersion });
+    if (idempotencyKey) {
+      req.set('Idempotency-Key', idempotencyKey);
+    }
+    return req;
   }
 
   function firstTrainingSession(plan: Record<string, unknown>): PlanSessionRef {
@@ -173,12 +190,115 @@ describeDb('风险元数据自动重算真库 e2e（需要 PostgreSQL + 0014 迁
     expect(after.risk_digest).toMatch(/^[0-9a-f]{64}$/);
     expect(after.risk_evaluated_at.getTime()).toBeGreaterThan(before.risk_evaluated_at.getTime());
 
-    const event = await pool.query<{ source: string }>(
-      `SELECT source FROM profile_risk_events
+    const event = await pool.query<{
+      source: string;
+      trigger_reason: string;
+      trigger_source: string;
+      previous_risk_codes: string[];
+      previous_max_severity: string;
+      previous_risk_digest: string | null;
+      actor: string;
+      request_id: string | null;
+    }>(
+      `SELECT source, trigger_reason, trigger_source, previous_risk_codes,
+              previous_max_severity, previous_risk_digest, actor, request_id
+         FROM profile_risk_events
         WHERE profile_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`,
       [profileId],
     );
-    expect(event.rows[0]?.source).toBe('auto_reevaluation');
+    expect(event.rows[0]).toMatchObject({
+      source: 'auto_reevaluation',
+      trigger_reason: 'RISK_EVALUATED_AT_EXPIRED',
+      trigger_source: 'plan_generation',
+      previous_risk_codes: [],
+      previous_max_severity: 'none',
+      previous_risk_digest: before.risk_digest,
+      actor: 'system:risk-reevaluation',
+    });
+  });
+
+  it('riskDigest 内容被篡改（时间仍新鲜）：按 H-12 判为失效并重算，不消费旧结论', async () => {
+    const created = await createProfile(USER_TAMPERED);
+    expect(created.status).toBe(201);
+    const profileId = created.body.id as string;
+
+    await pool.query(
+      `UPDATE profiles
+          SET risk_digest = $2,
+              risk_evaluated_at = now(),
+              updated_at = now() - interval '1 hour'
+        WHERE id = $1`,
+      [profileId, 'f'.repeat(64)],
+    );
+
+    const generated = await generatePlan(USER_TAMPERED, created.body.version as number);
+    expect(generated.status).toBe(201);
+
+    const after = await readRiskMetadata(profileId);
+    expect(after.risk_digest).not.toBe('f'.repeat(64));
+    expect(after.risk_digest).toMatch(/^[0-9a-f]{64}$/);
+
+    const event = await pool.query<{ trigger_reason: string; trigger_source: string }>(
+      `SELECT trigger_reason, trigger_source FROM profile_risk_events
+        WHERE profile_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [profileId],
+    );
+    expect(event.rows[0]).toEqual({
+      trigger_reason: 'RISK_DIGEST_MISMATCH',
+      trigger_source: 'plan_generation',
+    });
+  });
+
+  it('自动重算后同键重试：生成新计划并绑定新风险快照，不回放旧计划（B-07）', async () => {
+    const created = await createProfile(USER_IDEM);
+    expect(created.status).toBe(201);
+    const profileId = created.body.id as string;
+
+    const first = await generatePlan(
+      USER_IDEM,
+      created.body.version as number,
+      'db-idem-recompute-0001',
+    );
+    expect(first.status).toBe(201);
+    const firstSnapshot = first.body.generationMeta.riskSnapshotDigest as string;
+    expect(firstSnapshot).toMatch(/^[0-9a-f]{64}$/);
+
+    const firstRow = await pool.query<{
+      risk_snapshot_digest: string;
+      restriction_snapshot: Record<string, unknown>;
+    }>(`SELECT risk_snapshot_digest, restriction_snapshot FROM plans WHERE id = $1`, [
+      first.body.id,
+    ]);
+    expect(firstRow.rows[0]?.risk_snapshot_digest).toBe(firstSnapshot);
+    expect(firstRow.rows[0]?.restriction_snapshot).toMatchObject({
+      restrictionLevel: first.body.restrictionLevel,
+    });
+
+    await expireRiskMetadata(profileId);
+
+    const second = await generatePlan(
+      USER_IDEM,
+      created.body.version as number,
+      'db-idem-recompute-0001',
+    );
+    expect(second.status).toBe(201);
+    expect(second.body.id).not.toBe(first.body.id);
+    expect(second.body.generationMeta.riskSnapshotDigest).not.toBe(firstSnapshot);
+
+    const statuses = await pool.query<{ id: string; status: string }>(
+      `SELECT id, status FROM plans WHERE user_id = $1 ORDER BY created_at`,
+      [USER_IDEM],
+    );
+    expect(statuses.rows.find((row) => row.id === first.body.id)?.status).toBe('superseded');
+    expect(statuses.rows.find((row) => row.id === second.body.id)?.status).toBe('active');
+
+    const third = await generatePlan(
+      USER_IDEM,
+      created.body.version as number,
+      'db-idem-recompute-0001',
+    );
+    expect(third.status).toBe(200);
+    expect(third.body.id).toBe(second.body.id);
   });
 
   it('画像版本已变化：计划生成与开始训练仍按 PROFILE_CHANGED 拒绝', async () => {

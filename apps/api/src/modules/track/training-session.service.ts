@@ -217,10 +217,15 @@ export class TrainingSessionService {
     try {
       if (profile && profile.version === plan.profileVersion) {
         const policy: RiskFreshnessPolicy = {
+          currentRiskRulesetVersion: ruleset.recomputePolicy.currentRiskRulesetVersion,
           acceptedRiskRulesetVersions: ruleset.riskFlagIntegrity.acceptedRiskRulesetVersions,
           ttlHours: ruleset.riskFlagIntegrity.ttlHours,
         };
-        const freshness = await this.riskReevaluation.ensureFresh(profile, policy);
+        const freshness = await this.riskReevaluation.ensureFresh(profile, policy, {
+          triggerSource: 'training_start',
+          actor: 'system:risk-reevaluation',
+          requestId: null,
+        });
         profile = freshness.profile;
         if (freshness.reevaluated) {
           this.logger.warn(

@@ -328,7 +328,8 @@ export function evaluateConstraints(profile: Profile, ruleset: Ruleset): PlanCon
   if (profile.riskRulesetVersion === null) {
     throw ApiError.riskEvaluationMissing('缺少风险规则集版本，无法确认风险标记有效性');
   }
-  if (!ruleset.riskFlagIntegrity.acceptedRiskRulesetVersions.includes(profile.riskRulesetVersion)) {
+  // H-14：只接受当前实现版本；多版本白名单不得把旧版本当作可用
+  if (profile.riskRulesetVersion !== ruleset.recomputePolicy.currentRiskRulesetVersion) {
     // 上游规则漂移：不按无风险处理，按最保守画像降级
     constraint.applyUnknownRiskCode('riskFlagIntegrity.partialFailureRule');
   }
