@@ -112,7 +112,7 @@ docker compose -f infra/docker-compose.yml --profile app up
 | `pnpm check:mini`                        | 小程序 JSON/JS/页面完整性静态校验                   | ✅ 通过：2 页面 / 5 JSON / 4 JS                                                |
 | `pnpm verify`                            | 上述 lint + test + build + check:mini 串行门禁      | ✅ 通过                                                                        |
 | `pnpm format:check`                      | Prettier 格式检查                                   | ✅ 通过                                                                        |
-| `pnpm --filter @fitpulse/api db:migrate` | 应用 SQL 迁移                                       | ✅ 15 个迁移全部应用（`0001`–`0015`）                                          |
+| `pnpm --filter @fitpulse/api db:migrate` | 应用 SQL 迁移                                       | ✅ 16 个迁移全部应用（`0001`–`0016`）                                          |
 | `pnpm --filter @fitpulse/api db:seed`    | 写入开发种子（仅 S1/S2，可重复执行）                | ✅ 通过，重复执行不产生重复数据                                                |
 
 运行时 HTTP 实测（API 以 `node apps/api/dist/main.js` 启动，连接真实 PostgreSQL 17.5）：
@@ -233,6 +233,10 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 | `POST /api/v1/auth/refresh`  | 旋转 refresh token                                     | 200 新令牌对 | 400、401（过期/已吊销/重放）                                   |
 | `POST /api/v1/auth/logout`   | 登出（仅凭 refresh token，幂等）                       | 204          | 400                                                            |
 | `GET /api/v1/auth/me`        | 当前账号                                               | 200          | 401                                                            |
+| `DELETE /api/v1/auth/me`     | 注销账号（级联擦除数据 + 吊销令牌 + 幂等回执）         | 200 注销回执 | 401                                                            |
+
+- 注销（R-USER-002 / BUG-004）：单事务吊销全部 refresh token、级联删除画像/计划/训练数据并物理删除账号；首次返回 `erased=true` 与删除范围/计数，重复调用返回同一 `receiptId` 且 `alreadyErased=true`。
+- 注销后旧 access token 立即失效（服务端校验账号仍存在且 `active`）；审计 `account_erasure_log` 为 append-only，只含范围/计数/追踪 ID，不含邮箱、密码哈希与健康明文。
 
 - access token：JWT/HS256，15 分钟；refresh token：不透明随机串，7 天，服务端只存 SHA-256 摘要。
 - refresh 旋转后旧 token 立即失效；旧 token 被重放会吊销该用户全部有效 refresh token。

@@ -17,6 +17,7 @@ import { InMemoryProfileRepository } from './support/in-memory-profile.repositor
 describe('账号与会话 HTTP 契约 (e2e)', () => {
   let app: INestApplication;
   let authRepository: InMemoryAuthRepository;
+  let profileRepository: InMemoryProfileRepository;
   const originalAuthMode = process.env.AUTH_MODE;
 
   beforeAll(() => {
@@ -28,12 +29,14 @@ describe('账号与会话 HTTP 契约 (e2e)', () => {
   });
 
   beforeEach(async () => {
-    authRepository = new InMemoryAuthRepository();
+    profileRepository = new InMemoryProfileRepository();
+    // 注销账号需要级联清理画像数据：内存账号仓储委托内存画像仓储执行同一擦除语义
+    authRepository = new InMemoryAuthRepository(profileRepository);
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(AuthRepository)
       .useValue(authRepository)
       .overrideProvider(ProfileRepository)
-      .useValue(new InMemoryProfileRepository())
+      .useValue(profileRepository)
       .compile();
 
     app = moduleRef.createNestApplication();
@@ -222,5 +225,68 @@ describe('账号与会话 HTTP 契约 (e2e)', () => {
       .set('Authorization', `Bearer ${userB.body.tokens.accessToken}`);
     expect(crossRead.status).toBe(404);
     expect(crossRead.body.error.code).toBe('PROFILE_NOT_FOUND');
+  });
+
+  it('注销账号：级联擦除数据、令牌立即失效、重复调用幂等', async () => {
+    const registered = await register('erase@fitpulse.test');
+    const accessToken: string = registered.body.tokens.accessToken;
+    const refreshToken: string = registered.body.tokens.refreshToken;
+    const userId: string = registered.body.user.id;
+
+    const created = await request(app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send(validProfilePayload());
+    expect(created.status).toBe(201);
+
+    const erased = await request(app.getHttpServer())
+      .delete('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('X-Request-Id', 'erase-account-001');
+    expect(erased.status).toBe(200);
+    expect(erased.headers['cache-control']).toBe('no-store');
+    expect(erased.body).toMatchObject({
+      userId,
+      profileId: created.body.id,
+      erased: true,
+      alreadyErased: false,
+    });
+    expect(erased.body.receiptId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(erased.body.deleted).toMatchObject({ users: 1, profiles: 1, refreshTokens: 1 });
+    expect(erased.body.scope).toEqual(
+      expect.arrayContaining(['profile', 'plans', 'workout_sessions', 'refresh_tokens', 'users']),
+    );
+
+    // 画像数据已擦除，且旧 token 不能再读取/新建任何数据（账号不存在 → 401）
+    await expect(profileRepository.findByUserId(userId)).resolves.toBeNull();
+    const me = await request(app.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`);
+    expect(me.status).toBe(401);
+    const profileRead = await request(app.getHttpServer())
+      .get('/api/v1/profiles/me')
+      .set('Authorization', `Bearer ${accessToken}`);
+    expect(profileRead.status).toBe(401);
+    const recreate = await request(app.getHttpServer())
+      .post('/api/v1/profiles')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send(validProfilePayload());
+    expect(recreate.status).toBe(401);
+    const refreshed = await refresh(refreshToken);
+    expect(refreshed.status).toBe(401);
+    const relogin = await login('erase@fitpulse.test');
+    expect(relogin.status).toBe(401);
+
+    // 幂等重放：同一回执，不再新增审计
+    const replay = await request(app.getHttpServer())
+      .delete('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toMatchObject({
+      receiptId: erased.body.receiptId,
+      erased: false,
+      alreadyErased: true,
+    });
+    expect(authRepository.accountErasures.size).toBe(1);
   });
 });

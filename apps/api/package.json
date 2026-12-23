@@ -14,7 +14,7 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
-    "test:db": "RUN_DB_TESTS=1 jest --testPathPattern 'db.e2e-spec'",
+    "test:db": "RUN_DB_TESTS=1 jest --runInBand --testPathPattern 'db.e2e-spec'",
     "db:migrate": "node scripts/migrate.mjs up",
     "db:rollback": "node scripts/migrate.mjs down",
     "db:status": "node scripts/migrate.mjs status",

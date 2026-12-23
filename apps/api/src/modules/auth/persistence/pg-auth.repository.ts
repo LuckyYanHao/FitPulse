@@ -1,7 +1,13 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import type { PoolClient } from 'pg';
 import { PG_POOL } from '../../../database/database.module';
+import { maskId } from '../../../common/logging/redaction';
+import { ERASURE_SCOPE } from '../../profile/profile.repository';
 import type {
+  AccountErasureCounts,
+  AccountErasureReceipt,
   AuthUserRecord,
   CreateRefreshTokenInput,
   CreateUserInput,
@@ -9,7 +15,7 @@ import type {
   RotateRefreshTokenInput,
   UserStatus,
 } from '../auth.repository';
-import { AuthRepository } from '../auth.repository';
+import { ACCOUNT_ERASURE_SCOPE, AuthRepository } from '../auth.repository';
 
 const USER_COLUMNS = 'id, email, password_hash, status, created_at, updated_at';
 
@@ -28,6 +34,20 @@ interface RefreshTokenRow {
   expires_at: Date;
   revoked_at: Date | null;
   rotated_from: string | null;
+}
+
+interface AccountErasureRow {
+  id: string;
+  profile_id: string | null;
+  scope: string[];
+  deleted_users: number;
+  deleted_profiles: number;
+  deleted_plans: number;
+  deleted_sessions: number;
+  deleted_set_logs: number;
+  deleted_safety_events: number;
+  revoked_refresh_tokens: number;
+  created_at: Date;
 }
 
 const UNIQUE_VIOLATION = '23505';
@@ -137,6 +157,197 @@ export class PgAuthRepository extends AuthRepository {
     }
     return count;
   }
+
+  /**
+   * 账号注销（R-USER-002）：
+   * - 按 user_id 加事务级 advisory lock，串行化同一账号的并发注销，保证只写一条注销审计；
+   * - 先统计画像/计划/会话/组记录/安全事件行数，再物理删除画像，由外键 CASCADE 清理训练数据；
+   * - 显式吊销全部 refresh token（计数入审计），随后物理删除 users（CASCADE 清空令牌行）；
+   * - 画像删除沿用 `profile_erasure_log` 审计，账号级范围另写 `account_erasure_log`；
+   * - 两张审计表都只含范围/计数/追踪 ID，不含邮箱、密码哈希、令牌摘要与健康明文。
+   */
+  async eraseAccount(userId: string, requestId: string | null): Promise<AccountErasureReceipt> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [userId]);
+
+      const owned = await client.query<{ id: string }>(
+        `SELECT id FROM users WHERE id = $1 FOR UPDATE`,
+        [userId],
+      );
+      const requestedAt = new Date().toISOString();
+
+      if (!owned.rows[0]) {
+        const prior = await client.query<AccountErasureRow>(
+          `SELECT id, profile_id, scope, deleted_users, deleted_profiles, deleted_plans,
+                  deleted_sessions, deleted_set_logs, deleted_safety_events,
+                  revoked_refresh_tokens, created_at
+             FROM account_erasure_log
+            WHERE user_id = $1
+            ORDER BY created_at DESC
+            LIMIT 1`,
+          [userId],
+        );
+        await client.query('COMMIT');
+        const row = prior.rows[0];
+        if (!row) {
+          const completedAt = new Date().toISOString();
+          return {
+            receiptId: null,
+            userId,
+            profileId: null,
+            erased: false,
+            alreadyErased: true,
+            requestedAt,
+            completedAt,
+            scope: [...ACCOUNT_ERASURE_SCOPE],
+            deleted: emptyAccountErasureCounts(),
+          };
+        }
+        return {
+          receiptId: row.id,
+          userId,
+          profileId: row.profile_id,
+          erased: false,
+          alreadyErased: true,
+          requestedAt: row.created_at.toISOString(),
+          completedAt: row.created_at.toISOString(),
+          scope: row.scope,
+          deleted: {
+            users: row.deleted_users,
+            profiles: row.deleted_profiles,
+            plans: row.deleted_plans,
+            workoutSessions: row.deleted_sessions,
+            workoutSetLogs: row.deleted_set_logs,
+            workoutSafetyEvents: row.deleted_safety_events,
+            refreshTokens: row.revoked_refresh_tokens,
+          },
+        };
+      }
+
+      const profile = await client.query<{ id: string }>(
+        `SELECT id FROM profiles
+          WHERE user_id = $1 AND deleted_at IS NULL
+          FOR UPDATE`,
+        [userId],
+      );
+      const profileId = profile.rows[0]?.id ?? null;
+      const counted = profileId
+        ? await client.query<{
+            plans: string;
+            sessions: string;
+            set_logs: string;
+            safety_events: string;
+          }>(
+            `SELECT
+               (SELECT count(*) FROM plans WHERE profile_id = $1) AS plans,
+               (SELECT count(*) FROM workout_sessions WHERE profile_id = $1) AS sessions,
+               (SELECT count(*) FROM workout_set_logs l
+                  JOIN workout_sessions s ON s.id = l.session_id
+                 WHERE s.profile_id = $1) AS set_logs,
+               (SELECT count(*) FROM workout_safety_events e
+                  JOIN workout_sessions s ON s.id = e.session_id
+                 WHERE s.profile_id = $1) AS safety_events`,
+            [profileId],
+          )
+        : null;
+      const countedRow = counted?.rows[0];
+      const deleted: AccountErasureCounts = {
+        users: 1,
+        profiles: profileId ? 1 : 0,
+        plans: Number(countedRow?.plans ?? 0),
+        workoutSessions: Number(countedRow?.sessions ?? 0),
+        workoutSetLogs: Number(countedRow?.set_logs ?? 0),
+        workoutSafetyEvents: Number(countedRow?.safety_events ?? 0),
+        refreshTokens: 0,
+      };
+
+      const receiptId = randomUUID();
+
+      // 画像删除沿用 R-PROFILE-001 F-11 的审计模式（同一回执 ID，便于跨表追溯）
+      if (profileId) {
+        await client.query(
+          `INSERT INTO profile_erasure_log (
+             id, user_id, profile_id, request_id, scope,
+             deleted_profiles, deleted_plans, deleted_sessions, deleted_set_logs,
+             deleted_safety_events, source
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'api')`,
+          [
+            receiptId,
+            userId,
+            profileId,
+            requestId,
+            [...ERASURE_SCOPE],
+            deleted.profiles,
+            deleted.plans,
+            deleted.workoutSessions,
+            deleted.workoutSetLogs,
+            deleted.workoutSafetyEvents,
+          ],
+        );
+        await client.query(`DELETE FROM profiles WHERE id = $1 AND user_id = $2`, [
+          profileId,
+          userId,
+        ]);
+      }
+
+      const revoked = await client.query(
+        `UPDATE refresh_tokens
+            SET revoked_at = $2
+          WHERE user_id = $1 AND revoked_at IS NULL`,
+        [userId, new Date()],
+      );
+      deleted.refreshTokens = revoked.rowCount ?? 0;
+
+      const removedUsers = await client.query(`DELETE FROM users WHERE id = $1`, [userId]);
+      deleted.users = removedUsers.rowCount ?? 0;
+
+      await client.query(
+        `INSERT INTO account_erasure_log (
+           id, user_id, profile_id, request_id, scope,
+           deleted_users, deleted_profiles, deleted_plans, deleted_sessions,
+           deleted_set_logs, deleted_safety_events, revoked_refresh_tokens, source
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'api')`,
+        [
+          receiptId,
+          userId,
+          profileId,
+          requestId,
+          [...ACCOUNT_ERASURE_SCOPE],
+          deleted.users,
+          deleted.profiles,
+          deleted.plans,
+          deleted.workoutSessions,
+          deleted.workoutSetLogs,
+          deleted.workoutSafetyEvents,
+          deleted.refreshTokens,
+        ],
+      );
+
+      await client.query('COMMIT');
+
+      this.logger.log(
+        `账号已注销 userId=${maskId(userId)} receiptId=${receiptId} users=${deleted.users} profiles=${deleted.profiles} refreshTokens=${deleted.refreshTokens}`,
+      );
+      return {
+        receiptId,
+        userId,
+        profileId,
+        erased: true,
+        alreadyErased: false,
+        requestedAt,
+        completedAt: new Date().toISOString(),
+        scope: [...ACCOUNT_ERASURE_SCOPE],
+        deleted,
+      };
+    } catch (error) {
+      await safeRollback(client);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 }
 
 function mapUser(row: UserRow): AuthUserRecord {
@@ -167,6 +378,26 @@ function isUniqueViolation(error: unknown): boolean {
     'code' in error &&
     (error as { code?: unknown }).code === UNIQUE_VIOLATION
   );
+}
+
+function emptyAccountErasureCounts(): AccountErasureCounts {
+  return {
+    users: 0,
+    profiles: 0,
+    plans: 0,
+    workoutSessions: 0,
+    workoutSetLogs: 0,
+    workoutSafetyEvents: 0,
+    refreshTokens: 0,
+  };
+}
+
+async function safeRollback(client: PoolClient): Promise<void> {
+  try {
+    await client.query('ROLLBACK');
+  } catch {
+    // 连接已断开时回滚会失败，忽略即可（事务已由数据库自动回滚）
+  }
 }
 
 function maskUserId(userId: string): string {

@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ApiError } from '../../common/errors/api-error';
 import type { AppConfig } from '../../config/configuration';
-import type { AuthUserRecord } from './auth.repository';
+import type { AccountErasureReceipt, AuthUserRecord } from './auth.repository';
 import { AuthRepository } from './auth.repository';
 import { isValidEmail, normalizeEmail } from './domain/email';
 import { checkPasswordPolicy } from './domain/password-policy';
@@ -184,6 +184,18 @@ export class AuthService {
       throw ApiError.tokenInvalid();
     }
     return toUserView(user);
+  }
+
+  /**
+   * 注销账号（R-USER-002 / BUG-004）：撤回授权后级联删除画像/计划/训练数据与登录凭据。
+   * 幂等：账号已删除时返回最近一次回执；日志只输出掩码后的 ID 与计数，不含邮箱或健康数据。
+   */
+  async eraseAccount(userId: string, requestId: string | null): Promise<AccountErasureReceipt> {
+    const receipt = await this.repository.eraseAccount(userId, requestId);
+    this.logger.log(
+      `账号注销 userId=${maskUserId(userId)} erased=${receipt.erased} alreadyErased=${receipt.alreadyErased} receiptId=${receipt.receiptId ?? 'none'}`,
+    );
+    return receipt;
   }
 
   private async issueTokens(userId: string): Promise<TokenBundle> {

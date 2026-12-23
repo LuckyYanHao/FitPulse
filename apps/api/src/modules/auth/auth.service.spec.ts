@@ -278,4 +278,52 @@ describe('AuthService', () => {
     expect(user).toMatchObject({ id: session.user.id, email: 'me@fitpulse.test' });
     expect(user).not.toHaveProperty('passwordHash');
   });
+
+  it('注销账号：吊销全部令牌并删除账号，重复调用返回同一回执', async () => {
+    const session = await context.service.register({
+      email: 'erase@fitpulse.test',
+      password: PASSWORD,
+    });
+    // 再登录一次，确保注销要吊销多个刷新令牌
+    await context.service.login(
+      { email: 'erase@fitpulse.test', password: PASSWORD },
+      { ip: '127.0.0.1' },
+    );
+
+    const receipt = await context.service.eraseAccount(session.user.id, 'erase-trace-001');
+
+    expect(receipt).toMatchObject({
+      userId: session.user.id,
+      erased: true,
+      alreadyErased: false,
+      profileId: null,
+    });
+    expect(receipt.receiptId).toEqual(expect.any(String));
+    expect(receipt.deleted).toMatchObject({ users: 1, profiles: 0, refreshTokens: 2 });
+    expect(receipt.scope).toEqual(
+      expect.arrayContaining(['profile', 'plans', 'refresh_tokens', 'users']),
+    );
+
+    await expect(context.repository.findUserById(session.user.id)).resolves.toBeNull();
+    await expect(context.repository.findUserByEmail('erase@fitpulse.test')).resolves.toBeNull();
+    const refreshError = await captureError(context.service.refresh(session.tokens.refreshToken));
+    expect(refreshError.getStatus()).toBe(401);
+    const meError = await captureError(context.service.getCurrentUser(session.user.id));
+    expect(meError.getStatus()).toBe(401);
+
+    const replay = await context.service.eraseAccount(session.user.id, null);
+    expect(replay).toMatchObject({
+      receiptId: receipt.receiptId,
+      erased: false,
+      alreadyErased: true,
+    });
+    expect(context.repository.accountErasures.size).toBe(1);
+  });
+
+  it('从未存在的账号注销返回 alreadyErased 且不写审计', async () => {
+    const receipt = await context.service.eraseAccount(randomUUID(), null);
+
+    expect(receipt).toMatchObject({ receiptId: null, erased: false, alreadyErased: true });
+    expect(context.repository.accountErasures.size).toBe(0);
+  });
 });

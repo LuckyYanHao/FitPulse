@@ -1,3 +1,5 @@
+import { ERASURE_SCOPE } from '../profile/profile.repository';
+
 export type UserStatus = 'active' | 'disabled';
 
 /** 账号记录（仅仓储层可见 passwordHash，禁止出现在任何 HTTP 响应或日志中） */
@@ -39,6 +41,38 @@ export interface RotateRefreshTokenInput {
   nextExpiresAt: Date;
 }
 
+/** 账号注销范围：复用画像删除范围，并追加登录凭据与账号本身 */
+export const ACCOUNT_ERASURE_SCOPE = [...ERASURE_SCOPE, 'refresh_tokens', 'users'] as const;
+
+export interface AccountErasureCounts {
+  users: number;
+  profiles: number;
+  plans: number;
+  workoutSessions: number;
+  workoutSetLogs: number;
+  workoutSafetyEvents: number;
+  /** 注销时吊销的 refresh token 行数（只记数量，不记摘要） */
+  refreshTokens: number;
+}
+
+/**
+ * 账号注销回执（R-USER-002 / BUG-004）。
+ * 与 `DELETE /profiles/me` 保持同一擦除语义：重复调用返回同一 receiptId，
+ * `erased=false` 且 `alreadyErased=true`，保证端侧重试安全。
+ */
+export interface AccountErasureReceipt {
+  receiptId: string | null;
+  userId: string;
+  /** 被删除的画像 ID；账号从未建档时为 null */
+  profileId: string | null;
+  erased: boolean;
+  alreadyErased: boolean;
+  requestedAt: string;
+  completedAt: string;
+  scope: string[];
+  deleted: AccountErasureCounts;
+}
+
 /**
  * 账号与刷新令牌仓储端口。
  * 并发安全由仓储层保证：旋转必须用「条件更新 + 插入」单事务完成，
@@ -63,4 +97,11 @@ export abstract class AuthRepository {
 
   /** 吊销某用户全部未失效令牌（重放检测/停用账号时使用），返回影响行数 */
   abstract revokeAllRefreshTokens(userId: string, revokedAt: Date): Promise<number>;
+
+  /**
+   * 注销账号（R-USER-002）：单事务内吊销全部刷新令牌、级联删除画像/计划/训练数据，
+   * 物理删除账号并写 append-only 审计（不含邮箱、密码哈希与任何健康字段值）。
+   * 幂等：账号已不存在时返回最近一次回执（`alreadyErased=true`），不抛 404。
+   */
+  abstract eraseAccount(userId: string, requestId: string | null): Promise<AccountErasureReceipt>;
 }
