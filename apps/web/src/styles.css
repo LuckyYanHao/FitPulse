@@ -2,7 +2,8 @@
   --bg: #eef3f6;
   --surface: #ffffff;
   --ink: #0f172a;
-  --muted: #64748b;
+  /* 同色系加深：白底 5.45:1、页面底色 4.87:1，满足 WCAG AA 正文对比度 */
+  --muted: #5b6b7f;
   --line: #e2e8f0;
   --brand: #0f766e;
   --brand-soft: #ccfbf1;
@@ -634,10 +635,20 @@ button.link:hover {
   line-height: 1.4;
 }
 
-.input:focus {
-  outline: 2px solid rgba(15, 118, 110, 0.35);
-  outline-offset: 1px;
+.input:focus-visible {
   border-color: rgba(15, 118, 110, 0.55);
+}
+
+/* 无障碍焦点环：按钮、tab、输入框、周标签统一 2px 品牌色，仅键盘可见 */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.tab:focus-visible,
+.plan-week-tab:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 
 .input--invalid {
@@ -1526,6 +1537,7 @@ a.button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-height: 44px;
   padding: 9px 16px;
   border: 1px solid var(--line);
   border-radius: 10px;
