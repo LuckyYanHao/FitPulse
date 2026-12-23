@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { ApiError } from '../../../common/errors/api-error';
 import { maskId } from '../../../common/logging/redaction';
 import type { Profile, RiskFlag } from '../../profile/domain/profile.types';
+import { RISK_CLOCK_TOLERANCE_MS } from '../../profile/domain/risk-freshness';
 import { collectRiskCodes, recentRiskHistory } from '../../profile/domain/risk-history';
 import { hasSensitiveHealthData, hasSpecialCategoryData } from '../../profile/domain/sensitivity';
 import type {
@@ -37,14 +38,6 @@ const SEVERITY_RANK: Record<string, number> = {
   caution: 1,
   high: 2,
 };
-
-/**
- * 画像「更新时间」与风险评估时间存在毫秒级写入顺序差：
- * riskEvaluatedAt 在应用层生成，updated_at 由数据库事务 now() 写入，后者必然略晚。
- * 为避免把正常写入误判为「风险早于画像更新」，比较时留 60s 容差；
- * 超过容差仍视为过期（fail-closed）。该容差为实现细节，不改变 24h TTL。
- */
-const RISK_CLOCK_TOLERANCE_MS = 60_000;
 
 /** 医生限制运动：画像契约中的高危红线，未获许可前不生成计划 */
 const MEDICAL_RESTRICTION_CODE = 'RISK_MEDICAL_RESTRICTION';

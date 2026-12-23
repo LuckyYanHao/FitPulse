@@ -6,6 +6,12 @@ import { maskId } from '../../common/logging/redaction';
 import type { AppConfig } from '../../config/configuration';
 import { ProfileRepository } from '../profile/profile.repository';
 import type { Profile } from '../profile/domain/profile.types';
+import type { RiskFreshnessPolicy } from '../profile/domain/risk-freshness';
+import {
+  RiskReevaluationService,
+  RiskReevaluationUnavailableError,
+} from '../profile/risk-reevaluation.service';
+import type { RiskReevaluationOutcome } from '../profile/risk-reevaluation.service';
 import { stableStringify } from '../profile/domain/risk-digest';
 import {
   evaluateConstraints,
@@ -48,6 +54,7 @@ export class PlanService {
     private readonly plans: PlanRepository,
     private readonly rulesets: RulesetService,
     private readonly llm: LlmPlanClient,
+    private readonly riskReevaluation: RiskReevaluationService,
     @Optional() private readonly config?: ConfigService<AppConfig, true>,
   ) {}
 
@@ -66,13 +73,21 @@ export class PlanService {
     this.activeGenerations.add(userId);
 
     try {
-      const profile = await this.profiles.findByUserId(userId);
+      let profile = await this.loadProfile(userId);
       if (!profile) {
         throw ApiError.profileNotFound();
       }
       if (dto.profileVersion !== profile.version) {
+        // 画像已被用户更新：计划必须按新画像重新生成，不得用自动重算掩盖版本差
         throw ApiError.profileChanged();
       }
+
+      // 风险元数据缺失/过期/版本漂移：用当前画像 + 当前 rules-v1 就地重算，
+      // 不要求用户手动 PATCH；重算失败仍 fail-closed（503）。
+      const freshness = await this.refreshRiskMetadata(profile, ruleset);
+      profile = freshness.profile;
+      const riskReevaluated = freshness.reevaluated;
+      const riskChanged = freshness.riskChanged;
 
       const constraints = this.evaluate(profile, ruleset);
       const profileRequiresMedicalClearance = requiresMedicalClearanceForProfile(profile, ruleset);
@@ -89,7 +104,8 @@ export class PlanService {
         promptVersion: PLAN_PROMPT_VERSION,
       });
 
-      if (idempotencyKey) {
+      // 自动重算改变了风险结果时，旧计划的安全约束可能已不成立：跳过幂等/同输入复用，按新结果重新生成
+      if (idempotencyKey && !riskChanged) {
         const existing = await this.plans.findByIdempotencyKey(userId, idempotencyKey);
         if (existing) {
           if (existing.generationMeta.rulesetVersion !== ruleset.rulesetVersion) {
@@ -115,14 +131,16 @@ export class PlanService {
       const reuseSince = new Date(
         Date.now() - ruleset.cachePolicy.sameInputReuseWindowMinutes * 60_000,
       ).toISOString();
-      const reusable = await this.plans.findReusable(
-        userId,
-        profile.id,
-        profile.version,
-        ruleset.rulesetVersion,
-        requestDigest,
-        reuseSince,
-      );
+      const reusable = riskChanged
+        ? null
+        : await this.plans.findReusable(
+            userId,
+            profile.id,
+            profile.version,
+            ruleset.rulesetVersion,
+            requestDigest,
+            reuseSince,
+          );
       if (reusable) {
         this.logger.log(`同输入复用 planId=${reusable.id} profileId=${maskId(profile.id)}`);
         return {
@@ -167,7 +185,7 @@ export class PlanService {
             llmAttempt.fallbackReason ?? 'llm_unexpected_error',
           );
 
-      const finalProfile = await this.profiles.findByUserId(userId);
+      const finalProfile = await this.loadProfile(userId);
       if (!finalProfile || finalProfile.version !== profile.version) {
         throw ApiError.profileChanged();
       }
@@ -182,7 +200,7 @@ export class PlanService {
       });
 
       this.logger.log(
-        `计划生成完成 planId=${plan.id} profileId=${maskId(profile.id)} version=${profile.version} generator=${plan.generator} generationSource=${plan.generationMeta.generationSource} fallbackReason=${plan.generationMeta.fallbackReason ?? '-'} level=${plan.restrictionLevel} ruleset=${ruleset.rulesetVersion} matchedRules=${constraints.matchedRuleIds.join(',')}`,
+        `计划生成完成 planId=${plan.id} profileId=${maskId(profile.id)} version=${profile.version} generator=${plan.generator} generationSource=${plan.generationMeta.generationSource} fallbackReason=${plan.generationMeta.fallbackReason ?? '-'} level=${plan.restrictionLevel} ruleset=${ruleset.rulesetVersion} matchedRules=${constraints.matchedRuleIds.join(',')} riskReevaluated=${riskReevaluated} riskChanged=${riskChanged}`,
       );
       return {
         plan: this.withStartGate(
@@ -264,6 +282,42 @@ export class PlanService {
       startAllowed: gate.startAllowed,
       startBlockReasons: gate.startBlockReasons,
     };
+  }
+
+  /**
+   * 读取画像：加密数据不可读或存储异常时 fail-closed 503，
+   * 不得继续以「无风险」或空画像生成计划。
+   */
+  private async loadProfile(userId: string): Promise<Profile | null> {
+    try {
+      return await this.profiles.findByUserId(userId);
+    } catch (error) {
+      this.logger.error(
+        `画像读取失败（加密数据不可读或存储异常） userId=${maskId(userId)} reason=${
+          error instanceof Error ? error.message : 'unknown'
+        }`,
+      );
+      throw ApiError.planGenerationUnavailable();
+    }
+  }
+
+  /** 风险元数据自动重算：重算不可用一律 503，禁止放行未校验计划 */
+  private async refreshRiskMetadata(
+    profile: Profile,
+    ruleset: Ruleset,
+  ): Promise<RiskReevaluationOutcome> {
+    const policy: RiskFreshnessPolicy = {
+      acceptedRiskRulesetVersions: ruleset.riskFlagIntegrity.acceptedRiskRulesetVersions,
+      ttlHours: ruleset.riskFlagIntegrity.ttlHours,
+    };
+    try {
+      return await this.riskReevaluation.ensureFresh(profile, policy);
+    } catch (error) {
+      if (error instanceof RiskReevaluationUnavailableError) {
+        throw ApiError.planGenerationUnavailable();
+      }
+      throw error;
+    }
   }
 
   private evaluate(profile: Profile, ruleset: Ruleset): PlanConstraints {

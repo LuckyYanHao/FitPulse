@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FitPulse API · 训练计划（R-PLAN-001）
-  version: 1.5.0
+  version: 1.6.0
   description: |
     训练计划（Plan）服务端契约，覆盖生成、当前计划、计划详情三个接口。
 
@@ -20,6 +20,13 @@ info:
     - v1.5：`generationMeta` 新增 `generationSource`（`llm` / `rule_baseline`）与可选 `fallbackReason`（降级原因码）。
     - 同 `Idempotency-Key` 或同输入在复用窗口内命中时返回 `200`，否则 `201`；`Location` 均指向计划详情。
     - 计划文案固定附 `disclaimer`；`executable=false` 时端侧不得直接执行，需按 `staleNotice` 引导重新生成。
+
+    **风险元数据自动重算（v1.6 / R-PLAN-003）**
+    - 生成前若画像风险元数据缺失、超过 24h TTL，或 `riskRulesetVersion` 不在 `acceptedRiskRulesetVersions` 内，服务端用**当前画像 + 当前 rules-v1** 自动重算，并写回 `riskFlags` / `riskRulesetVersion` / `riskEvaluatedAt` / `riskDigest` 后继续原流程；**不再要求用户手动 PATCH 画像**。
+    - 自动重算不递增画像 `version`、不修改画像 `updatedAt`，因此不会把「元数据刷新」误判为画像变更；重算结果与旧标记不同时，按新结果生成/更新执行准入。
+    - 若客户端 `profileVersion` 已落后于当前画像，仍返回 `409 PROFILE_CHANGED`（优先于自动重算，两者不混淆）。
+    - 重算失败（敏感数据不可读、规则引擎异常、写回失败、当前规则集不接受实现的风险规则版本）一律 `503 PLAN_GENERATION_UNAVAILABLE`，不得降级放行。
+    - `RISK_EVALUATION_MISSING` 保留为规则引擎的防御性兜底码；正常请求不再因「过期」返回该码。
 
     **执行准入（v1.4 / R-PLAN-002）**
     - 每个计划响应新增 `startAllowed`（boolean）与 `startBlockReasons`（稳定码数组）。
@@ -357,8 +364,11 @@ components:
       description: |
         画像/风险/并发/规则版本冲突，按 fail-closed 拒绝生成：
         `PROFILE_INACTIVE`、`PROFILE_INCOMPLETE`、`GUARDIAN_CONSENT_REQUIRED`、
-        `AGE_NOT_SUPPORTED`、`PROFILE_CHANGED`、`RISK_EVALUATION_MISSING`、
-        `GENERATION_IN_PROGRESS`、`RISK_BLOCKED`、`RULESET_CHANGED`。
+        `AGE_NOT_SUPPORTED`、`PROFILE_CHANGED`、`GENERATION_IN_PROGRESS`、`RISK_BLOCKED`、
+        `RULESET_CHANGED`。
+        风险元数据缺失/过期/版本漂移不再返回冲突：服务端自动重算后继续（R-PLAN-003）；
+        仅当客户端 `profileVersion` 已落后时返回 `PROFILE_CHANGED`。
+        `RISK_EVALUATION_MISSING` 仅保留为规则引擎防御性兜底码，正常流程不应出现。
       headers:
         X-Request-Id:
           $ref: '#/components/headers/XRequestId'
@@ -373,14 +383,14 @@ components:
                   code: PROFILE_CHANGED
                   message: 画像已更新，请刷新后重新生成
                   requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
-            riskEvaluationMissing:
+            riskEvaluationMissingFallback:
               value:
                 error:
                   code: RISK_EVALUATION_MISSING
                   message: 安全校验未完成，请稍后重试
                   details:
                     - field: riskFlags
-                      message: 风险标记已超过 24 小时
+                      message: 风险元数据仍不可消费（规则引擎防御性兜底，正常流程不应出现）
                   requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
             generationInProgress:
               value:
@@ -411,7 +421,10 @@ components:
                   requestId: 5f0c1d3e-8b1a-4a54-9a4e-1c2f3d4e5a6b
 
     Unavailable:
-      description: 规则集加载/校验失败、规则引擎异常，或计划校验重试后仍失败（`PLAN_GENERATION_UNAVAILABLE`）
+      description: |
+        规则集加载/校验失败、规则引擎异常，或计划校验重试后仍失败（`PLAN_GENERATION_UNAVAILABLE`）。
+        v1.6 起，风险元数据自动重算失败（敏感数据不可读、规则引擎异常、写回失败、
+        规则集不接受实现的风险规则版本）同样返回本响应，fail-closed 不放行。
       headers:
         X-Request-Id:
           $ref: '#/components/headers/XRequestId'
@@ -1094,11 +1107,11 @@ components:
         - `GUARDIAN_CONSENT_REQUIRED` 409 未成年缺监护人同意
         - `AGE_NOT_SUPPORTED` 409 年龄低于/高于支持下限
         - `PROFILE_CHANGED` 409 画像版本变化
-        - `RISK_EVALUATION_MISSING` 409 风险标记缺失/过期/早于画像更新
+        - `RISK_EVALUATION_MISSING` 409 规则引擎防御性兜底：风险元数据仍不可消费（v1.6 起过期会自动重算，正常流程不返回）
         - `GENERATION_IN_PROGRESS` 409 同用户并发生成
         - `RISK_BLOCKED` 409 医生限制运动等阻断
         - `RULESET_CHANGED` 409 计划规则版本与运行规则集不一致
-        - `PLAN_GENERATION_UNAVAILABLE` 503 规则集/引擎/校验不可用
+        - `PLAN_GENERATION_UNAVAILABLE` 503 规则集/引擎/校验/风险重算不可用
         - `INTERNAL_ERROR` 500 未预期异常
       enum:
         - VALIDATION_ERROR

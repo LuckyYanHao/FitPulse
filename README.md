@@ -112,7 +112,7 @@ docker compose -f infra/docker-compose.yml --profile app up
 | `pnpm check:mini`                        | 小程序 JSON/JS/页面完整性静态校验                   | ✅ 通过：2 页面 / 5 JSON / 4 JS                                                |
 | `pnpm verify`                            | 上述 lint + test + build + check:mini 串行门禁      | ✅ 通过                                                                        |
 | `pnpm format:check`                      | Prettier 格式检查                                   | ✅ 通过                                                                        |
-| `pnpm --filter @fitpulse/api db:migrate` | 应用 SQL 迁移                                       | ✅ 5 个迁移全部应用（`0001`–`0005`）                                           |
+| `pnpm --filter @fitpulse/api db:migrate` | 应用 SQL 迁移                                       | ✅ 14 个迁移全部应用（`0001`–`0014`）                                          |
 | `pnpm --filter @fitpulse/api db:seed`    | 写入开发种子（仅 S1/S2，可重复执行）                | ✅ 通过，重复执行不产生重复数据                                                |
 
 运行时 HTTP 实测（API 以 `node apps/api/dist/main.js` 启动，连接真实 PostgreSQL 17.5）：
@@ -194,7 +194,7 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 | `GET /api/v1/profiles/{profileId}`   | 按 ID 读取（owner 校验）  | 200              | 400 非法 UUID、401、403、404（含越权）     |
 | `PATCH /api/v1/profiles/{profileId}` | 局部更新（乐观锁 + 合并） | 200              | 400、401、403、404、409 `VERSION_CONFLICT` |
 
-画像响应自 v1.3 起包含 `riskRulesetVersion` / `riskEvaluatedAt` / `riskDigest`，供计划服务判断风险标记是否可消费。
+画像响应自 v1.3 起包含 `riskRulesetVersion` / `riskEvaluatedAt` / `riskDigest`，供计划服务判断风险标记是否可消费。v1.6（R-PLAN-003）起，元数据缺失、超过 24h 或规则版本漂移时由服务端用当前画像自动重算并写回（不递增画像 `version`），不再要求用户手动 PATCH；重算失败仍 fail-closed 503。
 
 ### 6.3 训练计划（R-PLAN-001）
 
@@ -202,11 +202,11 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 
 **生成来源与降级**：默认 `LLM_ENABLED=false`，只走确定性规则基线；开启 OpenAI 兼容 LLM 后，`generationMeta.generationSource` 记录 `llm` 或 `rule_baseline`，降级时 `generationMeta.fallbackReason` 记录稳定原因码（`llm_timeout` / `llm_http_429` / `llm_http_5xx` / `llm_invalid_json` / `llm_schema_invalid` / `llm_plan_rejected` 等）。任何 LLM 失败都不会降低安全约束，也不会返回未通过 `plan.validator`、`text.validator` 与规则引擎的计划。切换与回滚方式见 [ADR-005](./docs/tech/ADR-005-OpenAI兼容LLM适配层.md)。
 
-| 路径                        | 用途                           | 成功                            | 主要失败                                                               |
-| --------------------------- | ------------------------------ | ------------------------------- | ---------------------------------------------------------------------- |
-| `POST /api/v1/plans`        | 生成（或复用）当前用户训练计划 | 201 新建 / 200 幂等或同输入复用 | 400 校验、404 未建档、409 画像变更/风险过期/频次并发、503 规则集不可用 |
-| `GET /api/v1/plans/current` | 读取当前 active 计划           | 200                             | 404 暂无计划、503 规则集不可用                                         |
-| `GET /api/v1/plans/{id}`    | 按 ID 读取（owner 校验）       | 200                             | 400 非法 UUID、404（含越权）、503 规则集不可用                         |
+| 路径                        | 用途                           | 成功                            | 主要失败                                                                     |
+| --------------------------- | ------------------------------ | ------------------------------- | ---------------------------------------------------------------------------- |
+| `POST /api/v1/plans`        | 生成（或复用）当前用户训练计划 | 201 新建 / 200 幂等或同输入复用 | 400 校验、404 未建档、409 画像变更/医疗阻断/并发、503 规则集或风险重算不可用 |
+| `GET /api/v1/plans/current` | 读取当前 active 计划           | 200                             | 404 暂无计划、503 规则集不可用                                               |
+| `GET /api/v1/plans/{id}`    | 按 ID 读取（owner 校验）       | 200                             | 400 非法 UUID、404（含越权）、503 规则集不可用                               |
 
 要点：
 

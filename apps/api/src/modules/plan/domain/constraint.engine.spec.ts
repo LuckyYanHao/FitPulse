@@ -133,7 +133,7 @@ describe('evaluateConstraints（rules-v1 安全硬约束）', () => {
     ).toThrow(expect.objectContaining({ code: 'AGE_NOT_SUPPORTED' }));
   });
 
-  it('风险评估元数据缺失/过期/早于更新时间一律 fail-closed（RISK_EVALUATION_MISSING）', () => {
+  it('（防御性最终门禁）风险元数据缺失/过期/早于更新时间一律 fail-closed（RISK_EVALUATION_MISSING）', () => {
     // P0-01：正常体征 + riskFlags 为空是合法评估结果，元数据完整时应正常求解
     const normalVitals = buildProfile({
       health: {
