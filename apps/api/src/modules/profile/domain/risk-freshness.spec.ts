@@ -3,6 +3,7 @@ import type { RiskFreshnessPolicy } from './risk-freshness';
 import { buildProfile } from '../../../../test/support/profile-fixture';
 
 const policy: RiskFreshnessPolicy = {
+  currentRiskRulesetVersion: 'risk-rules-v1',
   acceptedRiskRulesetVersions: ['risk-rules-v1'],
   ttlHours: 24,
 };
@@ -17,14 +18,21 @@ describe('风险元数据时效判定', () => {
     expect(assessRiskFreshness(profile, policy, NOW)).toEqual({ fresh: true, reason: null });
   });
 
-  it('版本缺失 / 版本不受支持：判为不新鲜并要求重算', () => {
+  it('版本缺失 / 版本漂移：判为不新鲜并要求重算（不接受多版本白名单）', () => {
     expect(assessRiskFreshness(buildProfile({ riskRulesetVersion: null }), policy, NOW)).toEqual({
       fresh: false,
       reason: 'RISK_RULESET_VERSION_MISSING',
     });
     expect(
       assessRiskFreshness(buildProfile({ riskRulesetVersion: 'risk-rules-v0' }), policy, NOW),
-    ).toEqual({ fresh: false, reason: 'RISK_RULESET_VERSION_UNSUPPORTED' });
+    ).toEqual({ fresh: false, reason: 'RISK_RULESET_VERSION_DRIFT' });
+    expect(
+      assessRiskFreshness(buildProfile({ riskRulesetVersion: 'risk-rules-v0' }), {
+        currentRiskRulesetVersion: 'risk-rules-v1',
+        acceptedRiskRulesetVersions: ['risk-rules-v1', 'risk-rules-v0'],
+        ttlHours: 24,
+      }),
+    ).toEqual({ fresh: false, reason: 'RISK_RULESET_VERSION_DRIFT' });
   });
 
   it('评估时间 / 摘要缺失或格式非法：判为不新鲜', () => {
@@ -43,6 +51,22 @@ describe('风险元数据时效判定', () => {
     expect(
       assessRiskFreshness(buildProfile({ riskEvaluatedAt: 'not-a-time' }), policy, NOW),
     ).toEqual({ fresh: false, reason: 'RISK_EVALUATED_AT_INVALID' });
+  });
+
+  it('摘要内容校验失败（H-12）：即使格式与时间合法也判为不新鲜', () => {
+    const profile = buildProfile({
+      riskDigest: 'a'.repeat(64),
+      riskEvaluatedAt: new Date(NOW - 3_600_000).toISOString(),
+      updatedAt: new Date(NOW - 4 * 3_600_000).toISOString(),
+    });
+    expect(assessRiskFreshness(profile, policy, NOW, 'b'.repeat(64))).toEqual({
+      fresh: false,
+      reason: 'RISK_DIGEST_MISMATCH',
+    });
+    expect(assessRiskFreshness(profile, policy, NOW, 'a'.repeat(64))).toEqual({
+      fresh: true,
+      reason: null,
+    });
   });
 
   it('超过 24h TTL 或早于画像更新时间：判为不新鲜', () => {

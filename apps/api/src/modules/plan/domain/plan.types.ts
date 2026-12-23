@@ -41,6 +41,41 @@ export interface PlanGenerationMeta {
   /** 降级到规则基线时的稳定原因码（如 llm_timeout / llm_schema_invalid） */
   fallbackReason?: string;
   llmModel?: string;
+  /**
+   * 生成时绑定的风险快照摘要（B-07）。包含风险规则版本、评估时间、内容摘要与风险码；
+   * 幂等键/同输入复用必须与之一致，风险被自动重算后旧计划不得再被当作同键结果返回。
+   */
+  riskSnapshotDigest?: string;
+  /** 生成时风险快照（审计用，仅码/等级/摘要，不含健康明文） */
+  riskSnapshot?: RiskSnapshot;
+  /** 生成时限制快照：安全约束求解结果，供审计与端侧展示一致的受限依据 */
+  restrictionSnapshot?: RestrictionSnapshot;
+}
+
+/** 生成时风险快照（B-07） */
+export interface RiskSnapshot {
+  riskRulesetVersion: string;
+  riskEvaluatedAt: string;
+  riskDigest: string;
+  riskCodes: string[];
+  maxSeverity: 'none' | 'info' | 'caution' | 'high';
+  requiresMedicalClearance: boolean;
+  /** 生成时生效的计划规则集版本，与 rulesetVersion 一致 */
+  planRulesetVersion: string;
+}
+
+/** 生成时安全限制快照（B-07） */
+export interface RestrictionSnapshot {
+  restrictionLevel: RestrictionLevel;
+  maxRpe: number;
+  maxHrPct: number;
+  maxSessionsPerWeek: number;
+  maxSessionMinutes: number;
+  volumeFactor: number;
+  forbiddenTags: SafetyTag[];
+  matchedRuleIds: string[];
+  riskCodes: string[];
+  requiresMedicalClearance: boolean;
 }
 
 export interface PlanRestriction {

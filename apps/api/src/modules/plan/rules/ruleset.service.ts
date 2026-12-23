@@ -8,6 +8,7 @@ import type { ValidateFunction } from 'ajv';
 import addFormats from 'ajv-formats';
 import { ApiError } from '../../../common/errors/api-error';
 import type { AppConfig } from '../../../config/configuration';
+import { RISK_RULESET_VERSION } from '../../profile/domain/profile.types';
 import { SAFETY_TAGS } from './ruleset.types';
 import type { Ruleset } from './ruleset.types';
 
@@ -16,7 +17,7 @@ import type { Ruleset } from './ruleset.types';
  * 规则文件任何改动都会导致启动失败，必须先升 rulesetVersion、同步规则用例并更新本 pin。
  */
 export const PINNED_RULESET_SHA256 =
-  '554cdc9cdb4972472c3779ccdea3d710c2c1f428237ffbcadc1ea5bfb763ca0a';
+  '93cf17c2a02a86bdd6107713f74590d5629855c9791837fdbee533011fd30f68';
 
 const RULESET_FILENAME = 'rules-v1.json';
 const SCHEMA_FILENAME = 'rules-v1.schema.json';
@@ -207,6 +208,35 @@ function assertSemanticIntegrity(ruleset: Ruleset): void {
   }
   if (!ruleset.actionLibrary.requiredExerciseFields.includes('safetyTags')) {
     problems.push('动作库缺少 safetyTags 必填约束');
+  }
+  // H-14/H-15：重算策略必须与实现版本一致、禁止多版本白名单、写回必须 CAS
+  if (!ruleset.recomputePolicy?.enabled) {
+    problems.push('缺少启用的 recomputePolicy');
+  } else {
+    const policy = ruleset.recomputePolicy;
+    if (
+      policy.currentRiskRulesetVersion !== RISK_RULESET_VERSION ||
+      policy.acceptedRiskRulesetVersions.length !== 1 ||
+      policy.acceptedRiskRulesetVersions[0] !== RISK_RULESET_VERSION
+    ) {
+      problems.push(
+        `recomputePolicy 只能接受当前实现版本 ${RISK_RULESET_VERSION}（禁止多版本白名单）`,
+      );
+    }
+    if (!policy.multiVersionWhitelistForbidden) {
+      problems.push('recomputePolicy.multiVersionWhitelistForbidden 必须为 true');
+    }
+    for (const field of ['version', 'riskEvaluatedAt', 'riskDigest']) {
+      if (!policy.writeBack.casFields.includes(field)) {
+        problems.push(`recomputePolicy.writeBack.casFields 缺少 ${field}`);
+      }
+    }
+    if (policy.writeBack.appendAuditSource !== 'auto_reevaluation') {
+      problems.push('recomputePolicy.writeBack.appendAuditSource 必须为 auto_reevaluation');
+    }
+    if (policy.ttlHours !== ruleset.riskFlagIntegrity.ttlHours) {
+      problems.push('recomputePolicy.ttlHours 必须与 riskFlagIntegrity.ttlHours 一致');
+    }
   }
 
   if (problems.length > 0) {

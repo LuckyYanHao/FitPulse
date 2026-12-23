@@ -286,9 +286,9 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 
 | 步骤 | 行为 | 安全约束 |
 | :--- | :--- | :--- |
-| 1 判定 | 计划生成 / 训练开始前检查 `riskRulesetVersion`、`riskEvaluatedAt`、`riskDigest` 的完整性、TTL(24h) 与「不早于 `updatedAt`」 | 与 `constraint.engine` 同一口径（60s 写入容差），任一不满足即触发重算 |
+| 1 判定 | 计划生成 / 训练开始前检查 `riskRulesetVersion`、`riskEvaluatedAt`、`riskDigest` 的完整性、TTL(24h) 与「不早于 `updatedAt`」；并用当前画像 + 现存风险码重算 HMAC，与落库 `riskDigest` 比对 | 与 `constraint.engine` 同一口径（60s 写入容差）；摘要内容不一致（H-12）同样判为失效；版本只接受当前实现版本，禁止多版本白名单（H-14） |
 | 2 重算 | 用**服务端当前画像 + 当前 rules-v1** 重算 `riskFlags` 与 HMAC 摘要 | 不消费任何客户端健康字段；不使用旧规则集版本 |
-| 3 写回 | 写回 `riskFlags`/`riskRulesetVersion`/`riskEvaluatedAt`/`riskDigest`，并追加 `source=auto_reevaluation` 的不可变风险历史 | 不递增画像 `version`、不改 `updatedAt`；`version` 作为乐观锁条件，并发 PATCH 时放弃并返回 `PROFILE_CHANGED` |
+| 3 写回 | 写回 `riskFlags`/`riskRulesetVersion`/`riskEvaluatedAt`/`riskDigest`，并追加 `source=auto_reevaluation` 的不可变风险历史 | 不递增画像 `version`、不改 `updatedAt`；以 `version + riskEvaluatedAt + riskDigest` 三重 CAS 写回（H-15），冲突后只接受新快照或 503，禁止滚动发布 last-writer-wins；审计补齐 `trigger_reason/trigger_source/previous_risk_codes/previous_max_severity/previous_risk_digest/actor/request_id`（B-08） |
 | 4 继续 | 按重算结果继续原流程：计划生成用新约束；训练开始重新计算 `startAllowed` | 结果变为受限（医疗许可/历史最严）→ 立即 409 `START_BLOCKED`，不创建会话 |
 | 5 失败 | 加密数据不可读、规则引擎异常、写回失败、当前规则集不接受实现版本 | **fail-closed 503**（计划生成 `PLAN_GENERATION_UNAVAILABLE`，训练开始 `RECORDING_UNAVAILABLE`），绝不按"无风险"放行 |
 
@@ -299,6 +299,18 @@ PRD 9.8："安全硬约束 > 用户偏好 > 目标配比 > LLM 建议"。
 2. 24h TTL 是否仍是必要机制（当前仅触发重算，不再触发人工介入）；
 3. `auto_reevaluation` 审计事件是否需要保留评估前后风险码差异（当前只记录重算后结果，差异通过日志 `riskChanged` 标记）；
 4. 规则集不接受 `risk-rules-v1` 时是否应直接 503（当前选择，避免用未知语义的规则版本重算）。
+
+### 8.3.1 v1.2 阻断项修复记录（后端实现，待安全复核）
+
+| 编号 | 修复内容 | 实现与验证 |
+| :--- | :--- | :--- |
+| B-07 | 计划绑定生成时 `riskSnapshotDigest`（含风险规则版本、评估时间、内容摘要、风险码）与 `restrictionSnapshot`；幂等键/同输入复用按快照绑定；重算后同键重试生成新计划；并发唯一索引 23505 按已知约束区分，同快照按幂等回放，其他索引冲突不误报 `GENERATION_IN_PROGRESS` | `plan.generationMeta.riskSnapshotDigest/riskSnapshot/restrictionSnapshot`、`plans.risk_snapshot_digest/restriction_snapshot`、`plans_user_idempotency_active_uq`；单测 `risk-snapshot.spec.ts`、`pg-plan.repository.spec.ts`，真库 `plan.e2e-spec.ts` / `risk-reevaluation.db.e2e-spec.ts` |
+| B-08 | 新增迁移 `0015` 补齐 `trigger_reason/trigger_source/previous_risk_codes/previous_max_severity/previous_risk_digest/actor/request_id`；修正 `0014` down 与 append-only 触发器冲突 | `0015_risk_audit_and_snapshot.sql` 回填历史行；`0014` down 不再 DELETE，回滚保留审计行；已实测 `db:rollback 2` 后自动重算审计行仍存在 |
+| H-12 | `riskDigest` 内容校验：用当前画像 + 现存风险码重算 HMAC，不一致视为失效并触发重算 | `risk-freshness` 新增 `RISK_DIGEST_MISMATCH`；`rules-v1` FC-37；单测与真库篡改摘要用例 |
+| H-14 | 重算必须与当前实现/规则版本一致；画像版本漂移一律重算，多版本白名单不得把旧版本判为新鲜 | `RiskFreshnessPolicy.currentRiskRulesetVersion`、`rules-v1.recomputePolicy`、FC-15；规则集语义校验拒绝多版本白名单 |
+| H-15 | 写回 CAS 同时匹配 `version + riskEvaluatedAt + riskDigest`；冲突后重新读取并仅接受可用新快照，否则 503 | `refreshRiskMetadata` 三重 CAS + `cas_conflict`；滚动发布/多实例不再 last-writer-wins |
+
+**实现口径补充**：`riskSnapshotDigest` 额外包含 `riskEvaluatedAt`，因此自动重算后即使风险码不变，旧计划也不再命中同键/同输入复用；开始训练仍以**重算后的当前风险**重新计算 `startAllowed`，不会沿用旧计划的风险结论。
 
 
 

@@ -1464,7 +1464,7 @@
     ],
     "ttlHours": 24,
     "staleness": {
-      "rejectWhen": [
+      "recomputeWhen": [
         {
           "id": "RF-STALE-01",
           "when": {
@@ -1472,7 +1472,7 @@
             "op": "older_than_hours",
             "value": 24
           },
-          "errorCode": "RISK_EVALUATION_MISSING"
+          "action": "recompute"
         },
         {
           "id": "RF-STALE-02",
@@ -1481,9 +1481,10 @@
             "op": "before_field",
             "value": "profile.updatedAt"
           },
-          "errorCode": "RISK_EVALUATION_MISSING"
+          "action": "recompute"
         }
-      ]
+      ],
+      "note": "历史实现把过期/漂移直接映射为 409 RISK_EVALUATION_MISSING；v1.2 起先由 recomputePolicy 自动重算，重算不可用才 fail-closed 503。"
     },
     "completeness": {
       "s3FieldPaths": [
@@ -1509,9 +1510,9 @@
       "purpose": "同输入判定，不可逆，不得入库明文"
     },
     "onViolation": {
-      "decision": "reject",
-      "httpStatus": 409,
-      "errorCode": "RISK_EVALUATION_MISSING",
+      "decision": "regenerate",
+      "httpStatus": 503,
+      "errorCode": "PLAN_GENERATION_UNAVAILABLE",
       "neverTreatAsNoRisk": true
     }
   },
@@ -1559,6 +1560,55 @@
     },
     "negativeCache": false,
     "cacheSensitivePayload": false
+  },
+  "recomputePolicy": {
+    "enabled": true,
+    "currentRiskRulesetVersion": "risk-rules-v1",
+    "acceptedRiskRulesetVersions": [
+      "risk-rules-v1"
+    ],
+    "triggerOn": [
+      "RISK_RULESET_VERSION_MISSING",
+      "RISK_RULESET_VERSION_DRIFT",
+      "RISK_EVALUATED_AT_MISSING",
+      "RISK_EVALUATED_AT_INVALID",
+      "RISK_EVALUATED_AT_EXPIRED",
+      "RISK_EVALUATED_BEFORE_PROFILE_UPDATE",
+      "RISK_DIGEST_MISSING",
+      "RISK_DIGEST_INVALID",
+      "RISK_DIGEST_MISMATCH"
+    ],
+    "usesCurrentProfileAndRuleset": true,
+    "ttlHours": 24,
+    "multiVersionWhitelistForbidden": true,
+    "writeBack": {
+      "casFields": [
+        "version",
+        "riskEvaluatedAt",
+        "riskDigest"
+      ],
+      "preserveProfileVersion": true,
+      "preserveUpdatedAt": true,
+      "appendAuditSource": "auto_reevaluation"
+    },
+    "onCasConflict": {
+      "action": "reload_and_use_fresh_snapshot_or_fail_closed",
+      "failClosedErrorCodes": [
+        "PLAN_GENERATION_UNAVAILABLE",
+        "RECORDING_UNAVAILABLE"
+      ],
+      "note": "滚动发布/多实例并发写回必须使用 version + riskEvaluatedAt + riskDigest 三重 CAS；冲突后仅接受当前规则版本下内容校验通过的新快照，否则 503，禁止 last-writer-wins。"
+    },
+    "onUnavailable": {
+      "decision": "reject",
+      "httpStatus": 503,
+      "errorCodes": [
+        "PLAN_GENERATION_UNAVAILABLE",
+        "RECORDING_UNAVAILABLE"
+      ],
+      "neverTreatAsNoRisk": true,
+      "note": "重算所需的加密数据不可读、规则引擎异常、写回失败或规则集不接受实现版本时 fail-closed。"
+    }
   },
   "failClosed": [
     {
@@ -1805,7 +1855,7 @@
     },
     {
       "id": "FC-14",
-      "description": "风险标记缺失（存在 S3 数据）",
+      "description": "风险标记为空但存在 S3 数据（合法评估结果，不据此拒绝）",
       "when": {
         "all": [
           {
@@ -1818,44 +1868,82 @@
           }
         ]
       },
-      "decision": "reject",
-      "httpStatus": 409,
-      "errorCode": "RISK_EVALUATION_MISSING",
-      "audit": "security_alert",
+      "decision": "allow",
+      "audit": "info",
       "sourceRules": [
         "IN-06",
-        "B-05"
-      ]
+        "B-05",
+        "P0-01"
+      ],
+      "note": "P0-01：riskFlags=[] 是合法的“无风险命中”结果，不得据此判定未评估；仅在元数据缺失/过期/摘要不一致时按 recomputePolicy 自动重算。"
     },
     {
       "id": "FC-15",
-      "description": "风险规则版本缺失",
+      "description": "风险规则版本缺失或漂移（不接受多版本白名单）",
       "when": {
-        "field": "profile.riskRulesetVersion",
-        "op": "missing"
+        "any": [
+          {
+            "field": "profile.riskRulesetVersion",
+            "op": "missing"
+          },
+          {
+            "field": "profile.riskRulesetVersion",
+            "op": "ne",
+            "value": "recomputePolicy.currentRiskRulesetVersion"
+          }
+        ]
       },
-      "decision": "reject",
-      "httpStatus": 409,
-      "errorCode": "RISK_EVALUATION_MISSING",
+      "decision": "regenerate",
+      "httpStatus": 503,
+      "errorCode": "PLAN_GENERATION_UNAVAILABLE",
       "audit": "warn",
       "sourceRules": [
-        "B-05"
-      ]
+        "B-05",
+        "H-14"
+      ],
+      "recompute": {
+        "trigger": "RISK_RULESET_VERSION_MISSING / RISK_RULESET_VERSION_DRIFT",
+        "usesCurrentProfileAndRuleset": true,
+        "onFailure": {
+          "decision": "reject",
+          "httpStatus": 503,
+          "errorCodes": [
+            "PLAN_GENERATION_UNAVAILABLE",
+            "RECORDING_UNAVAILABLE"
+          ],
+          "note": "重算必须使用当前实现版本；规则集不接受实现版本时 503，禁止用旧版本白名单关闭漂移检测。"
+        }
+      },
+      "note": "画像上的风险版本与当前实现版本不一致即触发重算，不得把 acceptedRiskRulesetVersions 中的历史版本当作新鲜。"
     },
     {
       "id": "FC-16",
-      "description": "风险评估时间缺失",
+      "description": "风险评估时间缺失或非法",
       "when": {
         "field": "profile.riskEvaluatedAt",
         "op": "missing"
       },
-      "decision": "reject",
-      "httpStatus": 409,
-      "errorCode": "RISK_EVALUATION_MISSING",
+      "decision": "regenerate",
+      "httpStatus": 503,
+      "errorCode": "PLAN_GENERATION_UNAVAILABLE",
       "audit": "warn",
       "sourceRules": [
         "B-05"
-      ]
+      ],
+      "recompute": {
+        "trigger": "RISK_EVALUATED_AT_MISSING / RISK_EVALUATED_AT_INVALID",
+        "usesCurrentProfileAndRuleset": true,
+        "onFailure": {
+          "decision": "reject",
+          "httpStatus": 503,
+          "errorCodes": [
+            "PLAN_GENERATION_UNAVAILABLE",
+            "RECORDING_UNAVAILABLE"
+          ],
+          "note": "时间非法与缺失同口径处理；重算不可用 503。"
+        }
+      },
+      "note": "riskEvaluatedAt 存在但不可解析时按同一规则触发重算。"
     },
     {
       "id": "FC-17",
@@ -1865,14 +1953,27 @@
         "op": "older_than_hours",
         "value": 24
       },
-      "decision": "reject",
-      "httpStatus": 409,
-      "errorCode": "RISK_EVALUATION_MISSING",
+      "decision": "regenerate",
+      "httpStatus": 503,
+      "errorCode": "PLAN_GENERATION_UNAVAILABLE",
       "audit": "warn",
       "sourceRules": [
         "B-05",
         "riskFlagIntegrity.ttlHours"
-      ]
+      ],
+      "recompute": {
+        "trigger": "RISK_EVALUATED_AT_EXPIRED",
+        "usesCurrentProfileAndRuleset": true,
+        "onFailure": {
+          "decision": "reject",
+          "httpStatus": 503,
+          "errorCodes": [
+            "PLAN_GENERATION_UNAVAILABLE",
+            "RECORDING_UNAVAILABLE"
+          ],
+          "note": "TTL 仅触发重算，不再要求用户手动 PATCH 画像；重算不可用 503。"
+        }
+      }
     },
     {
       "id": "FC-18",
@@ -1882,13 +1983,26 @@
         "op": "before_field",
         "value": "profile.updatedAt"
       },
-      "decision": "reject",
-      "httpStatus": 409,
-      "errorCode": "RISK_EVALUATION_MISSING",
+      "decision": "regenerate",
+      "httpStatus": 503,
+      "errorCode": "PLAN_GENERATION_UNAVAILABLE",
       "audit": "warn",
       "sourceRules": [
         "B-05"
-      ]
+      ],
+      "recompute": {
+        "trigger": "RISK_EVALUATED_BEFORE_PROFILE_UPDATE",
+        "usesCurrentProfileAndRuleset": true,
+        "onFailure": {
+          "decision": "reject",
+          "httpStatus": 503,
+          "errorCodes": [
+            "PLAN_GENERATION_UNAVAILABLE",
+            "RECORDING_UNAVAILABLE"
+          ],
+          "note": "与 constraint.engine 保持 60s 时钟容差；超出容差触发重算，重算不可用 503。"
+        }
+      }
     },
     {
       "id": "FC-19",
@@ -2289,6 +2403,37 @@
         "AC-10",
         "10.1-E"
       ]
+    },
+    {
+      "id": "FC-37",
+      "description": "风险摘要与当前画像内容不一致（H-12 内容校验失败）",
+      "when": {
+        "field": "profile.riskDigest",
+        "op": "ne",
+        "value": "recomputed.riskDigest"
+      },
+      "decision": "regenerate",
+      "httpStatus": 503,
+      "errorCode": "PLAN_GENERATION_UNAVAILABLE",
+      "audit": "security_alert",
+      "sourceRules": [
+        "B-05",
+        "H-12"
+      ],
+      "recompute": {
+        "trigger": "RISK_DIGEST_MISMATCH",
+        "usesCurrentProfileAndRuleset": true,
+        "onFailure": {
+          "decision": "reject",
+          "httpStatus": 503,
+          "errorCodes": [
+            "PLAN_GENERATION_UNAVAILABLE",
+            "RECORDING_UNAVAILABLE"
+          ],
+          "note": "摘要必须用当前画像内容 + 现存风险码重算 HMAC 后比对；不一致视为失效并重算，重算不可用 503。"
+        }
+      },
+      "note": "只检查摘要格式与时间不足以防绕过；内容不一致说明画像漂移、风险标记被篡改或密钥轮换。"
     }
   ],
   "actionLibrary": {
@@ -2978,6 +3123,12 @@
       "code": "INTERNAL_ERROR",
       "httpStatus": 500,
       "retryable": true
+    },
+    {
+      "code": "RECORDING_UNAVAILABLE",
+      "httpStatus": 503,
+      "retryable": true,
+      "note": "训练开始侧的风险重算/安全校验不可用（与计划生成 503 同义）"
     }
   ],
   "audit": {

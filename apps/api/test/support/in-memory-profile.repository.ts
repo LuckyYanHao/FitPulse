@@ -16,6 +16,7 @@ import type {
   ProfileErasureReceipt,
   ProfileUpdateResult,
   RiskMetadataRefresh,
+  RiskMetadataRefreshResult,
 } from '../../src/modules/profile/profile.repository';
 import { ERASURE_SCOPE, ProfileRepository } from '../../src/modules/profile/profile.repository';
 
@@ -78,6 +79,12 @@ export class InMemoryProfileRepository extends ProfileRepository {
         riskEvaluatedAt: risk.riskEvaluatedAt,
         riskDigest: risk.riskDigest,
         source: 'profile_created',
+        audit: {
+          triggerReason: 'PROFILE_CREATED',
+          triggerSource: 'profile_create',
+          actor: userId,
+          requestId: audit.requestId,
+        },
         createdAt: now,
       }),
     ]);
@@ -108,6 +115,7 @@ export class InMemoryProfileRepository extends ProfileRepository {
       return { status: 'conflict', currentVersion: current.version };
     }
 
+    const previousCodes = current.riskFlags.map((flag) => flag.code).sort();
     const next: Profile = {
       ...current,
       ...clone(state),
@@ -128,6 +136,15 @@ export class InMemoryProfileRepository extends ProfileRepository {
         riskEvaluatedAt: risk.riskEvaluatedAt,
         riskDigest: risk.riskDigest,
         source: 'profile_updated',
+        audit: {
+          triggerReason: 'PROFILE_UPDATED',
+          triggerSource: 'profile_update',
+          previousRiskCodes: previousCodes,
+          previousMaxSeverity: summarizeSeverity(current.riskFlags),
+          previousRiskDigest: current.riskDigest,
+          actor: userId,
+          requestId: audit.requestId,
+        },
       }),
     );
     this.riskEvents.set(profileId, events);
@@ -145,16 +162,23 @@ export class InMemoryProfileRepository extends ProfileRepository {
     this.accessLog.push(event);
   }
 
-  /** 自动重算写回：与 PgProfileRepository 一致，不递增版本、不改 updatedAt */
-  async refreshRiskMetadata(input: RiskMetadataRefresh): Promise<Profile | null> {
+  /** 自动重算写回：与 PgProfileRepository 一致，version + 风险摘要三重 CAS，不递增版本/不改 updatedAt */
+  async refreshRiskMetadata(input: RiskMetadataRefresh): Promise<RiskMetadataRefreshResult> {
     const current = this.profiles.get(input.profileId);
     if (!current || current.userId !== input.userId) {
-      return null;
+      return { status: 'not_found' };
     }
     if (current.version !== input.expectedVersion) {
-      return null;
+      return { status: 'not_found' };
+    }
+    if (
+      current.riskEvaluatedAt !== input.expectedRiskEvaluatedAt ||
+      current.riskDigest !== input.expectedRiskDigest
+    ) {
+      return { status: 'cas_conflict' };
     }
 
+    const previousCodes = current.riskFlags.map((flag) => flag.code).sort();
     const next: Profile = {
       ...current,
       riskFlags: clone(input.flags),
@@ -172,10 +196,19 @@ export class InMemoryProfileRepository extends ProfileRepository {
         riskEvaluatedAt: input.risk.riskEvaluatedAt,
         riskDigest: input.risk.riskDigest,
         source: 'auto_reevaluation',
+        audit: {
+          triggerReason: input.audit.triggerReason,
+          triggerSource: input.audit.triggerSource,
+          previousRiskCodes: previousCodes,
+          previousMaxSeverity: summarizeSeverity(current.riskFlags),
+          previousRiskDigest: current.riskDigest,
+          actor: input.audit.actor,
+          requestId: input.audit.requestId,
+        },
       }),
     );
     this.riskEvents.set(input.profileId, events);
-    return this.withHistory(next);
+    return { status: 'updated', profile: this.withHistory(next) };
   }
 
   private withHistory(profile: Profile): Profile {
@@ -243,4 +276,15 @@ export class InMemoryProfileRepository extends ProfileRepository {
 
 function clone<T>(value: T): T {
   return structuredClone(value);
+}
+
+function summarizeSeverity(flags: RiskFlag[]): Profile['riskHistory'][number]['maxSeverity'] {
+  const rank = { info: 1, caution: 2, high: 3 } as const;
+  let max: Profile['riskHistory'][number]['maxSeverity'] = 'none';
+  for (const flag of flags) {
+    if (rank[flag.severity] > (max === 'none' ? 0 : rank[max])) {
+      max = flag.severity;
+    }
+  }
+  return max;
 }

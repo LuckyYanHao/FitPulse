@@ -1,5 +1,6 @@
 import type {
   RiskCode,
+  RiskEventTriggerSource,
   RiskFlag,
   RiskHistoryEvent,
   RiskHistorySource,
@@ -49,6 +50,16 @@ export function summarizeRiskFlags(flags: RiskFlag[]): RiskSummary {
   };
 }
 
+export interface RiskEventAudit {
+  triggerReason: string | null;
+  triggerSource: RiskEventTriggerSource;
+  previousRiskCodes: RiskCode[];
+  previousMaxSeverity: RiskSeverityLevel;
+  previousRiskDigest: string | null;
+  actor: string | null;
+  requestId: string | null;
+}
+
 export function buildRiskHistoryEvent(input: {
   id: string;
   flags: RiskFlag[];
@@ -56,6 +67,7 @@ export function buildRiskHistoryEvent(input: {
   riskEvaluatedAt: string;
   riskDigest: string | null;
   source: RiskHistorySource;
+  audit?: Partial<RiskEventAudit>;
   createdAt?: string;
 }): RiskHistoryEvent {
   const summary = summarizeRiskFlags(input.flags);
@@ -68,6 +80,13 @@ export function buildRiskHistoryEvent(input: {
     requiresMedicalClearance: summary.requiresMedicalClearance,
     riskCodes: summary.riskCodes,
     source: input.source,
+    triggerReason: input.audit?.triggerReason ?? null,
+    triggerSource: input.audit?.triggerSource ?? 'profile_update',
+    previousRiskCodes: input.audit?.previousRiskCodes ?? [],
+    previousMaxSeverity: input.audit?.previousMaxSeverity ?? 'none',
+    previousRiskDigest: input.audit?.previousRiskDigest ?? null,
+    actor: input.audit?.actor ?? null,
+    requestId: input.audit?.requestId ?? null,
     createdAt: input.createdAt ?? new Date().toISOString(),
   };
 }

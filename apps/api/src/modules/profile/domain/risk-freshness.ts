@@ -1,11 +1,11 @@
 import type { Profile, RiskFlag } from './profile.types';
 
 /**
- * 风险元数据时效判定（rules-v1 riskFlagIntegrity，R-PLAN-003）。
+ * 风险元数据时效判定（rules-v1 riskFlagIntegrity / recomputePolicy，R-PLAN-003）。
  *
  * 判定与 `constraint.engine` 的 fail-closed 检查保持同一口径：
- * 版本缺失/不受支持、评估时间缺失/非法、摘要缺失/格式非法、超过 TTL、早于画像更新时间，
- * 任一命中即视为「不可消费」，需由服务端按当前画像重算后再进入原流程。
+ * 版本缺失/漂移、评估时间缺失/非法、摘要缺失/格式非法/内容不一致、超过 TTL、
+ * 早于画像更新时间，任一命中即视为「不可消费」，需由服务端按当前画像重算后再进入原流程。
  * 该函数只做判定，不做任何 IO，便于单测与审计。
  */
 
@@ -20,21 +20,30 @@ export const RISK_CLOCK_TOLERANCE_MS = 60_000;
 const RISK_DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 
 export interface RiskFreshnessPolicy {
-  /** 当前规则集接受的画像风险规则集版本（rules-v1 riskFlagIntegrity） */
-  acceptedRiskRulesetVersions: string[];
+  /**
+   * 当前实现/规则集唯一接受的风险规则版本（H-14）。
+   * 画像版本与之不一致即视为漂移并触发重算，不接受「多版本白名单」把旧版本当作新鲜。
+   */
+  currentRiskRulesetVersion: string;
+  /**
+   * 当前规则集声明接受的实现版本，仅用于启动/重算前确认「实现版本被规则集接受」；
+   * 不得用于把画像上的旧版本判定为新鲜（H-14）。
+   */
+  acceptedRiskRulesetVersions?: string[];
   /** 风险标记有效期（小时） */
   ttlHours: number;
 }
 
 export type RiskStalenessReason =
   | 'RISK_RULESET_VERSION_MISSING'
-  | 'RISK_RULESET_VERSION_UNSUPPORTED'
+  | 'RISK_RULESET_VERSION_DRIFT'
   | 'RISK_EVALUATED_AT_MISSING'
   | 'RISK_EVALUATED_AT_INVALID'
   | 'RISK_EVALUATED_AT_EXPIRED'
   | 'RISK_EVALUATED_BEFORE_PROFILE_UPDATE'
   | 'RISK_DIGEST_MISSING'
-  | 'RISK_DIGEST_INVALID';
+  | 'RISK_DIGEST_INVALID'
+  | 'RISK_DIGEST_MISMATCH';
 
 export interface RiskFreshnessAssessment {
   fresh: boolean;
@@ -47,16 +56,24 @@ type RiskMetadataView = Pick<
   'riskRulesetVersion' | 'riskEvaluatedAt' | 'riskDigest' | 'updatedAt'
 >;
 
+/**
+ * 判定风险元数据是否可直接消费。
+ *
+ * @param expectedRiskDigest 用当前画像内容 + 现存风险码重算出的 HMAC 摘要。
+ * 传入后必须与 `profile.riskDigest` 完全一致（H-12 内容校验）；不一致说明画像内容漂移、
+ * 风险标记被篡改或密钥轮换，一律视为失效并触发重算——不能只看格式与时间。
+ */
 export function assessRiskFreshness(
   profile: RiskMetadataView,
   policy: RiskFreshnessPolicy,
   now: number = Date.now(),
+  expectedRiskDigest?: string | null,
 ): RiskFreshnessAssessment {
   if (profile.riskRulesetVersion === null || profile.riskRulesetVersion === '') {
     return stale('RISK_RULESET_VERSION_MISSING');
   }
-  if (!policy.acceptedRiskRulesetVersions.includes(profile.riskRulesetVersion)) {
-    return stale('RISK_RULESET_VERSION_UNSUPPORTED');
+  if (profile.riskRulesetVersion !== policy.currentRiskRulesetVersion) {
+    return stale('RISK_RULESET_VERSION_DRIFT');
   }
   if (profile.riskEvaluatedAt === null) {
     return stale('RISK_EVALUATED_AT_MISSING');
@@ -66,6 +83,9 @@ export function assessRiskFreshness(
   }
   if (!RISK_DIGEST_PATTERN.test(profile.riskDigest)) {
     return stale('RISK_DIGEST_INVALID');
+  }
+  if (expectedRiskDigest !== undefined && profile.riskDigest !== expectedRiskDigest) {
+    return stale('RISK_DIGEST_MISMATCH');
   }
 
   const evaluatedAt = Date.parse(profile.riskEvaluatedAt);

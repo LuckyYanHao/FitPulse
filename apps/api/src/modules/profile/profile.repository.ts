@@ -3,7 +3,10 @@ import type {
   ProfileAccessEvent,
   ProfileWritableState,
   RiskEvaluationMetadata,
+  RiskEventTriggerSource,
   RiskFlag,
+  RiskCode,
+  RiskSeverityLevel,
 } from './domain/profile.types';
 
 export interface ProfileAuditContext {
@@ -21,15 +24,37 @@ export type ProfileUpdateResult =
  * 风险元数据就地重算写入（R-PLAN-003）。
  * 只更新评估元数据与风险标记，不修改画像业务字段、不递增 version、不触碰 updated_at：
  * 自动重算不是用户画像变更，不得让已有计划误判为 PROFILE_CHANGED。
- * `expectedVersion` 为读取时版本，用于防止与并发 PATCH 交错写入。
+ *
+ * CAS（H-15）：`expectedVersion` 之外还必须同时匹配读取时的 `riskEvaluatedAt` 与
+ * `riskDigest`，避免滚动发布期间两个实例各自重算后 last-writer-wins。
  */
 export interface RiskMetadataRefresh {
   profileId: string;
   userId: string;
   expectedVersion: number;
+  expectedRiskEvaluatedAt: string | null;
+  expectedRiskDigest: string | null;
   flags: RiskFlag[];
   risk: RiskEvaluationMetadata;
+  audit: RiskReevaluationAudit;
 }
+
+/** 自动重算审计上下文（B-08）：只记录风险码与触发原因，不含健康明文 */
+export interface RiskReevaluationAudit {
+  triggerReason: string;
+  triggerSource: RiskEventTriggerSource;
+  previousRiskCodes: RiskCode[];
+  previousMaxSeverity: RiskSeverityLevel;
+  previousRiskDigest: string | null;
+  actor: string;
+  requestId: string | null;
+}
+
+export type RiskMetadataRefreshResult =
+  | { status: 'updated'; profile: Profile }
+  | { status: 'not_found' }
+  /** version 未变，但 riskEvaluatedAt/riskDigest 已被其他实例更新 */
+  | { status: 'cas_conflict' };
 
 /** 删除范围（写审计与回执，不含任何健康字段值） */
 export const ERASURE_SCOPE = [
@@ -97,9 +122,10 @@ export abstract class ProfileRepository {
 
   /**
    * 就地写回重算后的风险标记与评估元数据（append 一条 auto_reevaluation 风险历史）。
-   * 返回 null 表示画像不存在或版本已被并发修改，调用方必须按 fail-closed 处理。
+   * `cas_conflict` 表示版本未变但风险元数据已被其他实例写入，调用方必须重新读取后决定；
+   * `not_found` 表示画像不存在或版本已被并发 PATCH 修改。
    */
-  abstract refreshRiskMetadata(input: RiskMetadataRefresh): Promise<Profile | null>;
+  abstract refreshRiskMetadata(input: RiskMetadataRefresh): Promise<RiskMetadataRefreshResult>;
 
   /**
    * 硬删除当前用户画像并级联计划/训练数据，写不含健康值的删除审计。

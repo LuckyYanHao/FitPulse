@@ -14,12 +14,14 @@ import type {
   RiskHistoryEvent,
 } from '../domain/profile.types';
 import { RISK_HISTORY_WINDOW_MS, buildRiskHistoryEvent } from '../domain/risk-history';
+import type { RiskEventAudit } from '../domain/risk-history';
 import type {
   ProfileAuditContext,
   ProfileErasureCounts,
   ProfileErasureReceipt,
   ProfileUpdateResult,
   RiskMetadataRefresh,
+  RiskMetadataRefreshResult,
 } from '../profile.repository';
 import { ERASURE_SCOPE, ProfileRepository } from '../profile.repository';
 import { encodeSensitivePayload, mapRiskHistoryRow, mapRowToProfile } from './profile.mapper';
@@ -84,20 +86,26 @@ const UNIQUE_VIOLATION = '23505';
 
 /**
  * 自动重算写回：只更新风险元数据，不递增 version / 不修改 updated_at。
- * version 条件用于发现并发 PATCH（此时返回 null，调用方 fail-closed）。
+ * CAS（H-15）：同时匹配读取时的 version + risk_evaluated_at + risk_digest，
+ * 任一被并发写入改变都不覆盖，避免滚动发布 last-writer-wins。
  */
 const REFRESH_RISK_METADATA = `
   UPDATE profiles SET
     risk_ruleset_version = $3,
     risk_evaluated_at = $4,
     risk_digest = $5
-  WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND version = $6
+  WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+    AND version = $6
+    AND date_trunc('milliseconds', risk_evaluated_at) IS NOT DISTINCT FROM date_trunc('milliseconds', $7::timestamptz)
+    AND risk_digest IS NOT DISTINCT FROM $8
   RETURNING ${SELECT_COLUMNS}
 `;
 
 const SELECT_RISK_HISTORY = `
   SELECT id, risk_ruleset_version, risk_evaluated_at, risk_digest,
-         max_severity, requires_medical_clearance, risk_codes, source, created_at
+         max_severity, requires_medical_clearance, risk_codes, source,
+         trigger_reason, trigger_source, previous_risk_codes, previous_max_severity,
+         previous_risk_digest, actor, request_id, created_at
     FROM profile_risk_events
    WHERE profile_id = $1 AND created_at >= $2
    ORDER BY created_at DESC, id DESC
@@ -179,6 +187,15 @@ export class PgProfileRepository extends ProfileRepository {
         flags,
         risk,
         'profile_created',
+        {
+          triggerReason: 'PROFILE_CREATED',
+          triggerSource: 'profile_create',
+          previousRiskCodes: [],
+          previousMaxSeverity: 'none',
+          previousRiskDigest: null,
+          actor: userId,
+          requestId: audit.requestId,
+        },
       );
       await this.appendAudit(client, {
         profileId,
@@ -237,6 +254,9 @@ export class PgProfileRepository extends ProfileRepository {
         return { status: 'conflict', currentVersion: currentRow.version };
       }
 
+      // 先读取旧风险摘要，再更新画像（否则 risk_digest 已被覆盖，审计会丢失重算前值）
+      const previous = await this.readPreviousRiskSummary(client, profileId);
+
       const updated = await client.query<ProfileRow>(UPDATE_PROFILE, [
         profileId,
         userId,
@@ -279,6 +299,15 @@ export class PgProfileRepository extends ProfileRepository {
         flags,
         risk,
         'profile_updated',
+        {
+          triggerReason: 'PROFILE_UPDATED',
+          triggerSource: 'profile_update',
+          previousRiskCodes: previous.codes,
+          previousMaxSeverity: previous.maxSeverity,
+          previousRiskDigest: previous.riskDigest,
+          actor: userId,
+          requestId: audit.requestId,
+        },
       );
       await this.appendAudit(client, {
         profileId,
@@ -312,11 +341,12 @@ export class PgProfileRepository extends ProfileRepository {
 
   /**
    * 计划生成/训练开始前的自动重算写回（R-PLAN-003）：
-   * - 风险标记整体替换为本次重算结果，图片段业务字段不动；
+   * - 风险标记整体替换为本次重算结果，画像业务字段不动；
    * - 追加一条 `auto_reevaluation` 风险历史，保留「何时、按什么版本重算、命中哪些风险码」的审计；
-   * - version 不递增：自动重算不是用户画像变更，不得让既有计划变成 PROFILE_CHANGED。
+   * - version 不递增：自动重算不是用户画像变更，不得让既有计划变成 PROFILE_CHANGED；
+   * - CAS 同时匹配 risk_evaluated_at / risk_digest，冲突时不覆盖，交由服务层重新读取判定。
    */
-  async refreshRiskMetadata(input: RiskMetadataRefresh): Promise<Profile | null> {
+  async refreshRiskMetadata(input: RiskMetadataRefresh): Promise<RiskMetadataRefreshResult> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -327,11 +357,22 @@ export class PgProfileRepository extends ProfileRepository {
         input.risk.riskEvaluatedAt,
         input.risk.riskDigest,
         input.expectedVersion,
+        input.expectedRiskEvaluatedAt,
+        input.expectedRiskDigest,
       ]);
       const row = updated.rows[0];
       if (!row) {
         await client.query('ROLLBACK');
-        return null;
+        const current = await this.pool.query<{ version: number }>(
+          `SELECT version FROM profiles
+            WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+          [input.profileId, input.userId],
+        );
+        const currentRow = current.rows[0];
+        if (!currentRow || currentRow.version !== input.expectedVersion) {
+          return { status: 'not_found' };
+        }
+        return { status: 'cas_conflict' };
       }
 
       await this.replaceRiskFlags(client, input.profileId, input.flags);
@@ -342,13 +383,25 @@ export class PgProfileRepository extends ProfileRepository {
         input.flags,
         input.risk,
         'auto_reevaluation',
+        {
+          triggerReason: input.audit.triggerReason,
+          triggerSource: input.audit.triggerSource,
+          previousRiskCodes: input.audit.previousRiskCodes,
+          previousMaxSeverity: input.audit.previousMaxSeverity,
+          previousRiskDigest: input.audit.previousRiskDigest,
+          actor: input.audit.actor,
+          requestId: input.audit.requestId,
+        },
       );
       await client.query('COMMIT');
 
       this.logger.log(
-        `风险元数据已自动重算 profileId=${maskId(input.profileId)} version=${input.expectedVersion} flags=${input.flags.length}`,
+        `风险元数据已自动重算 profileId=${maskId(input.profileId)} version=${input.expectedVersion} trigger=${input.audit.triggerSource} reason=${input.audit.triggerReason} flags=${input.flags.length}`,
       );
-      return mapRowToProfile(row, toFlagRows(input.flags), this.cipher, riskHistory);
+      return {
+        status: 'updated',
+        profile: mapRowToProfile(row, toFlagRows(input.flags), this.cipher, riskHistory),
+      };
     } catch (error) {
       await safeRollback(client);
       throw error;
@@ -518,6 +571,7 @@ export class PgProfileRepository extends ProfileRepository {
     flags: RiskFlag[],
     risk: RiskEvaluationMetadata,
     source: RiskHistoryEvent['source'],
+    audit: RiskEventAudit,
   ): Promise<RiskHistoryEvent[]> {
     const event = buildRiskHistoryEvent({
       id: randomUUID(),
@@ -526,12 +580,15 @@ export class PgProfileRepository extends ProfileRepository {
       riskEvaluatedAt: risk.riskEvaluatedAt,
       riskDigest: risk.riskDigest,
       source,
+      audit,
     });
     await client.query(
       `INSERT INTO profile_risk_events (
          id, profile_id, user_id, risk_ruleset_version, risk_evaluated_at, risk_digest,
-         max_severity, requires_medical_clearance, risk_codes, source, created_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+         max_severity, requires_medical_clearance, risk_codes, source,
+         trigger_reason, trigger_source, previous_risk_codes, previous_max_severity,
+         previous_risk_digest, actor, request_id, created_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
       [
         event.id,
         profileId,
@@ -543,10 +600,51 @@ export class PgProfileRepository extends ProfileRepository {
         event.requiresMedicalClearance,
         event.riskCodes,
         event.source,
+        event.triggerReason,
+        event.triggerSource,
+        event.previousRiskCodes,
+        event.previousMaxSeverity,
+        event.previousRiskDigest,
+        event.actor,
+        event.requestId,
         event.createdAt,
       ],
     );
     return this.loadRiskHistory(client, profileId);
+  }
+
+  /** 画像 PATCH 前读取旧风险摘要（仅码/等级/摘要，不含健康明文） */
+  private async readPreviousRiskSummary(
+    client: PoolClient,
+    profileId: string,
+  ): Promise<{
+    codes: RiskHistoryEvent['riskCodes'];
+    maxSeverity: RiskHistoryEvent['maxSeverity'];
+    riskDigest: string | null;
+  }> {
+    const result = await client.query<{
+      code: RiskHistoryEvent['riskCodes'][number];
+      severity: 'info' | 'caution' | 'high';
+    }>(
+      `SELECT code, severity FROM profile_risk_flags WHERE profile_id = $1`,
+      [profileId],
+    );
+    const profile = await client.query<{ risk_digest: string | null }>(
+      `SELECT risk_digest FROM profiles WHERE id = $1`,
+      [profileId],
+    );
+    const rank = { info: 1, caution: 2, high: 3 } as const;
+    let maxSeverity: RiskHistoryEvent['maxSeverity'] = 'none';
+    for (const row of result.rows) {
+      if (rank[row.severity] > (maxSeverity === 'none' ? 0 : rank[maxSeverity])) {
+        maxSeverity = row.severity;
+      }
+    }
+    return {
+      codes: [...new Set(result.rows.map((row) => row.code))].sort(),
+      maxSeverity,
+      riskDigest: profile.rows[0]?.risk_digest ?? null,
+    };
   }
 
   private async loadRiskHistory(
