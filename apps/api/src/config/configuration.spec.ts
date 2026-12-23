@@ -11,6 +11,7 @@ describe('configuration', () => {
     process.env.PROFILE_ENCRYPTION_KEY = VALID_KEY;
     process.env.AUTH_JWT_SECRET = 'unit-test-only-jwt-secret-32chars-min';
     delete process.env.API_PORT;
+    delete process.env.API_HOST;
     delete process.env.DEPENDENCY_TIMEOUT_MS;
     delete process.env.AUTH_MODE;
     delete process.env.AUTH_ACCESS_TOKEN_TTL_SEC;
@@ -40,6 +41,7 @@ describe('configuration', () => {
     const config = configuration();
 
     expect(config.port).toBe(3000);
+    expect(config.host).toBe('0.0.0.0');
     expect(config.dependencyTimeoutMs).toBe(1500);
     expect(config.webOrigin).toBe('http://localhost:5173');
     expect(config.profileEncryptionKeyVersion).toBe(1);
@@ -125,6 +127,35 @@ describe('configuration', () => {
     process.env.API_PORT = 'not-a-port';
 
     expect(() => configuration()).toThrow(/API_PORT/);
+  });
+
+  it('API_HOST 未配置时默认监听 0.0.0.0', () => {
+    expect(configuration().host).toBe('0.0.0.0');
+  });
+
+  it('API_HOST 支持显式 IPv4/IPv6 与主机名', () => {
+    process.env.API_HOST = '127.0.0.1';
+    expect(configuration().host).toBe('127.0.0.1');
+
+    process.env.API_HOST = '::1';
+    expect(configuration().host).toBe('::1');
+
+    process.env.API_HOST = 'localhost';
+    expect(configuration().host).toBe('localhost');
+  });
+
+  it('API_HOST 为非法值时拒绝启动（含协议、端口或空格）', () => {
+    for (const invalid of [
+      '0.0.0.0:3000',
+      'http://0.0.0.0',
+      'bad host',
+      '999.1.1.1',
+      '-bad.example',
+    ]) {
+      process.env.API_HOST = invalid;
+
+      expect(() => configuration()).toThrow(/API_HOST/);
+    }
   });
 
   it('缺少加密密钥时拒绝启动，且错误信息不回显密钥', () => {
