@@ -1,6 +1,7 @@
 const api = require('../../utils/request');
 const profileForm = require('../../utils/profile-form');
 const auth = require('../../utils/auth');
+const accountErasure = require('../../utils/account-erasure');
 
 Page({
   data: {
@@ -26,6 +27,15 @@ Page({
     consentText: '—',
     updatedAt: '—',
     disclaimer: profileForm.PROFILE_DISCLAIMER,
+    // 数据危险区（R-USER-002）：默认收起，展开后需勾选 + 输入确认词才能提交
+    erasureOpen: false,
+    erasureAck: false,
+    erasurePhrase: '',
+    erasurePhraseHint: accountErasure.CONFIRM_PHRASE,
+    erasureScopeLabels: accountErasure.SCOPE_LABELS,
+    erasureCanSubmit: false,
+    erasing: false,
+    erasureError: '',
   },
 
   onLoad(query) {
@@ -205,6 +215,92 @@ Page({
 
   goCreate() {
     wx.redirectTo({ url: '/pages/profile/profile' });
+  },
+
+  /** 数据危险区：展开注销二次确认面板（默认收起，避免误触） */
+  openErasure() {
+    if (this.data.erasing) {
+      return;
+    }
+    this.setData({ erasureOpen: true, erasureError: '' });
+  },
+
+  closeErasure() {
+    if (this.data.erasing) {
+      return;
+    }
+    this.setData({
+      erasureOpen: false,
+      erasureAck: false,
+      erasurePhrase: '',
+      erasureCanSubmit: false,
+      erasureError: '',
+    });
+  },
+
+  /** 勾选「我已知晓不可恢复」；未勾选时即使确认词正确也不允许提交 */
+  toggleErasureAck() {
+    if (this.data.erasing) {
+      return;
+    }
+    const acknowledged = !this.data.erasureAck;
+    this.setData({
+      erasureAck: acknowledged,
+      erasureError: '',
+      erasureCanSubmit: accountErasure.canSubmit(acknowledged, this.data.erasurePhrase),
+    });
+  },
+
+  onErasurePhraseInput(e) {
+    const phrase = (e.detail && e.detail.value) || '';
+    this.setData({
+      erasurePhrase: phrase,
+      erasureError: '',
+      erasureCanSubmit: accountErasure.canSubmit(this.data.erasureAck, phrase),
+    });
+  },
+
+  /**
+   * 二次确认通过后调用 `DELETE /api/v1/auth/me`：
+   * 首次注销（erased=true）与幂等重放（alreadyErased=true）都按成功收尾；
+   * 401/429/网络失败只在页内给可读提示，端侧不清登录态，便于用户重试。
+   */
+  submitErasure() {
+    const page = this;
+    if (page.data.erasing) {
+      return;
+    }
+    if (!accountErasure.canSubmit(page.data.erasureAck, page.data.erasurePhrase)) {
+      page.setData({
+        erasureError:
+          '请先勾选「我已知晓」并逐字输入「' + accountErasure.CONFIRM_PHRASE + '」后再提交。',
+      });
+      return;
+    }
+
+    page.setData({ erasing: true, erasureError: '', erasureCanSubmit: false });
+
+    api
+      .eraseMyAccount()
+      .then(function (res) {
+        if (accountErasure.isErased(res)) {
+          // 账号已不存在：清本地登录态与缓存并回登录页，不再保留本页数据
+          accountErasure.finishErased();
+          return;
+        }
+        page.setData({
+          erasing: false,
+          erasureError: accountErasure.describeFailure(res),
+          erasureCanSubmit: accountErasure.canSubmit(page.data.erasureAck, page.data.erasurePhrase),
+        });
+      })
+      .catch(function (error) {
+        page.setData({
+          erasing: false,
+          erasureError: accountErasure.describeNetworkFailure(error),
+          erasureCanSubmit: accountErasure.canSubmit(page.data.erasureAck, page.data.erasurePhrase),
+        });
+      });
   },
 
   goHome() {

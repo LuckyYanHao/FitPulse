@@ -176,6 +176,16 @@ function getMe() {
   return request('/api/v1/auth/me');
 }
 
+/**
+ * 注销账号（R-USER-002，安全复评 B-06）：级联删除画像/计划/训练记录并吊销令牌。
+ * 契约：`DELETE /api/v1/auth/me` 返回 `AccountErasureReceipt`；重复调用仍为 200，
+ * 且 `erased=false`、`alreadyErased=true`，端侧同样按成功处理。
+ * 级联删除比普通查询慢，超时放宽到 15s；401 仍走请求层单飞刷新后续传一次。
+ */
+function eraseMyAccount() {
+  return request('/api/v1/auth/me', { method: 'DELETE', timeout: 15000 });
+}
+
 function getHealth() {
   return request('/api/v1/health');
 }
@@ -324,6 +334,7 @@ module.exports = {
   register: register,
   logout: logout,
   getMe: getMe,
+  eraseMyAccount: eraseMyAccount,
   getHealth: getHealth,
   getReadiness: getReadiness,
   createProfile: createProfile,

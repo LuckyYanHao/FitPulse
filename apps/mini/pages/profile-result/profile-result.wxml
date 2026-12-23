@@ -106,7 +106,64 @@
     <view class="card">
       <view class="section-title">同意记录</view>
       <text class="muted">{{consentText}}</text>
-      <text class="muted">同意版本以服务端记录为准；撤回与删除入口将在后续需求（R-PROFILE-002）提供。</text>
+      <text class="muted">
+        同意版本以服务端记录为准；如需删除全部数据，可使用下方「数据危险区」的注销账号入口（不可恢复）。
+      </text>
+    </view>
+
+    <!-- 数据危险区（R-USER-002）：注销账号需勾选 + 输入确认词，成功后清本地登录态并回登录页 -->
+    <view class="card danger-zone">
+      <view class="section-title danger-zone__title">数据危险区</view>
+      <text class="muted">
+        注销账号会永久删除你的账号与全部健康数据：健康画像、训练计划与训练记录（含训练会话、组记录与安全事件），同时吊销所有登录凭据。删除后不可恢复，同一邮箱重新注册也无法找回历史数据。
+      </text>
+      <text class="muted">注销回执只记录删除范围与条数，不包含邮箱、密码或任何健康字段值。</text>
+      <button class="ghost-button danger-button" bindtap="openErasure" disabled="{{erasing}}">
+        注销账号
+      </button>
+
+      <view wx:if="{{erasureOpen}}" class="erase-panel">
+        <text class="erase-panel__title">确认注销账号</text>
+        <text class="muted">以下内容将被永久删除：</text>
+        <view class="erase-scope">
+          <text wx:for="{{erasureScopeLabels}}" wx:key="*this" class="erase-scope__item">
+            · {{item}}
+          </text>
+        </view>
+
+        <view class="erase-ack" bindtap="toggleErasureAck">
+          <view class="erase-checkbox {{erasureAck ? 'erase-checkbox--checked' : ''}}">
+            {{erasureAck ? '✓' : ''}}
+          </view>
+          <text class="erase-ack__text">
+            我已知晓：注销后账号、健康画像、训练计划与训练记录将永久删除且不可恢复。
+          </text>
+        </view>
+
+        <view class="erase-field">
+          <text class="erase-field__label">请输入「{{erasurePhraseHint}}」以确认</text>
+          <input
+            class="erase-input"
+            value="{{erasurePhrase}}"
+            placeholder="逐字输入确认词"
+            disabled="{{erasing}}"
+            bindinput="onErasurePhraseInput"
+          />
+        </view>
+
+        <text wx:if="{{erasureError}}" class="erase-error">{{erasureError}}</text>
+
+        <view class="erase-actions">
+          <button class="erase-button" bindtap="closeErasure" disabled="{{erasing}}">取消</button>
+          <button
+            class="erase-button erase-button--danger"
+            bindtap="submitErasure"
+            loading="{{erasing}}"
+            disabled="{{!erasureCanSubmit || erasing}}"
+          >{{erasing ? '正在注销…' : '确认注销'}}</button>
+        </view>
+        <text class="muted">注销成功后会清空本机登录态与缓存，并回到登录页。</text>
+      </view>
     </view>
 
     <view class="disclaimer">
