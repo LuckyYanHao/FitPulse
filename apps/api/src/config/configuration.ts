@@ -28,10 +28,18 @@ export interface AppConfig {
   rulesetPath: string | null;
   /** 规则集文件期望的 SHA-256；缺失时使用代码内 pin（OI-06） */
   rulesetExpectedSha256: string | null;
-  /** LLM 计划生成端口开关；MVP 默认关闭，仅走规则基线 */
-  planLlmEnabled: boolean;
-  /** LLM 调用预算（毫秒），PRD 要求 ≤4s，超时即降级规则基线 */
-  planLlmTimeoutMs: number;
+  /** OpenAI 兼容 LLM 适配层开关；默认关闭，仅走规则基线 */
+  llmEnabled: boolean;
+  /** OpenAI 兼容端点基址（如 https://api.openai.com/v1），启用时必填 */
+  llmBaseUrl: string | null;
+  /** API Key；启用时必填，日志与错误信息中永不回显 */
+  llmApiKey: string | null;
+  /** 模型名；默认 gpt-4o-mini，按服务商实际模型覆盖 */
+  llmModel: string;
+  /** 单次调用预算（毫秒），默认 4000，超时即降级规则基线 */
+  llmTimeoutMs: number;
+  /** 单次响应最大 token 数，默认 2048 */
+  llmMaxTokens: number;
   /** 计划输入摘要 HMAC 密钥；未配置时回退到画像加密密钥 */
   planDigestKey: string;
   /** 风险标记摘要 HMAC 密钥；未配置时回退到画像加密密钥 */
@@ -48,13 +56,16 @@ const DEFAULTS = {
   authAccessTokenTtlSec: 900,
   authRefreshTokenTtlSec: 604_800,
   profileEncryptionKeyVersion: 1,
-  planLlmTimeoutMs: 4000,
+  llmModel: 'gpt-4o-mini',
+  llmTimeoutMs: 4000,
+  llmMaxTokens: 2048,
   consentAllowedVersions: ['v1'],
 } as const;
 
 export default (): AppConfig => {
   const nodeEnv = process.env.NODE_ENV?.trim() || 'development';
   const profileEncryptionKey = readEncryptionKey('PROFILE_ENCRYPTION_KEY');
+  const llmEnabled = readBoolean('LLM_ENABLED', false);
 
   return {
     nodeEnv,
@@ -87,11 +98,23 @@ export default (): AppConfig => {
     ),
     rulesetPath: process.env.RULESET_PATH?.trim() || null,
     rulesetExpectedSha256: readOptionalSha256('RULESET_EXPECTED_SHA256'),
-    planLlmEnabled: readBoolean('PLAN_LLM_ENABLED', false),
-    planLlmTimeoutMs: readInt('PLAN_LLM_TIMEOUT_MS', DEFAULTS.planLlmTimeoutMs, {
-      min: 100,
-      max: 4000,
-    }),
+    llmEnabled,
+    llmBaseUrl: readLlmBaseUrl(llmEnabled),
+    llmApiKey: readLlmApiKey(llmEnabled),
+    llmModel: process.env.LLM_MODEL?.trim() || DEFAULTS.llmModel,
+    // 关闭态不校验 LLM 专属参数：遗留/占位配置不应阻止服务启动
+    llmTimeoutMs: readLlmInt(
+      'LLM_TIMEOUT_MS',
+      DEFAULTS.llmTimeoutMs,
+      { min: 100, max: 4000 },
+      llmEnabled,
+    ),
+    llmMaxTokens: readLlmInt(
+      'LLM_MAX_TOKENS',
+      DEFAULTS.llmMaxTokens,
+      { min: 128, max: 8192 },
+      llmEnabled,
+    ),
     // 摘要密钥用于 HMAC，不用于加解密；未配置时复用加密密钥，避免额外阻塞启动
     planDigestKey: process.env.PLAN_DIGEST_KEY?.trim() || profileEncryptionKey,
     riskDigestKey: process.env.RISK_DIGEST_KEY?.trim() || profileEncryptionKey,
@@ -119,6 +142,24 @@ function readInt(key: string, fallback: number, range: { min: number; max: numbe
   return value;
 }
 
+/** LLM 专属数值：关闭态容忍非法值（回退默认），启用态严格校验并拒绝启动 */
+function readLlmInt(
+  key: string,
+  fallback: number,
+  range: { min: number; max: number },
+  enabled: boolean,
+): number {
+  if (enabled) {
+    return readInt(key, fallback, range);
+  }
+  const raw = process.env[key]?.trim();
+  if (!raw) {
+    return fallback;
+  }
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= range.min && value <= range.max ? value : fallback;
+}
+
 function readBoolean(key: string, fallback: boolean): boolean {
   const raw = process.env[key]?.trim().toLowerCase();
   if (!raw) {
@@ -128,6 +169,47 @@ function readBoolean(key: string, fallback: boolean): boolean {
     throw new Error(`[config] ${key} 仅支持 true 或 false`);
   }
   return raw === 'true';
+}
+
+/**
+ * OpenAI 兼容端点：启用时必须配置，且只允许 http/https。
+ * 错误信息不回显基址中的查询串（部分服务商把密钥放在 URL 上）。
+ */
+function readLlmBaseUrl(enabled: boolean): string | null {
+  const raw = process.env.LLM_BASE_URL?.trim();
+  if (!raw) {
+    if (enabled) {
+      throw new Error('[config] LLM_ENABLED=true 时必须配置 LLM_BASE_URL，已拒绝启动');
+    }
+    return null;
+  }
+  if (!enabled) {
+    // 关闭态忽略遗留配置，避免占位值阻止启动
+    return raw.replace(/\/+$/, '');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('[config] LLM_BASE_URL 必须是合法的 http(s) URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('[config] LLM_BASE_URL 仅支持 http/https 协议');
+  }
+  return raw.replace(/\/+$/, '');
+}
+
+/** API Key：启用时必须配置；错误信息只提示变量名，绝不回显值 */
+function readLlmApiKey(enabled: boolean): string | null {
+  const raw = process.env.LLM_API_KEY?.trim();
+  if (!raw) {
+    if (enabled) {
+      throw new Error('[config] LLM_ENABLED=true 时必须配置 LLM_API_KEY，已拒绝启动');
+    }
+    return null;
+  }
+  return raw;
 }
 
 function readOptionalSha256(key: string): string | null {

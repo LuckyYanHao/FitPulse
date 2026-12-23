@@ -4,29 +4,46 @@ import { createHash } from 'node:crypto';
 import type { AppConfig } from '../../../config/configuration';
 import type { Profile } from '../../profile/domain/profile.types';
 import type { Ruleset } from '../rules/ruleset.types';
-import { ACTION_LIBRARY } from '../domain/action-library';
+import { buildAllowedExercisePool } from '../domain/baseline.generator';
 import type { GeneratedPlan, PlanConstraints, PlanGenerationInput } from '../domain/plan.types';
-import { LlmPlanPort } from './llm-plan.port';
-import type { SanitizedPromptPayload } from './llm-plan.port';
+import { LlmAdapterError, LlmPlanPort } from './llm-plan.port';
+import type {
+  LlmDraftContext,
+  LlmFallbackReason,
+  LlmPlanRequest,
+  SanitizedPromptPayload,
+} from './llm-plan.port';
+
+export interface LlmPlanAttempt {
+  plan: GeneratedPlan | null;
+  /** null 表示 LLM 生成成功；否则为稳定降级原因码 */
+  fallbackReason: LlmFallbackReason | null;
+}
 
 /**
  * LLM 出站网关：脱敏、超时、降级。
- * - 只发送 promptOutbound.allowedSections，绝不发送 profileId/userId/自由文本/药名；
- * - 单次预算 ≤4s，超时/异常/空结果一律返回 null，由上层走规则基线；
- * - 不记录 prompt 正文，只记录 digest 与字段路径。
+ * - 只发送 SanitizedPromptPayload，绝不发送姓名、症状、病史、用药、孕产等 S3 原文；
+ * - 单次预算 ≤4s，超时/异常/空结果一律返回降级原因，由上层走规则基线；
+ * - 不记录 prompt 正文，只记录 digest 与稳定原因码。
  */
 @Injectable()
 export class LlmPlanClient {
   private readonly logger = new Logger(LlmPlanClient.name);
   private readonly enabled: boolean;
+  private readonly configured: boolean;
   private readonly timeoutMs: number;
 
   constructor(
     private readonly port: LlmPlanPort,
     @Optional() config?: ConfigService<AppConfig, true>,
   ) {
-    this.enabled = config?.get('planLlmEnabled', { infer: true }) ?? false;
-    this.timeoutMs = config?.get('planLlmTimeoutMs', { infer: true }) ?? 4000;
+    this.enabled = config?.get('llmEnabled', { infer: true }) ?? false;
+    this.timeoutMs = config?.get('llmTimeoutMs', { infer: true }) ?? 4000;
+    this.configured = Boolean(
+      config?.get('llmBaseUrl', { infer: true }) &&
+      config?.get('llmApiKey', { infer: true }) &&
+      config?.get('llmModel', { infer: true }),
+    );
   }
 
   async tryGenerate(
@@ -35,9 +52,15 @@ export class LlmPlanClient {
     ruleset: Ruleset,
     input: PlanGenerationInput,
     promptVersion: string,
-  ): Promise<GeneratedPlan | null> {
-    if (!this.enabled || constraints.forceBaseline || constraints.skipLlm) {
-      return null;
+  ): Promise<LlmPlanAttempt> {
+    if (!this.enabled) {
+      return { plan: null, fallbackReason: 'llm_disabled' };
+    }
+    if (!this.configured) {
+      return { plan: null, fallbackReason: 'llm_not_configured' };
+    }
+    if (constraints.forceBaseline || constraints.skipLlm) {
+      return { plan: null, fallbackReason: 'llm_skipped_by_constraints' };
     }
 
     const prompt = buildSanitizedPrompt(profile, constraints);
@@ -45,123 +68,100 @@ export class LlmPlanClient {
     if (detectLeak(promptJson, ruleset)) {
       // 检测到可能的身份/联系方式泄露：不调用 LLM，直接降级基线并告警
       this.logger.error('LLM 出站载荷命中脱敏检测，已阻断并降级规则基线');
-      return null;
+      return { plan: null, fallbackReason: 'llm_prompt_leak_blocked' };
     }
 
+    const request: LlmPlanRequest = {
+      planId: input.planId,
+      traceId: input.traceId,
+      generatedAt: input.generatedAt,
+      inputDigest: input.inputDigest,
+      rulesetVersion: ruleset.rulesetVersion,
+      promptVersion,
+      prompt,
+      draftContext: buildDraftContext(profile, constraints),
+    };
+
     try {
-      const draft = await withTimeout(
-        this.port.generate({
-          planId: input.planId,
-          traceId: input.traceId,
-          generatedAt: input.generatedAt,
-          inputDigest: input.inputDigest,
-          rulesetVersion: ruleset.rulesetVersion,
-          promptVersion,
-          prompt,
-        }),
-        this.timeoutMs,
-      );
+      const draft = await withTimeout(this.port.generate(request), this.timeoutMs);
       if (!draft) {
-        return null;
+        return { plan: null, fallbackReason: 'llm_empty_result' };
       }
       this.logger.log(`LLM 生成返回 traceId=${input.traceId} promptDigest=${digest(promptJson)}`);
       return {
-        ...draft,
-        generator: 'llm',
-        generationMeta: { ...draft.generationMeta, generator: 'llm' },
+        plan: {
+          ...draft,
+          generator: 'llm',
+          generationMeta: {
+            ...draft.generationMeta,
+            generator: 'llm',
+            generationSource: 'llm',
+          },
+        },
+        fallbackReason: null,
       };
     } catch (error) {
+      const fallbackReason = classifyFailure(error);
       this.logger.warn(
-        `LLM 生成失败/超时，降级规则基线 traceId=${input.traceId} reason=${
-          error instanceof Error ? error.name : 'unknown'
-        }`,
+        `LLM 生成失败/超时，降级规则基线 traceId=${input.traceId} reason=${fallbackReason}`,
       );
-      return null;
+      return { plan: null, fallbackReason };
     }
   }
 }
 
+function classifyFailure(error: unknown): LlmFallbackReason {
+  if (error instanceof LlmAdapterError) {
+    return error.reason;
+  }
+  if (error instanceof Error && error.message === 'LLM_TIMEOUT') {
+    return 'llm_timeout';
+  }
+  return 'llm_unexpected_error';
+}
+
+/**
+ * 只组装允许出站的派生约束，不读取姓名、症状、病史等 S3 字段。
+ * 与 rules-v1 promptOutbound 相比进一步收窄：连年龄段/性别/BMI 区间也不发送。
+ */
 function buildSanitizedPrompt(
   profile: Profile,
   constraints: PlanConstraints,
 ): SanitizedPromptPayload {
-  const bmi =
-    profile.body.heightCm && profile.body.weightKg
-      ? profile.body.weightKg / (profile.body.heightCm / 100) ** 2
-      : null;
-
   return {
-    ageBand: ageBand(profile.demographics.birthYear),
-    sexEnum:
-      profile.demographics.sex === 'female' || profile.demographics.sex === 'male'
-        ? profile.demographics.sex
-        : 'undisclosed',
-    bmiBand:
-      bmi === null ? null : bmi < 18.5 ? 'under' : bmi < 24 ? 'normal' : bmi < 28 ? 'over' : 'high',
     goal: profile.goal,
-    experienceLevel: profile.experienceLevel,
+    planWeeks: constraints.planWeeks,
     sessionsPerWeek: constraints.targetTrainingDays,
     sessionMinutes: constraints.targetSessionMinutes,
-    riskCodes: constraints.riskCodes,
-    injuryAreas: constraints.injuryAreas.map((injury) => injury.area),
-    vitalBands: {
-      bloodPressure: hasHighBp(profile) ? 'elevated' : 'not_recorded_or_normal',
-      fastingGlucose: hasHighGlucose(profile) ? 'elevated' : 'not_recorded_or_normal',
-      restingHeartRate: hasAbnormalRestingHr(profile)
-        ? 'outside_common_range'
-        : 'not_recorded_or_common',
-    },
+    experienceLevel: profile.experienceLevel,
     restrictionLevel: constraints.restrictionLevel,
-    equipment: constraints.equipment,
-    allowedExerciseIds: allowedExerciseIds(profile, constraints),
+    allowedExerciseIds: buildAllowedExercisePool(profile, constraints).map(
+      (exercise) => exercise.exerciseId,
+    ),
+    safetyLimits: {
+      maxRpe: constraints.maxRpe,
+      maxHrPct: constraints.maxHrPct,
+      maxSessionsPerWeek: constraints.maxSessionsPerWeek,
+      maxSessionMinutes: constraints.maxSessionMinutes,
+      forbiddenTags: [...constraints.forbiddenTags],
+      percent1RMEnabled: constraints.percent1RMEnabled,
+    },
   };
 }
 
-function allowedExerciseIds(profile: Profile, constraints: PlanConstraints): string[] {
-  const forbidden = new Set(constraints.forbiddenTags);
-  const equipment = new Set(constraints.equipment);
-  const rank: Record<string, number> = { none: 0, beginner: 1, intermediate: 2, advanced: 3 };
-  const userRank = rank[profile.experienceLevel] ?? 0;
-  const injuryPatterns = new Set(
-    constraints.injuryAreas.flatMap((injury) => injury.forbiddenPatterns),
-  );
-  const injuryAreas = new Set(constraints.injuryAreas.map((injury) => injury.area));
-
-  return ACTION_LIBRARY.filter(
-    (exercise) =>
-      exercise.active &&
-      equipment.has(exercise.equipment) &&
-      (rank[exercise.minExperience] ?? 0) <= userRank &&
-      !exercise.safetyTags.some((tag) => forbidden.has(tag)) &&
-      !injuryPatterns.has(exercise.pattern) &&
-      !injuryAreas.has(exercise.bodyRegion),
-  ).map((exercise) => exercise.exerciseId);
-}
-
-function ageBand(birthYear: number | null): string | null {
-  if (birthYear === null) return null;
-  const age = new Date().getFullYear() - birthYear;
-  if (age < 18) return 'under_18';
-  if (age < 30) return '18_29';
-  if (age < 40) return '30_39';
-  if (age < 50) return '40_49';
-  if (age < 60) return '50_59';
-  if (age < 70) return '60_69';
-  return '70_plus';
-}
-
-function hasHighBp(profile: Profile): boolean {
-  const { systolicBp, diastolicBp } = profile.health.vitals;
-  return (systolicBp ?? 0) >= 140 || (diastolicBp ?? 0) >= 90;
-}
-
-function hasHighGlucose(profile: Profile): boolean {
-  return (profile.health.vitals.fastingGlucoseMmol ?? 0) >= 7;
-}
-
-function hasAbnormalRestingHr(profile: Profile): boolean {
-  const value = profile.body.restingHeartRate;
-  return value !== null && (value > 150 || value < 30);
+function buildDraftContext(profile: Profile, constraints: PlanConstraints): LlmDraftContext {
+  return {
+    allowedExercises: buildAllowedExercisePool(profile, constraints).map((exercise) => ({
+      exerciseId: exercise.exerciseId,
+      name: exercise.name,
+      pattern: exercise.pattern,
+      primaryMuscles: [...exercise.primaryMuscles],
+      equipment: exercise.equipment,
+      safetyTags: [...exercise.safetyTags],
+      alternatives: [...exercise.alternatives],
+    })),
+    hasUnresolvedInjury: constraints.injuryAreas.length > 0,
+  };
 }
 
 function detectLeak(payload: string, ruleset: Ruleset): boolean {

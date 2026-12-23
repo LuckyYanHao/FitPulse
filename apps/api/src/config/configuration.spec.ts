@@ -18,6 +18,12 @@ describe('configuration', () => {
     delete process.env.NODE_ENV;
     delete process.env.PROFILE_ENCRYPTION_KEY_VERSION;
     delete process.env.PROFILE_ENCRYPTION_KEY_PREVIOUS;
+    delete process.env.LLM_ENABLED;
+    delete process.env.LLM_BASE_URL;
+    delete process.env.LLM_API_KEY;
+    delete process.env.LLM_MODEL;
+    delete process.env.LLM_TIMEOUT_MS;
+    delete process.env.LLM_MAX_TOKENS;
   });
 
   afterEach(() => {
@@ -41,6 +47,78 @@ describe('configuration', () => {
     expect(config.authMode).toBe('header');
     expect(config.authAccessTokenTtlSec).toBe(900);
     expect(config.authRefreshTokenTtlSec).toBe(604_800);
+    expect(config.llmEnabled).toBe(false);
+    expect(config.llmBaseUrl).toBeNull();
+    expect(config.llmApiKey).toBeNull();
+    expect(config.llmModel).toBe('gpt-4o-mini');
+    expect(config.llmTimeoutMs).toBe(4000);
+    expect(config.llmMaxTokens).toBe(2048);
+  });
+
+  it('LLM 禁用时缺少 base_url/api_key 不报错，继续走规则基线', () => {
+    expect(configuration().llmEnabled).toBe(false);
+  });
+
+  it('LLM 禁用时遗留的非法配置不阻止启动，回退默认预算', () => {
+    process.env.LLM_BASE_URL = 'file:///legacy-placeholder';
+    process.env.LLM_TIMEOUT_MS = 'not-a-number';
+    process.env.LLM_MAX_TOKENS = '999999';
+
+    const config = configuration();
+
+    expect(config.llmEnabled).toBe(false);
+    expect(config.llmTimeoutMs).toBe(4000);
+    expect(config.llmMaxTokens).toBe(2048);
+  });
+
+  it('LLM 启用但缺少 LLM_BASE_URL 时 fail-closed 拒绝启动', () => {
+    process.env.LLM_ENABLED = 'true';
+    process.env.LLM_API_KEY = 'sk-test-placeholder';
+
+    expect(() => configuration()).toThrow(/LLM_BASE_URL/);
+  });
+
+  it('LLM 启用但缺少 LLM_API_KEY 时 fail-closed 拒绝启动', () => {
+    process.env.LLM_ENABLED = 'true';
+    process.env.LLM_BASE_URL = 'https://llm.example.com/v1';
+
+    expect(() => configuration()).toThrow(/LLM_API_KEY/);
+  });
+
+  it('LLM_BASE_URL 协议非法时拒绝启动且不回显 URL', () => {
+    process.env.LLM_ENABLED = 'true';
+    process.env.LLM_BASE_URL = 'file:///etc/passwd';
+    process.env.LLM_API_KEY = 'sk-test-placeholder';
+
+    expect(() => configuration()).toThrow(/LLM_BASE_URL/);
+    expect(() => configuration()).not.toThrow(/etc\/passwd/);
+  });
+
+  it('LLM 启用且配置齐备时使用显式值', () => {
+    process.env.LLM_ENABLED = 'true';
+    process.env.LLM_BASE_URL = 'https://llm.example.com/v1/';
+    process.env.LLM_API_KEY = 'sk-test-placeholder';
+    process.env.LLM_MODEL = 'custom-model';
+    process.env.LLM_TIMEOUT_MS = '2500';
+    process.env.LLM_MAX_TOKENS = '1024';
+
+    const config = configuration();
+
+    expect(config.llmEnabled).toBe(true);
+    expect(config.llmBaseUrl).toBe('https://llm.example.com/v1');
+    expect(config.llmApiKey).toBe('sk-test-placeholder');
+    expect(config.llmModel).toBe('custom-model');
+    expect(config.llmTimeoutMs).toBe(2500);
+    expect(config.llmMaxTokens).toBe(1024);
+  });
+
+  it('LLM_TIMEOUT_MS 超出 4s 预算时拒绝启动', () => {
+    process.env.LLM_ENABLED = 'true';
+    process.env.LLM_BASE_URL = 'https://llm.example.com/v1';
+    process.env.LLM_API_KEY = 'sk-test-placeholder';
+    process.env.LLM_TIMEOUT_MS = '5000';
+
+    expect(() => configuration()).toThrow(/LLM_TIMEOUT_MS/);
   });
 
   it('端口为非法值时拒绝启动', () => {

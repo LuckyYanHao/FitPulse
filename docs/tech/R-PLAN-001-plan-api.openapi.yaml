@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FitPulse API · 训练计划（R-PLAN-001）
-  version: 1.4.0
+  version: 1.5.0
   description: |
     训练计划（Plan）服务端契约，覆盖生成、当前计划、计划详情三个接口。
 
@@ -17,6 +17,7 @@ info:
     - 客户端只提交 `profileVersion`；健康、风险、同意字段一律由服务端读取画像，端侧传入会被白名单拒绝（`400 VALIDATION_ERROR`）。
     - 生成前必须通过 rules-v1 安全规则引擎；规则集未加载/校验失败、规则引擎异常、计划校验重试后仍失败时返回 `503 PLAN_GENERATION_UNAVAILABLE`，绝不放行未校验计划。
     - 响应顶层与 `generationMeta` 均返回 `rulesetVersion`；端侧与网关可据此判断计划是否过期。
+    - v1.5：`generationMeta` 新增 `generationSource`（`llm` / `rule_baseline`）与可选 `fallbackReason`（降级原因码）。
     - 同 `Idempotency-Key` 或同输入在复用窗口内命中时返回 `200`，否则 `201`；`Location` 均指向计划详情。
     - 计划文案固定附 `disclaimer`；`executable=false` 时端侧不得直接执行，需按 `staleNotice` 引导重新生成。
 
@@ -958,6 +959,13 @@ components:
           description: 计划输入摘要（HMAC-SHA256，不可逆，不含健康明文）
         generator:
           $ref: '#/components/schemas/PlanGenerator'
+        generationSource:
+          $ref: '#/components/schemas/PlanGenerator'
+          description: 显式生成来源；与 generator 一致，便于端侧与监控聚合
+        fallbackReason:
+          type: string
+          maxLength: 64
+          description: 降级规则基线时的稳定原因码（如 llm_disabled / llm_timeout / llm_schema_invalid / llm_plan_rejected）；LLM 成功时省略
         llmModel:
           type: string
           maxLength: 64

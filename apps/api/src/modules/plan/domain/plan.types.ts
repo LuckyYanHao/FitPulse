@@ -36,6 +36,10 @@ export interface PlanGenerationMeta {
   generatedAt: string;
   inputDigest: string;
   generator: PlanGenerator;
+  /** 与 generator 一致，显式记录生成来源：llm | rule_baseline */
+  generationSource: PlanGenerator;
+  /** 降级到规则基线时的稳定原因码（如 llm_timeout / llm_schema_invalid） */
+  fallbackReason?: string;
   llmModel?: string;
 }
 

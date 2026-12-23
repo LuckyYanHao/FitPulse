@@ -200,11 +200,13 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 
 生成前服务端读取画像并执行 rules-v1 安全规则引擎；客户端不得提交健康字段。计划响应顶层含 `rulesetVersion`，并附 `disclaimer` 与 1–3 条可解释说明。
 
-| 路径                        | 用途                             | 成功                          | 主要失败                                                                 |
-| --------------------------- | -------------------------------- | ----------------------------- | ------------------------------------------------------------------------ |
-| `POST /api/v1/plans`        | 生成（或复用）当前用户训练计划   | 201 新建 / 200 幂等或同输入复用 | 400 校验、404 未建档、409 画像变更/风险过期/频次并发、503 规则集不可用   |
-| `GET /api/v1/plans/current` | 读取当前 active 计划             | 200                           | 404 暂无计划、503 规则集不可用                                           |
-| `GET /api/v1/plans/{id}`    | 按 ID 读取（owner 校验）         | 200                           | 400 非法 UUID、404（含越权）、503 规则集不可用                           |
+**生成来源与降级**：默认 `LLM_ENABLED=false`，只走确定性规则基线；开启 OpenAI 兼容 LLM 后，`generationMeta.generationSource` 记录 `llm` 或 `rule_baseline`，降级时 `generationMeta.fallbackReason` 记录稳定原因码（`llm_timeout` / `llm_http_429` / `llm_http_5xx` / `llm_invalid_json` / `llm_schema_invalid` / `llm_plan_rejected` 等）。任何 LLM 失败都不会降低安全约束，也不会返回未通过 `plan.validator`、`text.validator` 与规则引擎的计划。切换与回滚方式见 [ADR-005](./docs/tech/ADR-005-OpenAI兼容LLM适配层.md)。
+
+| 路径                        | 用途                           | 成功                            | 主要失败                                                               |
+| --------------------------- | ------------------------------ | ------------------------------- | ---------------------------------------------------------------------- |
+| `POST /api/v1/plans`        | 生成（或复用）当前用户训练计划 | 201 新建 / 200 幂等或同输入复用 | 400 校验、404 未建档、409 画像变更/风险过期/频次并发、503 规则集不可用 |
+| `GET /api/v1/plans/current` | 读取当前 active 计划           | 200                             | 404 暂无计划、503 规则集不可用                                         |
+| `GET /api/v1/plans/{id}`    | 按 ID 读取（owner 校验）       | 200                             | 400 非法 UUID、404（含越权）、503 规则集不可用                         |
 
 要点：
 
@@ -224,13 +226,13 @@ Web 实测：`GET http://localhost:5173/` 返回 200，`GET http://localhost:517
 
 生产默认 `AUTH_MODE=jwt`：业务接口只接受 `Authorization: Bearer <accessToken>`，`X-User-Id` 不再被采信；`AUTH_MODE=header` 仅限 development/test，其它环境启动即失败。
 
-| 路径                        | 用途                                                           | 成功            | 主要失败                                                      |
-| --------------------------- | -------------------------------------------------------------- | --------------- | ------------------------------------------------------------- |
-| `POST /api/v1/auth/register` | 邮箱 + 密码注册（10–128 位、含字母与数字、拒绝弱口令）          | 201 令牌对      | 400 校验、409 `EMAIL_ALREADY_REGISTERED`                      |
-| `POST /api/v1/auth/login`    | 登录                                                           | 200 令牌对      | 400、401 `INVALID_CREDENTIALS`（统一文案）、429 `RATE_LIMITED` |
-| `POST /api/v1/auth/refresh`  | 旋转 refresh token                                             | 200 新令牌对    | 400、401（过期/已吊销/重放）                                  |
-| `POST /api/v1/auth/logout`   | 登出（仅凭 refresh token，幂等）                                | 204             | 400                                                           |
-| `GET /api/v1/auth/me`        | 当前账号                                                       | 200             | 401                                                           |
+| 路径                         | 用途                                                   | 成功         | 主要失败                                                       |
+| ---------------------------- | ------------------------------------------------------ | ------------ | -------------------------------------------------------------- |
+| `POST /api/v1/auth/register` | 邮箱 + 密码注册（10–128 位、含字母与数字、拒绝弱口令） | 201 令牌对   | 400 校验、409 `EMAIL_ALREADY_REGISTERED`                       |
+| `POST /api/v1/auth/login`    | 登录                                                   | 200 令牌对   | 400、401 `INVALID_CREDENTIALS`（统一文案）、429 `RATE_LIMITED` |
+| `POST /api/v1/auth/refresh`  | 旋转 refresh token                                     | 200 新令牌对 | 400、401（过期/已吊销/重放）                                   |
+| `POST /api/v1/auth/logout`   | 登出（仅凭 refresh token，幂等）                       | 204          | 400                                                            |
+| `GET /api/v1/auth/me`        | 当前账号                                               | 200          | 401                                                            |
 
 - access token：JWT/HS256，15 分钟；refresh token：不透明随机串，7 天，服务端只存 SHA-256 摘要。
 - refresh 旋转后旧 token 立即失效；旧 token 被重放会吊销该用户全部有效 refresh token。
@@ -247,23 +249,29 @@ pnpm --filter @fitpulse/api db:bind-demo-users -- --password '<强密码>'
 
 ## 7. 环境变量
 
-| 变量                                                  | 必需   | 默认值                           | 说明                                                       |
-| ----------------------------------------------------- | ------ | -------------------------------- | ---------------------------------------------------------- |
-| `NODE_ENV`                                            | 否     | `development`                    | 运行环境标识                                               |
-| `API_PORT`                                            | 否     | `3000`                           | API 监听端口                                               |
-| `APP_VERSION`                                         | 否     | `0.1.0`                          | 探针输出的版本号                                           |
-| `WEB_ORIGIN`                                          | 否     | `http://localhost:5173`          | CORS 白名单，逗号分隔                                      |
-| `DEPENDENCY_TIMEOUT_MS`                               | 否     | `1500`                           | 探针超时（100–30000）                                      |
-| `DATABASE_URL`                                        | **是** | —                                | 缺失直接启动失败                                           |
-| `REDIS_URL`                                           | **是** | —                                | 缺失直接启动失败                                           |
-| `AUTH_MODE`                                           | 否     | 开发/测试 `header`；生产 `jwt`   | `jwt`=Bearer access token；`header` 仅 development/test       |
-| `AUTH_JWT_SECRET`                                     | **是** | —                                | HS256 签名密钥，≥32 字符；缺失/过短启动失败                |
-| `AUTH_ACCESS_TOKEN_TTL_SEC`                           | 否     | `900`                            | access token 有效期（60–86400 秒）                         |
-| `AUTH_REFRESH_TOKEN_TTL_SEC`                          | 否     | `604800`                         | refresh token 有效期（3600–2592000 秒）                    |
-| `PROFILE_ENCRYPTION_KEY`                              | **是** | —                                | base64 的 32 字节密钥；缺失/长度非法启动失败（S3/S4 加密） |
-| `PROFILE_ENCRYPTION_KEY_VERSION`                      | 否     | `1`                              | 当前密钥版本，随密文落库                                   |
-| `PROFILE_ENCRYPTION_KEY_PREVIOUS`                     | 否     | —                                | 上一版密钥，仅用于轮换期解密（版本为 `VERSION-1`）         |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | 否     | `fitpulse` / 占位值 / `fitpulse` | 仅供 compose 使用                                          |
+| 变量                                                  | 必需   | 默认值                           | 说明                                                           |
+| ----------------------------------------------------- | ------ | -------------------------------- | -------------------------------------------------------------- |
+| `NODE_ENV`                                            | 否     | `development`                    | 运行环境标识                                                   |
+| `API_PORT`                                            | 否     | `3000`                           | API 监听端口                                                   |
+| `APP_VERSION`                                         | 否     | `0.1.0`                          | 探针输出的版本号                                               |
+| `WEB_ORIGIN`                                          | 否     | `http://localhost:5173`          | CORS 白名单，逗号分隔                                          |
+| `DEPENDENCY_TIMEOUT_MS`                               | 否     | `1500`                           | 探针超时（100–30000）                                          |
+| `DATABASE_URL`                                        | **是** | —                                | 缺失直接启动失败                                               |
+| `REDIS_URL`                                           | **是** | —                                | 缺失直接启动失败                                               |
+| `AUTH_MODE`                                           | 否     | 开发/测试 `header`；生产 `jwt`   | `jwt`=Bearer access token；`header` 仅 development/test        |
+| `AUTH_JWT_SECRET`                                     | **是** | —                                | HS256 签名密钥，≥32 字符；缺失/过短启动失败                    |
+| `AUTH_ACCESS_TOKEN_TTL_SEC`                           | 否     | `900`                            | access token 有效期（60–86400 秒）                             |
+| `AUTH_REFRESH_TOKEN_TTL_SEC`                          | 否     | `604800`                         | refresh token 有效期（3600–2592000 秒）                        |
+| `PROFILE_ENCRYPTION_KEY`                              | **是** | —                                | base64 的 32 字节密钥；缺失/长度非法启动失败（S3/S4 加密）     |
+| `PROFILE_ENCRYPTION_KEY_VERSION`                      | 否     | `1`                              | 当前密钥版本，随密文落库                                       |
+| `PROFILE_ENCRYPTION_KEY_PREVIOUS`                     | 否     | —                                | 上一版密钥，仅用于轮换期解密（版本为 `VERSION-1`）             |
+| `LLM_ENABLED`                                         | 否     | `false`                          | 是否启用 OpenAI 兼容 LLM 适配层；默认关闭，仅走规则基线        |
+| `LLM_BASE_URL`                                        | 启用时 | —                                | 端点基址（如 `https://api.openai.com/v1`）；启用时缺失启动失败 |
+| `LLM_API_KEY`                                         | 启用时 | —                                | API Key；启用时缺失启动失败，日志与错误信息永不回显            |
+| `LLM_MODEL`                                           | 否     | `gpt-4o-mini`                    | 模型名；按服务商实际模型覆盖                                   |
+| `LLM_TIMEOUT_MS`                                      | 否     | `4000`                           | 单次调用预算（100–4000ms），超时自动降级规则基线               |
+| `LLM_MAX_TOKENS`                                      | 否     | `2048`                           | 单次响应最大 token 数（128–8192）                              |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | 否     | `fitpulse` / 占位值 / `fitpulse` | 仅供 compose 使用                                              |
 
 配置加载优先级：`apps/api/.env.local` > `apps/api/.env` > 仓库根 `.env` > 进程环境变量（已存在的进程变量优先）。
 

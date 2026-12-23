@@ -83,7 +83,7 @@ export function generateBaselinePlan(
   ruleset: Ruleset,
   input: PlanGenerationInput,
 ): GeneratedPlan {
-  const allowed = buildAllowedPool(profile, constraints);
+  const allowed = buildAllowedExercisePool(profile, constraints);
   if (allowed.length === 0) {
     throw new Error('动作库在合并约束下无可用动作');
   }
@@ -157,6 +157,7 @@ export function generateBaselinePlan(
       generatedAt: input.generatedAt,
       inputDigest: input.inputDigest,
       generator: 'rule_baseline',
+      generationSource: 'rule_baseline',
     },
     rulesetVersion: ruleset.rulesetVersion,
     goal: profile.goal,
@@ -201,7 +202,13 @@ function pickRecoveryDays(trainingDays: number[], count: number): number[] {
   return result;
 }
 
-function buildAllowedPool(profile: Profile, constraints: PlanConstraints): ActionLibraryExercise[] {
+/**
+ * 合并约束后的允许动作池：LLM 白名单与规则基线共用同一实现，避免两套过滤逻辑漂移。
+ */
+export function buildAllowedExercisePool(
+  profile: Profile,
+  constraints: PlanConstraints,
+): ActionLibraryExercise[] {
   const forbidden = new Set<SafetyTag>(constraints.forbiddenTags);
   if (constraints.contentRestrictions.includes('no_interval')) {
     forbidden.add('hiit');

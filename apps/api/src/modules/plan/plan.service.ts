@@ -156,10 +156,16 @@ export class PlanService {
         }),
       };
 
-      let plan = await this.tryLlmPlan(profile, constraints, ruleset, input);
-      if (!plan) {
-        plan = this.buildBaseline(profile, constraints, ruleset, input);
-      }
+      const llmAttempt = await this.tryLlmPlan(profile, constraints, ruleset, input);
+      const plan = llmAttempt.plan
+        ? llmAttempt.plan
+        : this.buildBaseline(
+            profile,
+            constraints,
+            ruleset,
+            input,
+            llmAttempt.fallbackReason ?? 'llm_unexpected_error',
+          );
 
       const finalProfile = await this.profiles.findByUserId(userId);
       if (!finalProfile || finalProfile.version !== profile.version) {
@@ -176,7 +182,7 @@ export class PlanService {
       });
 
       this.logger.log(
-        `计划生成完成 planId=${plan.id} profileId=${maskId(profile.id)} version=${profile.version} generator=${plan.generator} level=${plan.restrictionLevel} ruleset=${ruleset.rulesetVersion} matchedRules=${constraints.matchedRuleIds.join(',')}`,
+        `计划生成完成 planId=${plan.id} profileId=${maskId(profile.id)} version=${profile.version} generator=${plan.generator} generationSource=${plan.generationMeta.generationSource} fallbackReason=${plan.generationMeta.fallbackReason ?? '-'} level=${plan.restrictionLevel} ruleset=${ruleset.rulesetVersion} matchedRules=${constraints.matchedRuleIds.join(',')}`,
       );
       return {
         plan: this.withStartGate(
@@ -282,20 +288,20 @@ export class PlanService {
     constraints: ReturnType<typeof evaluateConstraints>,
     ruleset: Ruleset,
     input: PlanGenerationInput,
-  ): Promise<GeneratedPlan | null> {
-    const draft = await this.llm.tryGenerate(
+  ): Promise<{ plan: GeneratedPlan | null; fallbackReason: string | null }> {
+    const attempt = await this.llm.tryGenerate(
       profile,
       constraints,
       ruleset,
       input,
       PLAN_PROMPT_VERSION,
     );
-    if (!draft) {
-      return null;
+    if (!attempt.plan) {
+      return { plan: null, fallbackReason: attempt.fallbackReason };
     }
 
     const normalized: GeneratedPlan = {
-      ...draft,
+      ...attempt.plan,
       id: input.planId,
       profileId: profile.id,
       profileVersion: profile.version,
@@ -312,13 +318,14 @@ export class PlanService {
       createdAt: input.generatedAt,
       updatedAt: input.generatedAt,
       generationMeta: {
-        ...draft.generationMeta,
+        ...attempt.plan.generationMeta,
         rulesetVersion: ruleset.rulesetVersion,
         promptVersion: PLAN_PROMPT_VERSION,
         generationTraceId: input.traceId,
         generatedAt: input.generatedAt,
         inputDigest: input.inputDigest,
         generator: 'llm',
+        generationSource: 'llm',
       },
     };
 
@@ -329,7 +336,7 @@ export class PlanService {
           .map((item) => item.ruleId)
           .join(',')}`,
       );
-      return null;
+      return { plan: null, fallbackReason: 'llm_plan_rejected' };
     }
 
     const sanitized = sanitizeExplanations(normalized, ruleset);
@@ -340,9 +347,9 @@ export class PlanService {
           .map((item) => item.category)
           .join(',')}`,
       );
-      return null;
+      return { plan: null, fallbackReason: 'llm_plan_rejected' };
     }
-    return { ...normalized, explanations: sanitized };
+    return { plan: { ...normalized, explanations: sanitized }, fallbackReason: null };
   }
 
   private buildBaseline(
@@ -350,6 +357,7 @@ export class PlanService {
     constraints: ReturnType<typeof evaluateConstraints>,
     ruleset: Ruleset,
     input: PlanGenerationInput,
+    fallbackReason: string,
   ): GeneratedPlan {
     let plan: GeneratedPlan;
     try {
@@ -374,7 +382,15 @@ export class PlanService {
     }
 
     const sanitized = sanitizeExplanations(plan, ruleset);
-    const finalPlan = { ...plan, explanations: sanitized };
+    const finalPlan: GeneratedPlan = {
+      ...plan,
+      explanations: sanitized,
+      generationMeta: {
+        ...plan.generationMeta,
+        generationSource: 'rule_baseline',
+        fallbackReason,
+      },
+    };
     const textViolations = validatePlanText(finalPlan, ruleset);
     if (textViolations.length > 0) {
       this.logger.error(

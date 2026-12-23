@@ -13,3 +13,5 @@ process.env.PROFILE_ENCRYPTION_KEY_VERSION = '1';
 // 测试专用低权限 JWT 密钥（≥32 字符），不是真实密钥；真库联调由 CI 覆盖
 process.env.AUTH_JWT_SECRET ??= 'fitpulse-test-only-jwt-secret-32chars-min';
 process.env.AUTH_MODE = 'header';
+// 自动化测试默认关闭外部 LLM，避免误连真实服务；适配层用例自行注入 mock HTTP server。
+process.env.LLM_ENABLED = 'false';
